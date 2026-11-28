@@ -1,8 +1,12 @@
 import axios from 'axios';
 import { useAuthStore } from '@/stores/authStore';
 
+const apiBaseUrl = import.meta.env.VITE_API_URL
+  ? `${import.meta.env.VITE_API_URL}/api`
+  : '/api';
+
 export const api = axios.create({
-  baseURL: import.meta.env.VITE_API_URL ? '/api' : '/api', // Mantendo /api para usar o proxy do Vite em dev
+  baseURL: apiBaseUrl,
 });
 
 api.interceptors.request.use((config) => {
