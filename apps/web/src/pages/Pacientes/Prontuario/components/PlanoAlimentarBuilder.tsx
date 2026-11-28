@@ -1,5 +1,5 @@
-import { useState, useMemo, useCallback, useEffect } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useState, useMemo, useCallback, useEffect, useRef } from "react";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   DndContext,
   closestCenter,
@@ -26,15 +26,24 @@ import {
 } from "@hugeicons/core-free-icons";
 import { listarMedidas } from "@/services/prontuario";
 import { getPacientePorId } from "@/services/pacientes";
+import { useAuthStore } from "@/stores/authStore";
 import { AlimentoSearch } from "./AlimentoSearch";
-import type { AlimentoAPI, PlanoAlimentarAPI } from "@/services/planoAlimentar";
+import {
+  listarModelosPlano,
+  criarPlano,
+  deletarPlano,
+  type AlimentoAPI,
+  type PlanoAlimentarAPI,
+} from "@/services/planoAlimentar";
 import {
   type CreatePlanoAlimentarInput,
   createPlanoAlimentarSchema,
+  ObjetivoPlano,
 } from "@nutricao/shared";
 import {
   type AlimentoCalculavel,
   type ProtocoloTMB,
+  type CriterioEquivalencia,
   FATORES_ATIVIDADE,
   hidratarAlimentoSalvo,
   criarAlimentoInicial,
@@ -48,24 +57,19 @@ import {
   calcularMetricasMacro,
   calcularRecomendacaoAgua,
   gerarRefeicoesPadrao,
+  converterPlanoParaModeloInput,
+  detectarCriterioEquivalenciaDominante,
 } from "@/utils/nutricaoCalculos";
+import { ModelosCardapioModal } from "./ModelosCardapioModal";
+import { SubstituicaoEquivalenciaModal } from "./SubstituicaoEquivalenciaModal";
+import {
+  type RefeicaoLocal,
+  aplicarModeloNoEstadoFormulario,
+  criarNovaOpcaoComSubstituicao,
+  extrairMensagemErroApi,
+  formatarErroZodPlano,
+} from "./planoAlimentarHelpers";
 import styles from "./PlanoAlimentar.module.scss";
-
-interface OpcaoLocal {
-  _uid: string;
-  nome: string | null;
-  ordem: number;
-  alimentos: AlimentoCalculavel[];
-}
-
-interface RefeicaoLocal {
-  _uid: string;
-  nome: string;
-  horario: string;
-  ordem: number;
-  opcoes: OpcaoLocal[];
-  _activeOpcao: number;
-}
 
 interface Props {
   pacienteId: string;
@@ -148,6 +152,40 @@ export function PlanoAlimentarBuilder({
   );
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [editingOpcao, setEditingOpcao] = useState<{ ruid: string; ouid: string } | null>(null);
+  const [showModelosModal, setShowModelosModal] = useState(false);
+  const [modeloModalError, setModeloModalError] = useState<string | null>(null);
+  const [modeloSalvoToast, setModeloSalvoToast] = useState(false);
+  const modeloToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [substituindoItem, setSubstituindoItem] = useState<{
+    ruid: string;
+    ouid: string;
+    alimento: AlimentoCalculavel;
+    defaultCriterio: CriterioEquivalencia;
+  } | null>(null);
+  const currentUser = useAuthStore((s) => s.user);
+  const queryClient = useQueryClient();
+
+  useEffect(() => {
+    return () => {
+      if (modeloToastTimerRef.current) {
+        clearTimeout(modeloToastTimerRef.current);
+      }
+    };
+  }, []);
+
+  const {
+    data: modelosClinica = [],
+    isLoading: loadingModelos,
+    isError: errorModelos,
+  } = useQuery({
+    queryKey: ["planos-modelos"],
+    queryFn: async () => {
+      const res = await listarModelosPlano();
+      return (res.data || []) as PlanoAlimentarAPI[];
+    },
+    enabled: showModelosModal,
+    staleTime: 60 * 1000,
+  });
 
   // --- Dados do Paciente e Última Medida para a Calculadora TMB/GET/g-kg ---
   const { data: paciente } = useQuery({
@@ -183,6 +221,9 @@ export function PlanoAlimentarBuilder({
   useEffect(() => {
     if (ultimaMedida?.peso) setCalcPeso(ultimaMedida.peso);
     if (ultimaMedida?.altura) setCalcAltura(ultimaMedida.altura);
+    if (ultimaMedida?.massaMagraKg) {
+      setCalcMassaMagra(String(ultimaMedida.massaMagraKg));
+    }
   }, [ultimaMedida]);
 
   useEffect(() => {
@@ -441,6 +482,122 @@ export function PlanoAlimentarBuilder({
     });
   }, []);
 
+  // === Modelos de Cardápio da Clínica ===
+  function aplicarModeloClinica(modelo: PlanoAlimentarAPI) {
+    const estado = aplicarModeloNoEstadoFormulario(modelo, uid);
+    setTitulo(estado.titulo);
+    setObjetivo(estado.objetivo);
+    setMetaCalorias(estado.metaCalorias);
+    setMetaProteinas(estado.metaProteinas);
+    setMetaCarboidratos(estado.metaCarboidratos);
+    setMetaGorduras(estado.metaGorduras);
+    setAguaMl(estado.aguaMl);
+    setObservacoes(estado.observacoes);
+    setRefeicoes(estado.refeicoes);
+    setErrorMsg(null);
+    setModeloModalError(null);
+    setShowModelosModal(false);
+  }
+
+  const salvarModeloMutation = useMutation({
+    mutationFn: async () => {
+      const payload = converterPlanoParaModeloInput(
+        {
+          titulo: titulo.trim() || "Modelo de Cardápio",
+          objetivo: (objetivo as ObjetivoPlano) || null,
+          metaCalorias: metaCalorias ? parseFloat(metaCalorias) : null,
+          metaProteinas: metaProteinas ? parseFloat(metaProteinas) : null,
+          metaCarboidratos: metaCarboidratos ? parseFloat(metaCarboidratos) : null,
+          metaGorduras: metaGorduras ? parseFloat(metaGorduras) : null,
+          recomendacaoAguaMl: aguaMl ? parseInt(aguaMl, 10) : null,
+          observacoes: observacoes || null,
+          refeicoes,
+        },
+        titulo.trim() ? `${titulo.trim()}` : "Modelo de Cardápio",
+      );
+      const validation = createPlanoAlimentarSchema.safeParse(payload);
+      if (!validation.success) {
+        throw new Error(formatarErroZodPlano(validation.error));
+      }
+      return criarPlano(validation.data);
+    },
+    onMutate: () => setErrorMsg(null),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["planos-modelos"] });
+      setModeloSalvoToast(true);
+      if (modeloToastTimerRef.current) {
+        clearTimeout(modeloToastTimerRef.current);
+      }
+      modeloToastTimerRef.current = setTimeout(() => setModeloSalvoToast(false), 3000);
+    },
+    onError: (err) => {
+      setErrorMsg(extrairMensagemErroApi(err, "Não foi possível salvar o modelo da clínica."));
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    },
+  });
+
+  const excluirModeloMutation = useMutation({
+    mutationFn: (id: string) => deletarPlano(id),
+    onMutate: () => setModeloModalError(null),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["planos-modelos"] });
+    },
+    onError: (err) => {
+      setModeloModalError(
+        extrairMensagemErroApi(err, "Não foi possível excluir o modelo da clínica."),
+      );
+    },
+  });
+
+  // === Substituição Inteligente de Alimentos por Equivalência ===
+  function abrirModalSubstituicao(ruid: string, ouid: string, al: AlimentoCalculavel) {
+    setSubstituindoItem({
+      ruid,
+      ouid,
+      alimento: al,
+      defaultCriterio: detectarCriterioEquivalenciaDominante(al),
+    });
+  }
+
+  function aplicarSubstituicaoNoMesmoItem(novoAl: AlimentoCalculavel) {
+    if (!substituindoItem) return;
+
+    setRefeicoes((prev) =>
+      prev.map((r) => {
+        if (r._uid !== substituindoItem.ruid) return r;
+        return {
+          ...r,
+          opcoes: r.opcoes.map((o) => {
+            if (o._uid !== substituindoItem.ouid) return o;
+            return {
+              ...o,
+              alimentos: o.alimentos.map((a) =>
+                a._uid === substituindoItem.alimento._uid ? novoAl : a,
+              ),
+            };
+          }),
+        };
+      }),
+    );
+    setSubstituindoItem(null);
+  }
+
+  function aplicarSubstituicaoEmNovaOpcao(novoAl: AlimentoCalculavel) {
+    if (!substituindoItem) return;
+
+    setRefeicoes((prev) =>
+      criarNovaOpcaoComSubstituicao(
+        prev,
+        substituindoItem.ruid,
+        substituindoItem.ouid,
+        substituindoItem.alimento._uid,
+        novoAl,
+        uid,
+      ),
+    );
+    setSubstituindoItem(null);
+  }
+
   // Totals (unificados com calcularTotaisPlano)
   const totaisDiarios = useMemo(
     () => calcularTotaisPlano(refeicoes, "principal"),
@@ -512,25 +669,12 @@ export function PlanoAlimentarBuilder({
 
     const validation = createPlanoAlimentarSchema.safeParse(payload);
     if (!validation.success) {
-      const err = validation.error.issues[0];
-      let msg = err.message;
-
-      if (err.path[0] === "refeicoes") {
-        const refIdx = Number(err.path[1]) + 1;
-        if (err.path[2] === "nome")
-          msg = `A refeição ${refIdx} precisa de um nome.`;
-        if (err.path[2] === "horario")
-          msg = `A refeição ${refIdx} precisa de um horário.`;
-      } else if (err.path[0] === "titulo") {
-        msg = "O título do plano é obrigatório.";
-      }
-
-      setErrorMsg(msg);
+      setErrorMsg(formatarErroZodPlano(validation.error));
       window.scrollTo({ top: 0, behavior: "smooth" });
       return;
     }
 
-    onSave(validation.data as CreatePlanoAlimentarInput);
+    onSave(validation.data);
   }
 
   const hasMetas =
@@ -538,10 +682,41 @@ export function PlanoAlimentarBuilder({
 
   return (
     <div className={styles.builderContainer}>
-      <button className={styles.backBtn} onClick={onCancel}>
-        <HugeiconsIcon icon={ArrowLeft01Icon} size={14} strokeWidth={2} />
-        <span>Voltar</span>
-      </button>
+      <div className={styles.builderTopBar}>
+        <button className={styles.backBtn} onClick={onCancel} style={{ marginBottom: 0 }}>
+          <HugeiconsIcon icon={ArrowLeft01Icon} size={14} strokeWidth={2} />
+          <span>Voltar</span>
+        </button>
+
+        <div className={styles.templateActionsRow}>
+          {modeloSalvoToast && (
+            <span className={styles.templateSavedToast}>
+              ✓ Modelo salvo na biblioteca da clínica!
+            </span>
+          )}
+          <button
+            type="button"
+            className={styles.templateBtn}
+            onClick={() => {
+              setModeloModalError(null);
+              setShowModelosModal(true);
+            }}
+          >
+            📋 Carregar Modelo da Clínica
+          </button>
+          <button
+            type="button"
+            className={styles.templateBtn}
+            disabled={refeicoes.length === 0 || salvarModeloMutation.isPending}
+            onClick={() => {
+              if (!salvarModeloMutation.isPending) salvarModeloMutation.mutate();
+            }}
+            title="Salva a estrutura atual de refeições e metas na biblioteca de modelos da clínica"
+          >
+            {salvarModeloMutation.isPending ? "Salvando Modelo..." : "💾 Salvar como Modelo"}
+          </button>
+        </div>
+      </div>
 
       {errorMsg && (
         <div className={styles.errorBanner}>
@@ -689,7 +864,14 @@ export function PlanoAlimentarBuilder({
               <div className={styles.calcGrid}>
                 {calcProtocolo === "CUNNINGHAM" && (
                   <div className={styles.fieldGroup}>
-                    <label className={styles.fieldLabel}>Massa Magra (kg)</label>
+                    <label className={styles.fieldLabel}>
+                      Massa Magra (kg)
+                      {ultimaMedida?.massaMagraKg && (
+                        <small style={{ marginLeft: "6px", fontWeight: 500, color: "#059669" }}>
+                          (Últ. medida: {ultimaMedida.massaMagraKg} kg)
+                        </small>
+                      )}
+                    </label>
                     <input
                       className={styles.fieldInput}
                       type="number"
@@ -1190,22 +1372,36 @@ export function PlanoAlimentarBuilder({
                                   <span className={styles.macroCell}>
                                     {al.fibra != null ? al.fibra.toFixed(1) : "0"}
                                   </span>
-                                  <button
-                                    className={styles.removeAlimentoBtn}
-                                    onClick={() =>
-                                      removeAlimento(
-                                        ref._uid,
-                                        opcaoAtiva._uid,
-                                        al._uid,
-                                      )
-                                    }
-                                  >
-                                    <HugeiconsIcon
-                                      icon={Delete02Icon}
-                                      size={12}
-                                      strokeWidth={2}
-                                    />
-                                  </button>
+                                  <div className={styles.alimentoActionsCell}>
+                                    <button
+                                      type="button"
+                                      className={styles.substituirAlimentoBtn}
+                                      title="Substituir alimento por equivalência nutricional (1 clique)"
+                                      onClick={() =>
+                                        abrirModalSubstituicao(ref._uid, opcaoAtiva._uid, al)
+                                      }
+                                    >
+                                      ⇄
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className={styles.removeAlimentoBtn}
+                                      title="Remover alimento"
+                                      onClick={() =>
+                                        removeAlimento(
+                                          ref._uid,
+                                          opcaoAtiva._uid,
+                                          al._uid,
+                                        )
+                                      }
+                                    >
+                                      <HugeiconsIcon
+                                        icon={Delete02Icon}
+                                        size={12}
+                                        strokeWidth={2}
+                                      />
+                                    </button>
+                                  </div>
                                 </div>
                               ))}
                             </div>
@@ -1323,6 +1519,40 @@ export function PlanoAlimentarBuilder({
           </button>
         </div>
       </div>
+
+      {/* Modal: Biblioteca de Modelos de Cardápio da Clínica */}
+      <ModelosCardapioModal
+        isOpen={showModelosModal}
+        onClose={() => setShowModelosModal(false)}
+        modelos={modelosClinica}
+        isLoading={loadingModelos}
+        isError={errorModelos}
+        errorMsg={modeloModalError}
+        temRefeicoesExistentes={refeicoes.length > 0}
+        onAplicarModelo={aplicarModeloClinica}
+        onExcluirModelo={(id) => {
+          if (!excluirModeloMutation.isPending) excluirModeloMutation.mutate(id);
+        }}
+        excluindoId={
+          excluirModeloMutation.isPending ? (excluirModeloMutation.variables ?? null) : null
+        }
+        currentUser={currentUser}
+      />
+
+      {/* Modal: Substituição Inteligente por Equivalência Nutricional */}
+      <SubstituicaoEquivalenciaModal
+        alimentoOriginal={substituindoItem?.alimento ?? null}
+        totalOpcoesRefeicao={
+          substituindoItem
+            ? (refeicoes.find((r) => r._uid === substituindoItem.ruid)?.opcoes.length ?? 0)
+            : 0
+        }
+        defaultCriterio={substituindoItem?.defaultCriterio ?? "CARBOIDRATOS"}
+        gerarUid={uid}
+        onClose={() => setSubstituindoItem(null)}
+        onSubstituirItem={aplicarSubstituicaoNoMesmoItem}
+        onCriarNovaOpcao={aplicarSubstituicaoEmNovaOpcao}
+      />
     </div>
   );
 }

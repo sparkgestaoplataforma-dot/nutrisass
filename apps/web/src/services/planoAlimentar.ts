@@ -2,6 +2,14 @@ import { api } from "./api";
 import type { ApiResponse } from "@nutricao/shared";
 import type { CreatePlanoAlimentarInput, UpdatePlanoAlimentarInput } from "@nutricao/shared";
 
+export const OBJETIVO_LABELS: Record<string, string> = {
+  EMAGRECIMENTO: "Emagrecimento",
+  HIPERTROFIA: "Hipertrofia",
+  MANUTENCAO: "Manutenção",
+  REEDUCACAO_ALIMENTAR: "Reeducação Alimentar",
+  OUTRO: "Outro",
+};
+
 // ==========================================
 // Types
 // ==========================================
@@ -67,7 +75,8 @@ export interface PlanoRefeicaoAPI {
 export interface PlanoAlimentarAPI {
   id: string;
   clinicaId: string;
-  pacienteId: string;
+  pacienteId: string | null;
+  isTemplate?: boolean;
   usuarioId: string;
   titulo: string;
   objetivo: string | null;
@@ -80,7 +89,7 @@ export interface PlanoAlimentarAPI {
   criadoEm: string;
   atualizadoEm: string;
   clinica?: { nome: string; logomarca: string | null };
-  usuario?: { nome: string; email: string };
+  usuario?: { nome: string; email: string; crn?: string | null };
   paciente?: { id: string; nome: string; dataNascimento?: string | Date | null };
   refeicoes: PlanoRefeicaoAPI[];
 }
@@ -98,7 +107,14 @@ export interface AlimentosListResponse {
 
 export async function listarPlanos(pacienteId: string) {
   const response = await api.get<ApiResponse<PlanoAlimentarAPI[]>>("/planos-alimentares", {
-    params: { pacienteId },
+    params: { pacienteId, isTemplate: "false" },
+  });
+  return response.data;
+}
+
+export async function listarModelosPlano() {
+  const response = await api.get<ApiResponse<PlanoAlimentarAPI[]>>("/planos-alimentares", {
+    params: { isTemplate: "true" },
   });
   return response.data;
 }

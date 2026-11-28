@@ -1,4 +1,4 @@
-import type { CreatePlanoAlimentarInput } from '@nutricao/shared';
+import { ObjetivoPlano, type CreatePlanoAlimentarInput } from '@nutricao/shared';
 
 export interface BaseNutricional100g {
   cal: number;
@@ -607,9 +607,19 @@ export function calcularRecomendacaoAgua(pesoKg: number, mlPorKg: number = 35): 
 // ============================================================================
 
 export function calcularIMC(peso?: number | null, alturaCm?: number | null): number | null {
-  if (!peso || !alturaCm || peso <= 0 || alturaCm <= 0) return null;
+  if (
+    typeof peso !== 'number' ||
+    typeof alturaCm !== 'number' ||
+    !Number.isFinite(peso) ||
+    !Number.isFinite(alturaCm) ||
+    peso <= 0 ||
+    alturaCm <= 0
+  ) {
+    return null;
+  }
   const m = alturaCm / 100;
-  return peso / (m * m);
+  const imc = peso / (m * m);
+  return Number.isFinite(imc) ? imc : null;
 }
 
 /**
@@ -793,6 +803,337 @@ export function calcularPollock7(params: {
   };
 }
 
+export interface ResultadoComposicaoBioimpedancia {
+  percentualGordura: number;
+  massaGordaKg: number;
+  massaMagraKg: number;
+}
+
+export function calcularComposicaoPorBioimpedancia(params: {
+  peso: number;
+  percentualGordura?: number | null;
+  massaGordaKg?: number | null;
+  massaMagraKg?: number | null;
+}): ResultadoComposicaoBioimpedancia | null {
+  const { peso, percentualGordura, massaGordaKg, massaMagraKg } = params;
+  if (!peso || peso <= 0 || Number.isNaN(peso)) return null;
+
+  if (percentualGordura != null && percentualGordura > 0 && percentualGordura < 80) {
+    const gorda =
+      massaGordaKg != null && massaGordaKg >= 0
+        ? round1(massaGordaKg)
+        : round1((peso * percentualGordura) / 100);
+    const magra =
+      massaMagraKg != null && massaMagraKg > 0
+        ? round1(massaMagraKg)
+        : round1(Math.max(0, peso - gorda));
+
+    return {
+      percentualGordura: round1(percentualGordura),
+      massaGordaKg: gorda,
+      massaMagraKg: magra,
+    };
+  }
+
+  if (massaMagraKg != null && massaMagraKg > 0 && massaMagraKg < peso) {
+    const magra = round1(massaMagraKg);
+    const gorda =
+      massaGordaKg != null && massaGordaKg >= 0
+        ? round1(massaGordaKg)
+        : round1(peso - magra);
+    const pct = round1((gorda / peso) * 100);
+    return {
+      percentualGordura: pct,
+      massaGordaKg: gorda,
+      massaMagraKg: magra,
+    };
+  }
+
+  if (massaGordaKg != null && massaGordaKg > 0 && massaGordaKg < peso) {
+    const gorda = round1(massaGordaKg);
+    const magra = round1(peso - gorda);
+    const pct = round1((gorda / peso) * 100);
+    return {
+      percentualGordura: pct,
+      massaGordaKg: gorda,
+      massaMagraKg: magra,
+    };
+  }
+
+  return null;
+}
+
+export interface ClassificacaoPercentualGordura {
+  label: string;
+  badgeType: 'ok' | 'warn' | 'danger';
+}
+
+export function classificarPercentualGordura(
+  percentual: number | null | undefined,
+  sexo: 'MASCULINO' | 'FEMININO' | null | undefined,
+  idade?: number | null,
+): ClassificacaoPercentualGordura | null {
+  if (percentual == null || Number.isNaN(percentual) || percentual <= 0 || !sexo) {
+    return null;
+  }
+
+  const ajusteIdade = idade != null && idade >= 55 ? 4 : idade != null && idade >= 40 ? 2 : 0;
+
+  if (sexo === 'MASCULINO') {
+    if (percentual < 6) return { label: 'Essencial / Baixo', badgeType: 'warn' };
+    if (percentual <= 12 + ajusteIdade) return { label: 'Excelente (Atleta)', badgeType: 'ok' };
+    if (percentual <= 18 + ajusteIdade) return { label: 'Bom / Adequado', badgeType: 'ok' };
+    if (percentual <= 24 + ajusteIdade) return { label: 'Moderado / Acima do ideal', badgeType: 'warn' };
+    return { label: 'Elevado', badgeType: 'danger' };
+  }
+
+  if (percentual < 14) return { label: 'Essencial / Baixo', badgeType: 'warn' };
+  if (percentual <= 20 + ajusteIdade) return { label: 'Excelente (Atleta)', badgeType: 'ok' };
+  if (percentual <= 26 + ajusteIdade) return { label: 'Bom / Adequado', badgeType: 'ok' };
+  if (percentual <= 32 + ajusteIdade) return { label: 'Moderado / Acima do ideal', badgeType: 'warn' };
+  return { label: 'Elevado', badgeType: 'danger' };
+}
+
+export function formatarListaPortugues(itens: string[]): string {
+  const limpos = itens.map((i) => i.trim()).filter(Boolean);
+  if (limpos.length === 0) return '';
+  if (limpos.length === 1) return limpos[0];
+  if (limpos.length === 2) return `${limpos[0]} e ${limpos[1]}`;
+  return `${limpos.slice(0, -1).join(', ')} e ${limpos[limpos.length - 1]}`;
+}
+
+export interface ProgressoAbaMedida {
+  nome: string;
+  preenchidos: number;
+  total: number;
+  percentual: number;
+  faltantes: string[];
+  textoFaltantes: string;
+}
+
+export interface ProgressoAvaliacaoResult {
+  abas: {
+    circunferencias: ProgressoAbaMedida;
+    dobras: ProgressoAbaMedida;
+    bioimpedancia: ProgressoAbaMedida;
+  };
+  totalPreenchidos: number;
+  totalCampos: number;
+  percentualTotal: number;
+  nenhumCampoPreenchido: boolean;
+  abasIncompletas: string[];
+  textoAbasIncompletas: string;
+}
+
+const CAMPOS_CIRCUNFERENCIAS_PROGRESSO = [
+  { key: 'peso', label: 'Peso' },
+  { key: 'altura', label: 'Altura' },
+  { key: 'cintura', label: 'Cintura' },
+  { key: 'abdomen', label: 'Abdômen' },
+  { key: 'quadril', label: 'Quadril' },
+  { key: 'bracoDireito', label: 'Braço Dir.' },
+  { key: 'bracoEsquerdo', label: 'Braço Esq.' },
+  { key: 'coxaDireita', label: 'Coxa Dir.' },
+  { key: 'coxaEsquerda', label: 'Coxa Esq.' },
+  { key: 'culote', label: 'Culote' },
+] as const;
+
+const CAMPOS_DOBRAS_PROGRESSO = [
+  { key: 'dobraPeitoral', label: 'Peitoral', p3M: true, p3F: false },
+  { key: 'dobraAxilarMedia', label: 'Axilar Média', p3M: false, p3F: false },
+  { key: 'dobraTriceps', label: 'Tríceps', p3M: false, p3F: true },
+  { key: 'dobraSubescapular', label: 'Subescapular', p3M: false, p3F: false },
+  { key: 'dobraAbdominal', label: 'Abdominal', p3M: true, p3F: false },
+  { key: 'dobraSuprailiaca', label: 'Suprailíaca', p3M: false, p3F: true },
+  { key: 'dobraCoxa', label: 'Coxa Medial', p3M: true, p3F: true },
+] as const;
+
+const CAMPOS_BIA_PROGRESSO = [
+  { key: 'percentualGordura', label: '% Gordura Corporal' },
+  { key: 'massaMagraKg', label: 'Massa Magra' },
+  { key: 'massaGordaKg', label: 'Massa Gorda' },
+  { key: 'massaMuscularKg', label: 'Massa Muscular Esq.' },
+  { key: 'aguaCorporalPct', label: 'Água Corporal' },
+  { key: 'gorduraVisceral', label: 'Gordura Visceral' },
+  { key: 'taxaMetabolicaBia', label: 'TMB Aparelho BIA' },
+  { key: 'idadeMetabolica', label: 'Idade Metabólica' },
+] as const;
+
+function campoTemValor(v: unknown): boolean {
+  if (v === '' || v === null || v === undefined) return false;
+  const n = Number(v);
+  return Number.isFinite(n) && n > 0;
+}
+
+function avaliarAba(
+  nome: string,
+  campos: ReadonlyArray<{ key: string; label: string }>,
+  valores: Record<string, unknown>,
+): ProgressoAbaMedida {
+  const faltantes: string[] = [];
+  let preenchidos = 0;
+  for (const c of campos) {
+    if (campoTemValor(valores[c.key])) {
+      preenchidos++;
+    } else {
+      faltantes.push(c.label);
+    }
+  }
+  const total = campos.length;
+  const percentual = total > 0 ? Math.round((preenchidos / total) * 100) : 0;
+  return {
+    nome,
+    preenchidos,
+    total,
+    percentual,
+    faltantes,
+    textoFaltantes: formatarListaPortugues(faltantes),
+  };
+}
+
+export function calcularProgressoAvaliacao(
+  valores: Record<string, unknown> | null | undefined,
+  pollockModo: 'POLLOCK_3' | 'POLLOCK_7' = 'POLLOCK_3',
+  sexo: 'MASCULINO' | 'FEMININO' = 'FEMININO',
+): ProgressoAvaliacaoResult {
+  const vals = valores || {};
+
+  const dobrasAtivas =
+    pollockModo === 'POLLOCK_7'
+      ? CAMPOS_DOBRAS_PROGRESSO
+      : CAMPOS_DOBRAS_PROGRESSO.filter((d) => (sexo === 'MASCULINO' ? d.p3M : d.p3F));
+
+  const nomeDobras =
+    pollockModo === 'POLLOCK_3'
+      ? 'Dobras Cutâneas (Pollock 3)'
+      : 'Dobras Cutâneas (Pollock 7)';
+
+  const circunferencias = avaliarAba(
+    'Peso e Circunferências',
+    CAMPOS_CIRCUNFERENCIAS_PROGRESSO,
+    vals,
+  );
+  const dobras = avaliarAba(nomeDobras, dobrasAtivas, vals);
+  const bioimpedancia = avaliarAba('Bioimpedância (BIA)', CAMPOS_BIA_PROGRESSO, vals);
+
+  const totalPreenchidos =
+    circunferencias.preenchidos + dobras.preenchidos + bioimpedancia.preenchidos;
+  const totalCampos = circunferencias.total + dobras.total + bioimpedancia.total;
+  const percentualTotal =
+    totalCampos > 0 ? Math.round((totalPreenchidos / totalCampos) * 100) : 0;
+
+  const abasIncompletas = [circunferencias, dobras, bioimpedancia]
+    .filter((a) => a.preenchidos < a.total)
+    .map((a) => a.nome);
+
+  return {
+    abas: {
+      circunferencias,
+      dobras,
+      bioimpedancia,
+    },
+    totalPreenchidos,
+    totalCampos,
+    percentualTotal,
+    nenhumCampoPreenchido: totalPreenchidos === 0,
+    abasIncompletas,
+    textoAbasIncompletas: formatarListaPortugues(abasIncompletas),
+  };
+}
+
+const REGRAS_LIMITES_MEDIDA: Record<
+  string,
+  { label: string; min: number; max: number; unidade?: string; inteiro?: boolean }
+> = {
+  peso: { label: 'Peso', min: 0.1, max: 500, unidade: 'kg' },
+  altura: { label: 'Altura', min: 20, max: 280, unidade: 'cm' },
+  cintura: { label: 'Cintura', min: 10, max: 300, unidade: 'cm' },
+  abdomen: { label: 'Abdômen', min: 10, max: 300, unidade: 'cm' },
+  quadril: { label: 'Quadril', min: 10, max: 300, unidade: 'cm' },
+  bracoDireito: { label: 'Braço Direito', min: 5, max: 150, unidade: 'cm' },
+  bracoEsquerdo: { label: 'Braço Esquerdo', min: 5, max: 150, unidade: 'cm' },
+  coxaDireita: { label: 'Coxa Direita', min: 10, max: 200, unidade: 'cm' },
+  coxaEsquerda: { label: 'Coxa Esquerda', min: 10, max: 200, unidade: 'cm' },
+  culote: { label: 'Culote', min: 10, max: 300, unidade: 'cm' },
+  dobraPeitoral: { label: 'Dobra Peitoral', min: 1, max: 150, unidade: 'mm' },
+  dobraAxilarMedia: { label: 'Dobra Axilar Média', min: 1, max: 150, unidade: 'mm' },
+  dobraTriceps: { label: 'Dobra Tríceps', min: 1, max: 150, unidade: 'mm' },
+  dobraSubescapular: { label: 'Dobra Subescapular', min: 1, max: 150, unidade: 'mm' },
+  dobraAbdominal: { label: 'Dobra Abdominal', min: 1, max: 150, unidade: 'mm' },
+  dobraSuprailiaca: { label: 'Dobra Suprailíaca', min: 1, max: 150, unidade: 'mm' },
+  dobraCoxa: { label: 'Dobra Coxa Medial', min: 1, max: 150, unidade: 'mm' },
+  percentualGordura: { label: '% Gordura Corporal', min: 1, max: 75, unidade: '%' },
+  massaMagraKg: { label: 'Massa Magra', min: 1, max: 300, unidade: 'kg' },
+  massaGordaKg: { label: 'Massa Gorda', min: 0, max: 300, unidade: 'kg' },
+  massaMuscularKg: { label: 'Massa Muscular Esq.', min: 1, max: 250, unidade: 'kg' },
+  aguaCorporalPct: { label: 'Água Corporal', min: 10, max: 90, unidade: '%' },
+  gorduraVisceral: { label: 'Gordura Visceral', min: 1, max: 60 },
+  taxaMetabolicaBia: { label: 'TMB Aparelho BIA', min: 200, max: 10000, unidade: 'kcal' },
+  idadeMetabolica: { label: 'Idade Metabólica', min: 5, max: 120, unidade: 'anos', inteiro: true },
+};
+
+export function validarValoresMedida(
+  valores: Record<string, unknown> | null | undefined,
+): Record<string, string> {
+  const erros: Record<string, string> = {};
+  if (!valores) return erros;
+
+  for (const [key, regra] of Object.entries(REGRAS_LIMITES_MEDIDA)) {
+    const raw = valores[key];
+    if (raw === '' || raw === null || raw === undefined) continue;
+    const num = Number(raw);
+    const sufixoMin = regra.unidade === '%' ? '%' : '';
+    const sufixoMax = regra.unidade === '%' ? '%' : regra.unidade ? ` ${regra.unidade}` : '';
+
+    if (!Number.isFinite(num)) {
+      erros[key] = `${regra.label}: informe um número válido.`;
+      continue;
+    }
+    if (num <= 0 && regra.min > 0) {
+      erros[key] = `${regra.label}: deve ser maior que zero (entre ${regra.min}${sufixoMin} e ${regra.max}${sufixoMax}).`;
+      continue;
+    }
+    if (regra.inteiro && !Number.isInteger(num)) {
+      erros[key] = `${regra.label}: deve ser um número inteiro.`;
+      continue;
+    }
+    if (num < regra.min || num > regra.max) {
+      erros[key] = `${regra.label}: valor inválido (${num}). Deve estar entre ${regra.min}${sufixoMin} e ${regra.max}${sufixoMax}.`;
+    }
+  }
+
+  return erros;
+}
+
+export function traduzirErrosApiMedida(
+  apiErrors: Record<string, string[]> | undefined | null,
+): Record<string, string> {
+  const resultado: Record<string, string> = {};
+  if (!apiErrors) return resultado;
+
+  for (const [key, msgs] of Object.entries(apiErrors)) {
+    const msg = msgs?.[0];
+    if (!msg) continue;
+    const regra = REGRAS_LIMITES_MEDIDA[key];
+    if (!regra) {
+      resultado[key] = msg;
+      continue;
+    }
+    const sufixo = regra.unidade === '%' ? '%' : regra.unidade ? ` ${regra.unidade}` : '';
+    if (
+      msg.includes('less than or equal') ||
+      msg.includes('greater than') ||
+      msg.includes('Expected')
+    ) {
+      resultado[key] = `${regra.label}: deve estar entre ${regra.min}${sufixo} e ${regra.max}${sufixo}.`;
+    } else {
+      resultado[key] = msg.startsWith(regra.label) ? msg : `${regra.label}: ${msg}`;
+    }
+  }
+
+  return resultado;
+}
+
 export type StatusReferenciaExame = 'ABAIXO' | 'NORMAL' | 'ACIMA' | 'INDETERMINADO';
 
 export function avaliarResultadoExame(
@@ -817,69 +1158,94 @@ export function avaliarResultadoExame(
 // PRODUTIVIDADE NO PLANO ALIMENTAR (DUPLICAR PLANO E REFEIÇÕES PADRÃO)
 // ============================================================================
 
-export function duplicarPlanoParaInput(plano: {
-  pacienteId: string;
+export interface PlanoAlimentoOrigem {
+  alimentoId?: string | null;
+  medidaCaseiraId?: string | null;
+  alimento: string;
+  quantidade: number;
+  unidade: string;
+  calorias?: number | null;
+  proteinas?: number | null;
+  carboidratos?: number | null;
+  gorduras?: number | null;
+  observacao?: string | null;
+}
+
+export interface PlanoOpcaoOrigem {
+  nome?: string | null;
+  ordem?: number;
+  alimentos: PlanoAlimentoOrigem[];
+}
+
+export interface PlanoRefeicaoOrigem {
+  nome: string;
+  horario: string;
+  ordem?: number;
+  opcoes: PlanoOpcaoOrigem[];
+}
+
+export interface PlanoAlimentarOrigem {
+  pacienteId?: string | null;
   titulo: string;
-  objetivo?: any;
+  objetivo?: ObjetivoPlano | string | null;
   metaCalorias?: number | null;
   metaProteinas?: number | null;
   metaCarboidratos?: number | null;
   metaGorduras?: number | null;
   recomendacaoAguaMl?: number | null;
   observacoes?: string | null;
-  refeicoes: Array<{
-    nome: string;
-    horario: string;
-    ordem: number;
-    opcoes: Array<{
-      nome?: string | null;
-      ordem: number;
-      alimentos: Array<{
-        alimentoId?: string | null;
-        medidaCaseiraId?: string | null;
-        alimento: string;
-        quantidade: number;
-        unidade: string;
-        calorias?: number | null;
-        proteinas?: number | null;
-        carboidratos?: number | null;
-        gorduras?: number | null;
-        observacao?: string | null;
-      }>;
-    }>;
-  }>;
-}): CreatePlanoAlimentarInput {
+  refeicoes: PlanoRefeicaoOrigem[];
+}
+
+const OBJETIVOS_VALIDOS = new Set<string>(Object.values(ObjetivoPlano));
+
+function normalizarObjetivoPlano(
+  objetivo?: ObjetivoPlano | string | null,
+): ObjetivoPlano | null {
+  if (!objetivo) return null;
+  return OBJETIVOS_VALIDOS.has(objetivo) ? (objetivo as ObjetivoPlano) : null;
+}
+
+function mapearRefeicoesParaInput(
+  refeicoes: PlanoRefeicaoOrigem[],
+): CreatePlanoAlimentarInput['refeicoes'] {
+  return refeicoes.map((r, rIdx) => ({
+    nome: r.nome,
+    horario: r.horario,
+    ordem: r.ordem ?? rIdx,
+    opcoes: r.opcoes.map((o, oIdx) => ({
+      nome: o.nome ?? null,
+      ordem: o.ordem ?? oIdx,
+      alimentos: o.alimentos.map((a) => ({
+        alimentoId: a.alimentoId ?? null,
+        medidaCaseiraId: a.medidaCaseiraId ?? null,
+        alimento: a.alimento,
+        quantidade: a.quantidade,
+        unidade: a.unidade,
+        calorias: a.calorias ?? null,
+        proteinas: a.proteinas ?? null,
+        carboidratos: a.carboidratos ?? null,
+        gorduras: a.gorduras ?? null,
+        observacao: a.observacao ?? null,
+      })),
+    })),
+  }));
+}
+
+export function duplicarPlanoParaInput(
+  plano: PlanoAlimentarOrigem,
+): CreatePlanoAlimentarInput {
   return {
-    pacienteId: plano.pacienteId,
+    pacienteId: plano.pacienteId ?? null,
     titulo: `${plano.titulo} (Cópia)`,
-    objetivo: plano.objetivo || null,
+    objetivo: normalizarObjetivoPlano(plano.objetivo),
     metaCalorias: plano.metaCalorias ?? null,
     metaProteinas: plano.metaProteinas ?? null,
     metaCarboidratos: plano.metaCarboidratos ?? null,
     metaGorduras: plano.metaGorduras ?? null,
     recomendacaoAguaMl: plano.recomendacaoAguaMl ?? null,
     observacoes: plano.observacoes ?? null,
-    refeicoes: plano.refeicoes.map((r, rIdx) => ({
-      nome: r.nome,
-      horario: r.horario,
-      ordem: r.ordem ?? rIdx,
-      opcoes: r.opcoes.map((o, oIdx) => ({
-        nome: o.nome ?? null,
-        ordem: o.ordem ?? oIdx,
-        alimentos: o.alimentos.map((a) => ({
-          alimentoId: a.alimentoId ?? null,
-          medidaCaseiraId: a.medidaCaseiraId ?? null,
-          alimento: a.alimento,
-          quantidade: a.quantidade,
-          unidade: a.unidade,
-          calorias: a.calorias ?? null,
-          proteinas: a.proteinas ?? null,
-          carboidratos: a.carboidratos ?? null,
-          gorduras: a.gorduras ?? null,
-          observacao: a.observacao ?? null,
-        })),
-      })),
-    })),
+    refeicoes: mapearRefeicoesParaInput(plano.refeicoes),
   };
 }
 
@@ -895,4 +1261,506 @@ export function gerarRefeicoesPadrao(): Array<{
     { nome: 'Lanche da Tarde', horario: '16:00', ordem: 3 },
     { nome: 'Jantar', horario: '19:30', ordem: 4 },
   ];
+}
+
+export function converterPlanoParaModeloInput(
+  plano: PlanoAlimentarOrigem,
+  tituloModelo?: string,
+): CreatePlanoAlimentarInput {
+  return {
+    pacienteId: null,
+    isTemplate: true,
+    titulo: tituloModelo?.trim() || plano.titulo,
+    objetivo: normalizarObjetivoPlano(plano.objetivo),
+    metaCalorias: plano.metaCalorias ?? null,
+    metaProteinas: plano.metaProteinas ?? null,
+    metaCarboidratos: plano.metaCarboidratos ?? null,
+    metaGorduras: plano.metaGorduras ?? null,
+    recomendacaoAguaMl: plano.recomendacaoAguaMl ?? null,
+    observacoes: plano.observacoes ?? null,
+    refeicoes: mapearRefeicoesParaInput(plano.refeicoes),
+  };
+}
+
+// ============================================================================
+// SUBSTITUIÇÃO INTELIGENTE DE ALIMENTOS POR EQUIVALÊNCIA NUTRICIONAL
+// ============================================================================
+
+export type CriterioEquivalencia = 'CALORIAS' | 'CARBOIDRATOS' | 'PROTEINAS' | 'GORDURAS';
+
+export const LIMITE_MIN_GRAMAS_SUBSTITUICAO = 5;
+export const LIMITE_MAX_GRAMAS_SUBSTITUICAO = 1500;
+
+export function detectarCriterioEquivalenciaDominante(alimento: {
+  calorias?: number | null;
+  proteinas?: number | null;
+  carboidratos?: number | null;
+  gorduras?: number | null;
+}): CriterioEquivalencia {
+  const prot = alimento.proteinas ?? 0;
+  const carb = alimento.carboidratos ?? 0;
+  const gord = alimento.gorduras ?? 0;
+
+  const kcalProt = prot * 4;
+  const kcalCarb = carb * 4;
+  const kcalGord = gord * 9;
+  const totalMacroKcal = kcalProt + kcalCarb + kcalGord;
+
+  if (totalMacroKcal <= 0) return 'CALORIAS';
+
+  if (kcalCarb >= kcalProt && kcalCarb >= kcalGord && carb >= 4 && kcalCarb / totalMacroKcal >= 0.4) {
+    return 'CARBOIDRATOS';
+  }
+  if (kcalProt >= kcalCarb && kcalProt >= kcalGord && prot >= 4 && kcalProt / totalMacroKcal >= 0.4) {
+    return 'PROTEINAS';
+  }
+  if (kcalGord >= kcalCarb && kcalGord >= kcalProt && gord >= 4 && kcalGord / totalMacroKcal >= 0.4) {
+    return 'GORDURAS';
+  }
+
+  return 'CALORIAS';
+}
+
+export interface SugestaoMedidaCaseiraEquivalencia {
+  id: string;
+  nome: string;
+  quantidadeUnidades: number;
+  quantidadeEmGramas: number;
+  gramasResultantes: number;
+  erroPercentual: number;
+}
+
+export interface ResultadoSubstituicaoEquivalente {
+  alimentoCalculado: AlimentoCalculavel;
+  alimentoComMedidaCaseira: AlimentoCalculavel | null;
+  gramasEquivalentes: number;
+  gramasCalculadasSemLimite: number;
+  criterioSolicitado: CriterioEquivalencia;
+  criterioUsado: CriterioEquivalencia;
+  usouFallbackCalorias: boolean;
+  limiteAplicado: 'MINIMO' | 'MAXIMO' | null;
+  diferencaKcal: number;
+  diferencaKcalMedidaCaseira: number | null;
+  sugestaoMedidaCaseira: SugestaoMedidaCaseiraEquivalencia | null;
+}
+
+export interface PreviewSubstituicaoEquivalente {
+  alimentoFinal: AlimentoCalculavel;
+  gramasEfetivas: number;
+  diferencaKcal: number;
+  usandoMedidaCaseira: boolean;
+}
+
+/**
+ * Seleciona a medida caseira mais próxima da gramatura equivalente usando múltiplos de 0,5 unidade,
+ * priorizando quantidades práticas entre 0,5 e 6 unidades e menor erro percentual.
+ */
+export function selecionarMelhorMedidaCaseira(
+  medidas: MedidaCaseiraSimples[] | null | undefined,
+  gramasEquivalentes: number,
+): SugestaoMedidaCaseiraEquivalencia | null {
+  if (!medidas?.length || !Number.isFinite(gramasEquivalentes) || gramasEquivalentes <= 0) {
+    return null;
+  }
+
+  const candidatas = medidas.filter((m) => {
+    const nomeNorm = m.nome?.trim().toLowerCase() ?? '';
+    return (
+      nomeNorm.length > 0 &&
+      nomeNorm !== 'ml' &&
+      nomeNorm !== 'g' &&
+      nomeNorm !== 'grama' &&
+      nomeNorm !== 'gramas' &&
+      Number.isFinite(m.quantidadeEmGramas) &&
+      m.quantidadeEmGramas > 1
+    );
+  });
+
+  if (candidatas.length === 0) return null;
+
+  const avaliadas = candidatas.map((m) => {
+    const unidadesRaw = gramasEquivalentes / m.quantidadeEmGramas;
+    const quantidadeUnidades = Math.max(0.5, Math.round(unidadesRaw * 2) / 2);
+    const gramasResultantes = round1(quantidadeUnidades * m.quantidadeEmGramas);
+    const diffGramas = Math.abs(gramasResultantes - gramasEquivalentes);
+    const erroRelativo = diffGramas / gramasEquivalentes;
+    const isPratica = quantidadeUnidades >= 0.5 && quantidadeUnidades <= 6;
+    const distanciaInteiro = Math.abs(quantidadeUnidades - Math.round(quantidadeUnidades));
+
+    return {
+      medida: m,
+      quantidadeUnidades,
+      gramasResultantes,
+      diffGramas,
+      erroRelativo,
+      isPratica,
+      distanciaInteiro,
+    };
+  });
+
+  const praticas = avaliadas.filter((a) => a.isPratica);
+  const pool = praticas.length > 0 ? praticas : avaliadas;
+
+  pool.sort((a, b) => {
+    const erroDiff = a.erroRelativo - b.erroRelativo;
+    if (Math.abs(erroDiff) > 1e-6) return erroDiff;
+    const gramDiff = a.diffGramas - b.diffGramas;
+    if (Math.abs(gramDiff) > 1e-6) return gramDiff;
+    if (praticas.length > 0) {
+      const intDiff = a.distanciaInteiro - b.distanciaInteiro;
+      if (Math.abs(intDiff) > 1e-6) return intDiff;
+    }
+    return a.quantidadeUnidades - b.quantidadeUnidades;
+  });
+
+  const melhor = pool[0];
+  return {
+    id: melhor.medida.id,
+    nome: melhor.medida.nome,
+    quantidadeUnidades: melhor.quantidadeUnidades,
+    quantidadeEmGramas: melhor.medida.quantidadeEmGramas,
+    gramasResultantes: melhor.gramasResultantes,
+    erroPercentual: round1(melhor.erroRelativo * 100),
+  };
+}
+
+function valorPositivoFinito(val: number | null | undefined): number {
+  return typeof val === 'number' && Number.isFinite(val) && val > 0 ? val : 0;
+}
+
+export function calcularSubstituicaoEquivalente(
+  origem: {
+    calorias?: number | null;
+    proteinas?: number | null;
+    carboidratos?: number | null;
+    gorduras?: number | null;
+  },
+  substitutoApi: {
+    id: string;
+    nome: string;
+    calorias?: number | null;
+    proteinas?: number | null;
+    carboidratos?: number | null;
+    gorduras?: number | null;
+    fibra?: number | null;
+    medidasCaseiras?: MedidaCaseiraSimples[] | null;
+  },
+  criterio: CriterioEquivalencia,
+  uidStr: string,
+): ResultadoSubstituicaoEquivalente | null {
+  const obterPar = (crit: CriterioEquivalencia): { alvo: number; base100: number } => {
+    if (crit === 'CARBOIDRATOS') {
+      return {
+        alvo: valorPositivoFinito(origem.carboidratos),
+        base100: valorPositivoFinito(substitutoApi.carboidratos),
+      };
+    }
+    if (crit === 'PROTEINAS') {
+      return {
+        alvo: valorPositivoFinito(origem.proteinas),
+        base100: valorPositivoFinito(substitutoApi.proteinas),
+      };
+    }
+    if (crit === 'GORDURAS') {
+      return {
+        alvo: valorPositivoFinito(origem.gorduras),
+        base100: valorPositivoFinito(substitutoApi.gorduras),
+      };
+    }
+    return {
+      alvo: valorPositivoFinito(origem.calorias),
+      base100: valorPositivoFinito(substitutoApi.calorias),
+    };
+  };
+
+  const criterioSolicitado: CriterioEquivalencia = criterio;
+  let criterioUsado: CriterioEquivalencia = criterio;
+  let usouFallbackCalorias = false;
+  let { alvo, base100 } = obterPar(criterio);
+
+  if (alvo <= 0 || base100 <= 0) {
+    if (criterio !== 'CALORIAS') {
+      const fallbackCal = obterPar('CALORIAS');
+      if (fallbackCal.alvo > 0 && fallbackCal.base100 > 0) {
+        criterioUsado = 'CALORIAS';
+        usouFallbackCalorias = true;
+        alvo = fallbackCal.alvo;
+        base100 = fallbackCal.base100;
+      } else {
+        return null;
+      }
+    } else {
+      return null;
+    }
+  }
+
+  const gramasRaw = (alvo / base100) * 100;
+  if (!Number.isFinite(gramasRaw) || gramasRaw <= 0) {
+    return null;
+  }
+
+  const gramasCalculadasSemLimite = round1(gramasRaw);
+  const limiteAplicado: 'MINIMO' | 'MAXIMO' | null =
+    gramasRaw < LIMITE_MIN_GRAMAS_SUBSTITUICAO
+      ? 'MINIMO'
+      : gramasRaw > LIMITE_MAX_GRAMAS_SUBSTITUICAO
+        ? 'MAXIMO'
+        : null;
+  const gramasEquivalentes = round1(
+    Math.max(LIMITE_MIN_GRAMAS_SUBSTITUICAO, Math.min(LIMITE_MAX_GRAMAS_SUBSTITUICAO, gramasRaw)),
+  );
+
+  const inicial = criarAlimentoInicial(substitutoApi, uidStr);
+  const emGramas: AlimentoCalculavel = {
+    ...inicial,
+    medidaCaseiraId: null,
+    unidade: 'g',
+    quantidade: 100,
+  };
+  const alimentoCalculado = recalcularAlimentoPlano(emGramas, 'quantidade', gramasEquivalentes);
+
+  const sugestaoMedidaCaseira = selecionarMelhorMedidaCaseira(
+    inicial._medidasCaseiras,
+    gramasEquivalentes,
+  );
+
+  let alimentoComMedidaCaseira: AlimentoCalculavel | null = null;
+  let diferencaKcalMedidaCaseira: number | null = null;
+
+  const calOrigem = valorPositivoFinito(origem.calorias);
+  const diferencaKcal = Math.round((alimentoCalculado.calorias ?? 0) - calOrigem);
+
+  if (sugestaoMedidaCaseira) {
+    const comMc = recalcularAlimentoPlano(
+      alimentoCalculado,
+      'medidaCaseiraId',
+      sugestaoMedidaCaseira.id,
+    );
+    alimentoComMedidaCaseira = recalcularAlimentoPlano(
+      comMc,
+      'quantidade',
+      sugestaoMedidaCaseira.quantidadeUnidades,
+    );
+    diferencaKcalMedidaCaseira = Math.round(
+      (alimentoComMedidaCaseira.calorias ?? 0) - calOrigem,
+    );
+  }
+
+  return {
+    alimentoCalculado,
+    alimentoComMedidaCaseira,
+    gramasEquivalentes,
+    gramasCalculadasSemLimite,
+    criterioSolicitado,
+    criterioUsado,
+    usouFallbackCalorias,
+    limiteAplicado,
+    diferencaKcal,
+    diferencaKcalMedidaCaseira,
+    sugestaoMedidaCaseira,
+  };
+}
+
+/**
+ * Fonte única de verdade para o preview e para a confirmação da substituição no plano alimentar.
+ */
+export function obterPreviewSubstituicao(
+  resultado: ResultadoSubstituicaoEquivalente,
+  usarMedidaCaseira: boolean,
+): PreviewSubstituicaoEquivalente {
+  if (usarMedidaCaseira && resultado.alimentoComMedidaCaseira && resultado.sugestaoMedidaCaseira) {
+    return {
+      alimentoFinal: resultado.alimentoComMedidaCaseira,
+      gramasEfetivas: resultado.sugestaoMedidaCaseira.gramasResultantes,
+      diferencaKcal: resultado.diferencaKcalMedidaCaseira ?? resultado.diferencaKcal,
+      usandoMedidaCaseira: true,
+    };
+  }
+
+  return {
+    alimentoFinal: resultado.alimentoCalculado,
+    gramasEfetivas: resultado.gramasEquivalentes,
+    diferencaKcal: resultado.diferencaKcal,
+    usandoMedidaCaseira: false,
+  };
+}
+
+// ============================================================================
+// EVOLUÇÃO ANTROPOMÉTRICA (SÉRIE TEMPORAL PARA GRÁFICOS)
+// ============================================================================
+
+export interface MedidaEvolucaoInput {
+  id: string;
+  data: string | Date;
+  peso?: number | null;
+  altura?: number | null;
+  percentualGordura?: number | null;
+  massaMagraKg?: number | null;
+  massaGordaKg?: number | null;
+  cintura?: number | null;
+  abdomen?: number | null;
+  quadril?: number | null;
+}
+
+export interface PontoEvolucaoAntropometrica {
+  id: string;
+  dataIso: string;
+  dataLabel: string;
+  peso: number | null;
+  imc: number | null;
+  percentualGordura: number | null;
+  massaMagraKg: number | null;
+  massaGordaKg: number | null;
+  cintura: number | null;
+  abdomen: number | null;
+  quadril: number | null;
+}
+
+export interface SerieEvolucaoAntropometrica {
+  pontos: PontoEvolucaoAntropometrica[];
+  variacoes: {
+    peso: number | null;
+    imc: number | null;
+    percentualGordura: number | null;
+    massaMagraKg: number | null;
+    cintura: number | null;
+  };
+}
+
+function numeroFinitoOuNulo(valor: unknown): number | null {
+  return typeof valor === 'number' && Number.isFinite(valor) ? valor : null;
+}
+
+function parseDataValida(data: string | Date | null | undefined): Date | null {
+  if (data === null || data === undefined || data === '') return null;
+  const parsed = data instanceof Date ? new Date(data.getTime()) : new Date(data);
+  return Number.isFinite(parsed.getTime()) ? parsed : null;
+}
+
+function diffMetrica(
+  pontos: PontoEvolucaoAntropometrica[],
+  key: keyof Pick<
+    PontoEvolucaoAntropometrica,
+    'peso' | 'imc' | 'percentualGordura' | 'massaMagraKg' | 'cintura'
+  >,
+): number | null {
+  const validos = pontos
+    .map((p) => p[key])
+    .filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
+  if (validos.length < 2) return null;
+  const delta = validos[validos.length - 1] - validos[0];
+  return Number.isFinite(delta) ? round1(delta) : null;
+}
+
+export function prepararSerieEvolucaoAntropometrica(
+  medidas: ReadonlyArray<MedidaEvolucaoInput>,
+): SerieEvolucaoAntropometrica {
+  const medidasComData = (medidas || [])
+    .map((medida, index) => {
+      const dataObj = parseDataValida(medida.data);
+      return dataObj ? { medida, dataObj, timestamp: dataObj.getTime(), index } : null;
+    })
+    .filter(
+      (
+        item,
+      ): item is { medida: MedidaEvolucaoInput; dataObj: Date; timestamp: number; index: number } =>
+        item !== null,
+    );
+
+  medidasComData.sort((a, b) => a.timestamp - b.timestamp || a.index - b.index);
+
+  const labelsBase = medidasComData.map((item) =>
+    item.dataObj.toLocaleDateString('pt-BR', {
+      day: '2-digit',
+      month: '2-digit',
+      year: '2-digit',
+      timeZone: 'UTC',
+    }),
+  );
+
+  const contagemPorDia = new Map<string, number>();
+  for (const label of labelsBase) {
+    contagemPorDia.set(label, (contagemPorDia.get(label) ?? 0) + 1);
+  }
+
+  const indicePorDia = new Map<string, number>();
+
+  const pontos: PontoEvolucaoAntropometrica[] = medidasComData.map(({ medida, dataObj }, idx) => {
+    const labelBase = labelsBase[idx];
+    const totalNoDia = contagemPorDia.get(labelBase) ?? 1;
+    let dataLabel = labelBase;
+    if (totalNoDia > 1) {
+      const seq = (indicePorDia.get(labelBase) ?? 0) + 1;
+      indicePorDia.set(labelBase, seq);
+      dataLabel = `${labelBase} (#${seq})`;
+    }
+
+    const peso = numeroFinitoOuNulo(medida.peso);
+    const altura = numeroFinitoOuNulo(medida.altura);
+    const imcRaw = calcularIMC(peso, altura);
+
+    return {
+      id: medida.id,
+      dataIso: typeof medida.data === 'string' ? medida.data : dataObj.toISOString(),
+      dataLabel,
+      peso,
+      imc: imcRaw !== null && Number.isFinite(imcRaw) ? round1(imcRaw) : null,
+      percentualGordura: numeroFinitoOuNulo(medida.percentualGordura),
+      massaMagraKg: numeroFinitoOuNulo(medida.massaMagraKg),
+      massaGordaKg: numeroFinitoOuNulo(medida.massaGordaKg),
+      cintura: numeroFinitoOuNulo(medida.cintura),
+      abdomen: numeroFinitoOuNulo(medida.abdomen),
+      quadril: numeroFinitoOuNulo(medida.quadril),
+    };
+  });
+
+  return {
+    pontos,
+    variacoes: {
+      peso: diffMetrica(pontos, 'peso'),
+      imc: diffMetrica(pontos, 'imc'),
+      percentualGordura: diffMetrica(pontos, 'percentualGordura'),
+      massaMagraKg: diffMetrica(pontos, 'massaMagraKg'),
+      cintura: diffMetrica(pontos, 'cintura'),
+    },
+  };
+}
+
+export type AbaGraficoAntropometrico = 'pesoImc' | 'composicao' | 'circunferencias';
+
+export function verificarDadosAbaGrafico(
+  pontos: ReadonlyArray<PontoEvolucaoAntropometrica>,
+  aba: AbaGraficoAntropometrico,
+): { temDadosSuficientes: boolean; mensagemVazio: string } {
+  const contarPontos = (keys: Array<keyof PontoEvolucaoAntropometrica>) =>
+    keys.some(
+      (k) =>
+        pontos.filter((p) => typeof p[k] === 'number' && Number.isFinite(p[k] as number)).length >=
+        2,
+    );
+
+  if (aba === 'pesoImc') {
+    const ok = contarPontos(['peso', 'imc']);
+    return {
+      temDadosSuficientes: ok,
+      mensagemVazio:
+        'São necessárias pelo menos 2 avaliações com Peso ou IMC registrados para exibir o gráfico.',
+    };
+  }
+
+  if (aba === 'composicao') {
+    const ok = contarPontos(['percentualGordura', 'massaMagraKg', 'massaGordaKg']);
+    return {
+      temDadosSuficientes: ok,
+      mensagemVazio:
+        'São necessárias pelo menos 2 avaliações com % de Gordura, Massa Magra ou Massa Gorda para exibir a evolução de composição corporal.',
+    };
+  }
+
+  const ok = contarPontos(['cintura', 'abdomen', 'quadril']);
+  return {
+    temDadosSuficientes: ok,
+    mensagemVazio:
+      'São necessárias pelo menos 2 avaliações com medidas de Cintura, Abdômen ou Quadril para exibir este gráfico.',
+  };
 }
