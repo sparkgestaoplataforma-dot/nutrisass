@@ -1,4 +1,5 @@
-import { describe, it, expect, vi, beforeAll, afterAll } from "vitest";
+import { describe, it, expect, vi, beforeAll, afterAll, beforeEach } from "vitest";
+import { randomUUID } from "node:crypto";
 import "express-async-errors";
 import express from "express";
 import jwt from "jsonwebtoken";
@@ -71,16 +72,80 @@ afterAll(async () => {
   await new Promise<void>((resolve) => server.close(() => resolve()));
 });
 
+// Vínculos `ClinicaUsuario` simulados. O authMiddleware resolve perfil e tipo da
+// clínica a partir deles (o token carrega apenas usuário, clínica ativa e sessão).
+type StatusVinculo = "ATIVO" | "INATIVO";
+const vinculosUsuarios = new Map<
+  string,
+  { perfil: Perfil; tipoClinica: TipoClinica; status: StatusVinculo }
+>();
+
+beforeEach(() => {
+  vinculosUsuarios.clear();
+  prismaMock.clinicaUsuario.findUnique.mockImplementation((async (args: {
+    where: { clinicaId_usuarioId: { clinicaId: string; usuarioId: string } };
+  }) => {
+    const { clinicaId, usuarioId } = args.where.clinicaId_usuarioId;
+    const vinculo = vinculosUsuarios.get(`${usuarioId}:${clinicaId}`);
+    return vinculo
+      ? {
+          perfil: vinculo.perfil,
+          status: vinculo.status,
+          usuario: { email: "teste@nutri.com" },
+          clinica: { tipo: vinculo.tipoClinica },
+        }
+      : null;
+  }) as never);
+});
+
+// Vínculos `ClinicaPaciente` simulados. Por padrão o paciente é COMPARTILHADO: tem
+// vínculo ATIVO com a CLINICA_A e com a CLINICA_B. O isolamento do histórico precisa
+// vir do `clinicaId` do próprio registro, não da existência do vínculo.
+const vinculosPacientes = new Map<string, StatusVinculo>();
+
+function vincularPaciente(clinicaId: string, status: StatusVinculo = "ATIVO") {
+  vinculosPacientes.set(clinicaId, status);
+}
+
+beforeEach(() => {
+  vinculosPacientes.clear();
+  vincularPaciente(CLINICA_A);
+  vincularPaciente(CLINICA_B);
+  prismaMock.clinicaPaciente.findUnique.mockImplementation((async (args: {
+    where: { clinicaId_pacienteId: { clinicaId: string; pacienteId: string } };
+  }) => {
+    const { clinicaId, pacienteId } = args.where.clinicaId_pacienteId;
+    const status = pacienteId === PACIENTE_ID ? vinculosPacientes.get(clinicaId) : undefined;
+    return status ? { status } : null;
+  }) as never);
+});
+
+function registrarVinculo(
+  userId: string,
+  clinicaId: string,
+  perfil: Perfil,
+  tipoClinica: TipoClinica,
+  status: StatusVinculo = "ATIVO",
+) {
+  vinculosUsuarios.set(`${userId}:${clinicaId}`, { perfil, tipoClinica, status });
+}
+
+function accessTokenPara(userId: string, clinicaId: string, extras: Record<string, unknown> = {}) {
+  return jwt.sign(
+    { ...extras, typ: "access", userId, clinicaId, sid: randomUUID() },
+    env.JWT_SECRET,
+  );
+}
+
+/** Token de sessão na clínica informada para um usuário com vínculo ATIVO e o perfil dado. */
 function tokenFor(
   perfil: Perfil,
   tipoClinica: TipoClinica = "CLINICA",
   clinicaId: string = CLINICA_A,
   userId: string = USER_ID,
 ) {
-  return jwt.sign(
-    { userId, clinicaId, email: "teste@nutri.com", perfil, tipoClinica },
-    env.JWT_SECRET,
-  );
+  registrarVinculo(userId, clinicaId, perfil, tipoClinica);
+  return accessTokenPara(userId, clinicaId);
 }
 
 async function call(method: string, path: string, token?: string, body?: unknown) {
@@ -139,8 +204,15 @@ interface ClinicalEndpoint {
   effect: () => MockFn;
   /** Todas as chamadas ao banco que o handler faria (nada deve ocorrer quando negado). */
   dbCalls: () => MockFn[];
-  /** Listagens sempre filtradas por clínica: devolvem 200 (vazio) para outra clínica. */
-  scopedList?: boolean;
+  /**
+   * - list: listagem de histórico; para outra clínica devolve 200 filtrando pelo
+   *   `clinicaId` de PRIMEIRO NÍVEL do registro (paciente compartilhado não vaza histórico).
+   * - create: criação; outra clínica com vínculo cria registro PRÓPRIO (clinicaId dela).
+   * - record (padrão): leitura/alteração por id; registro de outra clínica → 404.
+   */
+  kind?: "list" | "create" | "record";
+  /** Status esperado quando a outra clínica tenta criar (padrão: expectedStatus). */
+  crossClinicCreateStatus?: number;
 }
 
 const db = prismaMock as any;
@@ -149,28 +221,28 @@ const clinicalEndpoints: ClinicalEndpoint[] = [
   // ----- Prontuário -----
   {
     name: "GET /prontuario/:pacienteId/evolucoes",
+    kind: "list",
     method: "GET",
     path: `/api/prontuario/${PACIENTE_ID}/evolucoes`,
     expectedStatus: 200,
     arrange: () => {
-      mockOwned(db.paciente.findFirst, { id: PACIENTE_ID });
       mockValue(db.evolucaoClinica.findMany, []);
     },
     effect: () => db.evolucaoClinica.findMany,
-    dbCalls: () => [db.paciente.findFirst, db.evolucaoClinica.findMany],
+    dbCalls: () => [db.clinicaPaciente.findUnique, db.evolucaoClinica.findMany],
   },
   {
     name: "POST /prontuario/:pacienteId/evolucoes",
+    kind: "create",
     method: "POST",
     path: `/api/prontuario/${PACIENTE_ID}/evolucoes`,
     body: { pacienteId: PACIENTE_ID, estadoClinico: "Estável" },
     expectedStatus: 201,
     arrange: () => {
-      mockOwned(db.paciente.findFirst, { id: PACIENTE_ID });
       mockValue(db.evolucaoClinica.create, { id: RECURSO_ID });
     },
     effect: () => db.evolucaoClinica.create,
-    dbCalls: () => [db.paciente.findFirst, db.evolucaoClinica.create],
+    dbCalls: () => [db.clinicaPaciente.findUnique, db.evolucaoClinica.create],
   },
   {
     name: "PUT /prontuario/evolucoes/:id",
@@ -179,7 +251,7 @@ const clinicalEndpoints: ClinicalEndpoint[] = [
     body: { estadoClinico: "Atualizado" },
     expectedStatus: 200,
     arrange: () => {
-      mockOwned(db.evolucaoClinica.findFirst, { id: RECURSO_ID });
+      mockOwned(db.evolucaoClinica.findFirst, { id: RECURSO_ID, pacienteId: PACIENTE_ID });
       mockValue(db.evolucaoClinica.update, { id: RECURSO_ID });
     },
     effect: () => db.evolucaoClinica.update,
@@ -191,7 +263,7 @@ const clinicalEndpoints: ClinicalEndpoint[] = [
     path: `/api/prontuario/evolucoes/${RECURSO_ID}`,
     expectedStatus: 200,
     arrange: () => {
-      mockOwned(db.evolucaoClinica.findFirst, { id: RECURSO_ID });
+      mockOwned(db.evolucaoClinica.findFirst, { id: RECURSO_ID, pacienteId: PACIENTE_ID });
       mockValue(db.evolucaoClinica.delete, {});
     },
     effect: () => db.evolucaoClinica.delete,
@@ -199,28 +271,28 @@ const clinicalEndpoints: ClinicalEndpoint[] = [
   },
   {
     name: "GET /prontuario/:pacienteId/medidas",
+    kind: "list",
     method: "GET",
     path: `/api/prontuario/${PACIENTE_ID}/medidas`,
     expectedStatus: 200,
     arrange: () => {
-      mockOwned(db.paciente.findFirst, { id: PACIENTE_ID });
       mockValue(db.medida.findMany, []);
     },
     effect: () => db.medida.findMany,
-    dbCalls: () => [db.paciente.findFirst, db.medida.findMany],
+    dbCalls: () => [db.clinicaPaciente.findUnique, db.medida.findMany],
   },
   {
     name: "POST /prontuario/:pacienteId/medidas",
+    kind: "create",
     method: "POST",
     path: `/api/prontuario/${PACIENTE_ID}/medidas`,
     body: { pacienteId: PACIENTE_ID, data: "2026-05-12", peso: 70 },
     expectedStatus: 201,
     arrange: () => {
-      mockOwned(db.paciente.findFirst, { id: PACIENTE_ID });
       mockValue(db.medida.create, { id: RECURSO_ID });
     },
     effect: () => db.medida.create,
-    dbCalls: () => [db.paciente.findFirst, db.medida.create],
+    dbCalls: () => [db.clinicaPaciente.findUnique, db.medida.create],
   },
   {
     name: "PUT /prontuario/medidas/:id",
@@ -229,7 +301,7 @@ const clinicalEndpoints: ClinicalEndpoint[] = [
     body: { peso: 71.5 },
     expectedStatus: 200,
     arrange: () => {
-      mockOwned(db.medida.findFirst, { id: RECURSO_ID });
+      mockOwned(db.medida.findFirst, { id: RECURSO_ID, pacienteId: PACIENTE_ID });
       mockValue(db.medida.update, { id: RECURSO_ID });
     },
     effect: () => db.medida.update,
@@ -241,7 +313,7 @@ const clinicalEndpoints: ClinicalEndpoint[] = [
     path: `/api/prontuario/medidas/${RECURSO_ID}`,
     expectedStatus: 200,
     arrange: () => {
-      mockOwned(db.medida.findFirst, { id: RECURSO_ID });
+      mockOwned(db.medida.findFirst, { id: RECURSO_ID, pacienteId: PACIENTE_ID });
       mockValue(db.medida.delete, {});
     },
     effect: () => db.medida.delete,
@@ -284,7 +356,7 @@ const clinicalEndpoints: ClinicalEndpoint[] = [
     path: `/api/avaliacoes/${RECURSO_ID}`,
     expectedStatus: 204,
     arrange: () => {
-      mockOwned(db.avaliacao.findFirst, { id: RECURSO_ID });
+      mockOwned(db.avaliacao.findFirst, { id: RECURSO_ID, pacienteId: PACIENTE_ID });
       mockValue(db.avaliacao.delete, {});
     },
     effect: () => db.avaliacao.delete,
@@ -296,7 +368,7 @@ const clinicalEndpoints: ClinicalEndpoint[] = [
     method: "GET",
     path: `/api/pacientes/${PACIENTE_ID}/avaliacoes`,
     expectedStatus: 200,
-    scopedList: true,
+    kind: "list",
     arrange: () => {
       mockValue(db.avaliacao.findMany, []);
       mockValue(db.avaliacao.count, 0);
@@ -310,7 +382,7 @@ const clinicalEndpoints: ClinicalEndpoint[] = [
     method: "GET",
     path: "/api/planos-alimentares",
     expectedStatus: 200,
-    scopedList: true,
+    kind: "list",
     arrange: () => mockValue(db.planoAlimentar.findMany, []),
     effect: () => db.planoAlimentar.findMany,
     dbCalls: () => [db.planoAlimentar.findMany],
@@ -326,16 +398,16 @@ const clinicalEndpoints: ClinicalEndpoint[] = [
   },
   {
     name: "POST /planos-alimentares",
+    kind: "create",
     method: "POST",
     path: "/api/planos-alimentares",
     body: { pacienteId: PACIENTE_ID, titulo: "Plano", refeicoes: [] },
     expectedStatus: 201,
     arrange: () => {
-      mockOwned(db.paciente.findFirst, { id: PACIENTE_ID });
       mockValue(db.planoAlimentar.create, { id: RECURSO_ID });
     },
     effect: () => db.planoAlimentar.create,
-    dbCalls: () => [db.paciente.findFirst, db.planoAlimentar.create],
+    dbCalls: () => [db.clinicaPaciente.findUnique, db.planoAlimentar.create],
   },
   {
     name: "PUT /planos-alimentares/:id",
@@ -344,7 +416,7 @@ const clinicalEndpoints: ClinicalEndpoint[] = [
     body: { titulo: "Novo título" },
     expectedStatus: 200,
     arrange: () => {
-      mockOwned(db.planoAlimentar.findFirst, { id: RECURSO_ID });
+      mockOwned(db.planoAlimentar.findFirst, { id: RECURSO_ID, pacienteId: PACIENTE_ID });
       db.$transaction.mockImplementation(async (callback: any) => callback(prismaMock));
       mockValue(db.planoAlimentar.update, { id: RECURSO_ID });
     },
@@ -361,6 +433,7 @@ const clinicalEndpoints: ClinicalEndpoint[] = [
         id: RECURSO_ID,
         isTemplate: false,
         usuarioId: USER_ID,
+        pacienteId: PACIENTE_ID,
       });
       mockValue(db.planoAlimentar.delete, {});
     },
@@ -370,34 +443,39 @@ const clinicalEndpoints: ClinicalEndpoint[] = [
   // ----- Exames de pacientes -----
   {
     name: "GET /exames/paciente/:pacienteId",
+    kind: "list",
     method: "GET",
     path: `/api/exames/paciente/${PACIENTE_ID}`,
     expectedStatus: 200,
     arrange: () => {
-      mockOwned(db.paciente.findFirst, { id: PACIENTE_ID });
       mockValue(db.solicitacaoExame.findMany, []);
     },
     effect: () => db.solicitacaoExame.findMany,
-    dbCalls: () => [db.paciente.findFirst, db.solicitacaoExame.findMany],
+    dbCalls: () => [db.clinicaPaciente.findUnique, db.solicitacaoExame.findMany],
   },
   {
     name: "POST /exames/paciente/:pacienteId",
+    kind: "create",
+    // Exame base pertence à CLINICA_A: a CLINICA_B não pode usá-lo (400, nada criado).
+    crossClinicCreateStatus: 400,
     method: "POST",
     path: `/api/exames/paciente/${PACIENTE_ID}`,
     body: { pacienteId: PACIENTE_ID, exameBaseIds: [EXAME_BASE_ID] },
     expectedStatus: 201,
     arrange: () => {
-      mockOwned(db.paciente.findFirst, { id: PACIENTE_ID });
       db.exameBase.count.mockImplementation(async (args: any) =>
         clinicaIdOf(args?.where) === CLINICA_A ? 1 : 0,
       );
       mockValue(db.solicitacaoExame.create, { id: RECURSO_ID });
     },
     effect: () => db.solicitacaoExame.create,
-    dbCalls: () => [db.paciente.findFirst, db.exameBase.count, db.solicitacaoExame.create],
+    dbCalls: () => [db.clinicaPaciente.findUnique, db.exameBase.count, db.solicitacaoExame.create],
   },
   {
     name: "POST /exames/paciente/:pacienteId/externo",
+    kind: "create",
+    // Exame base pertence à CLINICA_A: a CLINICA_B não pode usá-lo (400, nada criado).
+    crossClinicCreateStatus: 400,
     method: "POST",
     path: `/api/exames/paciente/${PACIENTE_ID}/externo`,
     body: {
@@ -406,14 +484,13 @@ const clinicalEndpoints: ClinicalEndpoint[] = [
     },
     expectedStatus: 201,
     arrange: () => {
-      mockOwned(db.paciente.findFirst, { id: PACIENTE_ID });
       db.exameBase.count.mockImplementation(async (args: any) =>
         clinicaIdOf(args?.where) === CLINICA_A ? 1 : 0,
       );
       mockValue(db.solicitacaoExame.create, { id: RECURSO_ID });
     },
     effect: () => db.solicitacaoExame.create,
-    dbCalls: () => [db.paciente.findFirst, db.exameBase.count, db.solicitacaoExame.create],
+    dbCalls: () => [db.clinicaPaciente.findUnique, db.exameBase.count, db.solicitacaoExame.create],
   },
   {
     name: "DELETE /exames/:id",
@@ -421,7 +498,7 @@ const clinicalEndpoints: ClinicalEndpoint[] = [
     path: `/api/exames/${RECURSO_ID}`,
     expectedStatus: 200,
     arrange: () => {
-      mockOwned(db.solicitacaoExame.findFirst, { id: RECURSO_ID });
+      mockOwned(db.solicitacaoExame.findFirst, { id: RECURSO_ID, pacienteId: PACIENTE_ID });
       mockValue(db.solicitacaoExame.delete, {});
     },
     effect: () => db.solicitacaoExame.delete,
@@ -434,7 +511,10 @@ const clinicalEndpoints: ClinicalEndpoint[] = [
     body: { itemId: RECURSO_ID, dataResultado: "2026-05-12", resultado: "OK" },
     expectedStatus: 200,
     arrange: () => {
-      mockOwned(db.solicitacaoExameItem.findFirst, { id: RECURSO_ID });
+      mockOwned(db.solicitacaoExameItem.findFirst, {
+        id: RECURSO_ID,
+        solicitacao: { pacienteId: PACIENTE_ID },
+      });
       mockValue(db.solicitacaoExameItem.update, { id: RECURSO_ID });
     },
     effect: () => db.solicitacaoExameItem.update,
@@ -500,11 +580,18 @@ describe("autorização clínica (HTTP)", () => {
         endpoint.arrange();
         const res = await request(tokenFor(perfil, tipoClinica, CLINICA_B));
 
-        if (endpoint.scopedList) {
-          // Listagem filtrada pela clínica do token: nada da CLINICA_A é retornado.
+        if (endpoint.kind === "list") {
+          // Paciente compartilhado: a listagem é filtrada pelo clinicaId de PRIMEIRO
+          // NÍVEL do registro histórico (nunca via vínculo do paciente).
           expect(res.status).toBe(endpoint.expectedStatus);
           const filtro = endpoint.effect().mock.calls[0][0].where;
-          expect(clinicaIdOf(filtro)).toBe(CLINICA_B);
+          expect(filtro.clinicaId).toBe(CLINICA_B);
+        } else if (endpoint.kind === "create") {
+          // Paciente compartilhado: a CLINICA_B cria apenas registros dela.
+          expect(res.status).toBe(endpoint.crossClinicCreateStatus ?? endpoint.expectedStatus);
+          for (const [args] of endpoint.effect().mock.calls) {
+            expect((args as { data: { clinicaId: string } }).data.clinicaId).toBe(CLINICA_B);
+          }
         } else {
           expect(res.status).toBe(404);
           // Toda chamada ao banco deve estar filtrada pela clínica do token. Para escritas
@@ -517,9 +604,148 @@ describe("autorização clínica (HTTP)", () => {
     );
   });
 
+  describe("paciente compartilhado entre clínicas: cada clínica vê somente o próprio histórico", () => {
+    const historico = [
+      { id: "registro-da-a", clinicaId: CLINICA_A, pacienteId: PACIENTE_ID, questionario: { regras: [] }, scoreTotal: 0 },
+      { id: "registro-da-b", clinicaId: CLINICA_B, pacienteId: PACIENTE_ID, questionario: { regras: [] }, scoreTotal: 0 },
+    ];
+
+    // Simula o banco: devolve apenas os registros que casam com o clinicaId de primeiro
+    // nível do filtro. Sem esse filtro, devolve TUDO (e o teste acusa o vazamento).
+    function bancoDeHistorico(fn: MockFn) {
+      fn.mockImplementation(async (args: { where?: { clinicaId?: string } }) =>
+        historico.filter((r) => !args?.where?.clinicaId || r.clinicaId === args.where.clinicaId),
+      );
+    }
+
+    type Registro = { id: string };
+    const idsDaLista = (body: { data: Registro[] }) => body.data.map((r) => r.id);
+    const idsPaginados = (body: { data: { data: Registro[] } }) => body.data.data.map((r) => r.id);
+
+    const listagens: Array<{ nome: string; path: string; modelo: () => MockFn; ids: (body: never) => string[] }> = [
+      { nome: "evoluções", path: `/api/prontuario/${PACIENTE_ID}/evolucoes`, modelo: () => db.evolucaoClinica.findMany, ids: idsDaLista },
+      { nome: "medidas", path: `/api/prontuario/${PACIENTE_ID}/medidas`, modelo: () => db.medida.findMany, ids: idsDaLista },
+      { nome: "exames", path: `/api/exames/paciente/${PACIENTE_ID}`, modelo: () => db.solicitacaoExame.findMany, ids: idsDaLista },
+      { nome: "avaliações", path: `/api/pacientes/${PACIENTE_ID}/avaliacoes`, modelo: () => db.avaliacao.findMany, ids: idsPaginados },
+      { nome: "planos alimentares", path: `/api/planos-alimentares?pacienteId=${PACIENTE_ID}`, modelo: () => db.planoAlimentar.findMany, ids: idsDaLista },
+    ];
+
+    it.each(listagens)("$nome: clínica A e clínica B recebem apenas os registros com o seu clinicaId", async (listagem) => {
+      bancoDeHistorico(listagem.modelo());
+      mockValue(db.avaliacao.count, 1);
+
+      const naA = await call("GET", listagem.path, tokenFor("NUTRICIONISTA", "CLINICA", CLINICA_A));
+      const naB = await call("GET", listagem.path, tokenFor("NUTRICIONISTA", "CLINICA", CLINICA_B));
+
+      expect(naA.status).toBe(200);
+      expect(naB.status).toBe(200);
+      expect(listagem.ids(naA.body as never)).toEqual(["registro-da-a"]);
+      expect(listagem.ids(naB.body as never)).toEqual(["registro-da-b"]);
+    });
+  });
+
+  describe("paciente sem vínculo com a clínica da sessão", () => {
+    const escritasEListagens = clinicalEndpoints.filter((e) => e.kind === "list" || e.kind === "create");
+
+    it.each(escritasEListagens.map((e) => [e.name, e] as const))(
+      "%s responde 404 e não consulta nem grava histórico",
+      async (_nome, endpoint) => {
+        if (endpoint.path.startsWith("/api/planos-alimentares") && endpoint.method === "GET") {
+          return; // listagem geral de planos não recebe paciente
+        }
+        endpoint.arrange();
+        vinculosPacientes.delete(CLINICA_B);
+
+        const res = await call(endpoint.method, endpoint.path, tokenFor("NUTRICIONISTA", "CLINICA", CLINICA_B), endpoint.body);
+
+        expect(res.status).toBe(404);
+        expect(endpoint.effect()).not.toHaveBeenCalled();
+      },
+    );
+  });
+
+  describe("vínculo do paciente encerrado (INATIVO): histórico da própria clínica somente leitura", () => {
+    beforeEach(() => vincularPaciente(CLINICA_A, "INATIVO"));
+
+    it.each(clinicalEndpoints.filter((e) => e.kind === "list").map((e) => [e.name, e] as const))(
+      "%s continua acessível para leitura",
+      async (_nome, endpoint) => {
+        endpoint.arrange();
+        const res = await call(endpoint.method, endpoint.path, tokenFor("NUTRICIONISTA"), endpoint.body);
+        expect(res.status).toBe(endpoint.expectedStatus);
+      },
+    );
+
+    it.each(
+      clinicalEndpoints
+        .filter((e) => e.kind !== "list" && e.method !== "GET")
+        .map((e) => [e.name, e] as const),
+    )("%s é bloqueado (404) sem gravar nada", async (_nome, endpoint) => {
+      endpoint.arrange();
+      const res = await call(endpoint.method, endpoint.path, tokenFor("NUTRICIONISTA"), endpoint.body);
+      expect(res.status).toBe(404);
+      expect(endpoint.effect()).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("contexto da sessão resolvido pelo vínculo ClinicaUsuario", () => {
+    const endpoint = clinicalEndpoints[0];
+    const request = (token: string) => call(endpoint.method, endpoint.path, token, endpoint.body);
+
+    it("o mesmo usuário é ADMIN na clínica A (acessa) e SECRETARIA na clínica B (403)", async () => {
+      endpoint.arrange();
+      const naClinicaA = tokenFor("ADMIN", "CLINICA", CLINICA_A, USER_ID);
+      const naClinicaB = tokenFor("SECRETARIA", "CLINICA", CLINICA_B, USER_ID);
+
+      expect((await request(naClinicaA)).status).toBe(endpoint.expectedStatus);
+
+      const negado = await request(naClinicaB);
+      expect(negado.status).toBe(403);
+    });
+
+    it("vínculo INATIVO não autoriza, mesmo com token válido (401, sem tocar os dados)", async () => {
+      endpoint.arrange();
+      registrarVinculo(USER_ID, CLINICA_A, "ADMIN", "CLINICA", "INATIVO");
+
+      const res = await request(accessTokenPara(USER_ID, CLINICA_A));
+
+      expect(res.status).toBe(401);
+      endpoint.dbCalls().forEach((fn) => expect(fn).not.toHaveBeenCalled());
+    });
+
+    it("usuário sem vínculo com a clínica do token recebe 401", async () => {
+      endpoint.arrange();
+      const res = await request(accessTokenPara(USER_ID, CLINICA_B));
+      expect(res.status).toBe(401);
+      endpoint.dbCalls().forEach((fn) => expect(fn).not.toHaveBeenCalled());
+    });
+
+    it("perfil embutido no token é ignorado: vale o perfil do vínculo", async () => {
+      endpoint.arrange();
+      registrarVinculo(USER_ID, CLINICA_A, "SECRETARIA", "CLINICA");
+
+      const res = await request(
+        accessTokenPara(USER_ID, CLINICA_A, { perfil: "ADMIN", tipoClinica: "AUTONOMO" }),
+      );
+
+      expect(res.status).toBe(403);
+      endpoint.dbCalls().forEach((fn) => expect(fn).not.toHaveBeenCalled());
+    });
+
+    it("token no formato antigo (sem sessão) é recusado com 401", async () => {
+      endpoint.arrange();
+      registrarVinculo(USER_ID, CLINICA_A, "ADMIN", "CLINICA");
+      const antigo = jwt.sign(
+        { userId: USER_ID, clinicaId: CLINICA_A, email: "teste@nutri.com", perfil: "ADMIN", tipoClinica: "CLINICA" },
+        env.JWT_SECRET,
+      );
+
+      expect((await request(antigo)).status).toBe(401);
+    });
+  });
+
   describe("exames: itens de exame de outra clínica", () => {
     it("rejeita solicitação com exame base de outra clínica (400) sem criar nada", async () => {
-      mockOwned(db.paciente.findFirst, { id: PACIENTE_ID });
       mockValue(db.exameBase.count, 0);
 
       const res = await call(
@@ -564,22 +790,33 @@ describe("autorização clínica (HTTP)", () => {
     describe.each<Perfil>(["ADMIN", "SECRETARIA"])("%s", (perfil) => {
       const token = () => tokenFor(perfil, "CLINICA");
 
-      it("GET /pacientes retorna 200", async () => {
-        mockValue(db.paciente.findMany, []);
-        mockValue(db.paciente.count, 0);
+      const cadastroNaClinica = {
+        status: "ATIVO",
+        convenioId: null,
+        convenio: null,
+        paciente: { id: PACIENTE_ID, nome: "Ana", agendamentos: [] },
+      };
+
+      it("GET /pacientes lista somente pacientes com vínculo ATIVO na clínica do token", async () => {
+        mockValue(db.clinicaPaciente.findMany, []);
+        mockValue(db.clinicaPaciente.count, 0);
         const res = await call("GET", "/api/pacientes", token());
         expect(res.status).toBe(200);
-        expect(db.paciente.findMany).toHaveBeenCalledTimes(1);
+        expect(db.clinicaPaciente.findMany.mock.calls[0][0].where).toMatchObject({
+          clinicaId: CLINICA_A,
+          status: "ATIVO",
+        });
       });
 
-      it("GET /pacientes/:id retorna 200 sem dados clínicos relacionados", async () => {
-        mockValue(db.paciente.findFirst, { id: PACIENTE_ID, nome: "Ana", convenio: null, agendamentos: [] });
+      it("GET /pacientes/:id retorna 200 sem dados clínicos e só com agendamentos da própria clínica", async () => {
+        mockValue(db.clinicaPaciente.findUnique, cadastroNaClinica);
         const res = await call("GET", `/api/pacientes/${PACIENTE_ID}`, token());
 
         expect(res.status).toBe(200);
-        const { where, include } = db.paciente.findFirst.mock.calls[0][0];
-        expect(where).toEqual({ id: PACIENTE_ID, clinicaId: CLINICA_A });
-        expect(Object.keys(include).sort()).toEqual(["agendamentos", "convenio"]);
+        const { where, select } = db.clinicaPaciente.findUnique.mock.calls[0][0];
+        expect(where).toEqual({ clinicaId_pacienteId: { clinicaId: CLINICA_A, pacienteId: PACIENTE_ID } });
+        expect(Object.keys(select.paciente.include)).toEqual(["agendamentos"]);
+        expect(select.paciente.include.agendamentos.where).toEqual({ clinicaId: CLINICA_A });
         for (const relacaoClinica of [
           "evolucoes",
           "medidas",
@@ -592,23 +829,65 @@ describe("autorização clínica (HTTP)", () => {
         }
       });
 
-      it("POST /pacientes retorna 201 e grava na clínica do token", async () => {
+      it("POST /pacientes retorna 201 e cria o vínculo na clínica do token", async () => {
+        mockValue(db.paciente.findUnique, null);
         mockValue(db.paciente.create, { id: PACIENTE_ID });
+        mockValue(db.clinicaPaciente.findUnique, cadastroNaClinica);
+        const res = await call("POST", "/api/pacientes", token(), {
+          nome: "Maria Souza",
+          cpf: "123.456.789-01",
+          whatsapp: "11999998888",
+        });
+        expect(res.status).toBe(201);
+        const { data } = db.paciente.create.mock.calls[0][0];
+        expect(data.cpf).toBe("12345678901");
+        expect(data.vinculos.create).toEqual({ clinicaId: CLINICA_A, convenioId: null, status: "ATIVO" });
+      });
+
+      it("POST /pacientes com CPF já cadastrado em outra clínica vincula sem duplicar a identidade (transparente para a tela)", async () => {
+        mockValue(db.paciente.findUnique, { id: PACIENTE_ID });
+        db.clinicaPaciente.findUnique
+          .mockResolvedValueOnce(null)
+          .mockResolvedValueOnce(cadastroNaClinica);
         const res = await call("POST", "/api/pacientes", token(), {
           nome: "Maria Souza",
           cpf: "12345678901",
           whatsapp: "11999998888",
         });
         expect(res.status).toBe(201);
-        expect(db.paciente.create.mock.calls[0][0].data.clinicaId).toBe(CLINICA_A);
+        expect(res.body.data.id).toBe(PACIENTE_ID);
+        expect(db.paciente.create).not.toHaveBeenCalled();
+        expect(db.paciente.update).not.toHaveBeenCalled();
+        expect(db.clinicaPaciente.create).toHaveBeenCalledWith({
+          data: { clinicaId: CLINICA_A, pacienteId: PACIENTE_ID, convenioId: null, status: "ATIVO" },
+        });
       });
 
       it("PUT /pacientes/:id retorna 200", async () => {
-        mockOwned(db.paciente.findFirst, { id: PACIENTE_ID });
+        mockValue(db.clinicaPaciente.findUnique, cadastroNaClinica);
+        db.$transaction.mockImplementation(async (callback: (tx: typeof prismaMock) => unknown) => callback(prismaMock));
         mockValue(db.paciente.update, { id: PACIENTE_ID });
         const res = await call("PUT", `/api/pacientes/${PACIENTE_ID}`, token(), { nome: "Maria S." });
         expect(res.status).toBe(200);
-        expect(db.paciente.update).toHaveBeenCalledTimes(1);
+        // Mesma semântica da edição atual (sexo/datas ausentes são limpos); convênio no vínculo.
+        expect(db.paciente.update).toHaveBeenCalledWith({
+          where: { id: PACIENTE_ID },
+          data: { nome: "Maria S.", sexo: null, dataNascimento: null, validadeCarteira: null },
+        });
+        expect(db.clinicaPaciente.update).toHaveBeenCalledWith({
+          where: { clinicaId_pacienteId: { clinicaId: CLINICA_A, pacienteId: PACIENTE_ID } },
+          data: { convenioId: null },
+        });
+      });
+
+      it("DELETE /pacientes/:id encerra o vínculo sem excluir a identidade nem o histórico", async () => {
+        const res = await call("DELETE", `/api/pacientes/${PACIENTE_ID}`, token());
+        expect(res.status).toBe(200);
+        expect(db.clinicaPaciente.update).toHaveBeenCalledWith({
+          where: { clinicaId_pacienteId: { clinicaId: CLINICA_A, pacienteId: PACIENTE_ID } },
+          data: { status: "INATIVO" },
+        });
+        expect(db.paciente.delete).not.toHaveBeenCalled();
       });
 
       it("GET /exames/base (catálogo) retorna 200", async () => {
@@ -627,12 +906,26 @@ describe("autorização clínica (HTTP)", () => {
       });
 
       it("GET /agendamentos/:id/guia-tiss retorna 200 sem relações clínicas", async () => {
-        mockOwned(db.agendamento.findFirst, { id: RECURSO_ID, paciente: {}, nutricionista: null, criadoPor: null });
+        mockOwned(db.agendamento.findFirst, {
+          id: RECURSO_ID,
+          pacienteId: PACIENTE_ID,
+          nutricionistaId: USER_ID,
+          criadoPorUsuarioId: USER_ID,
+          paciente: {},
+          nutricionista: { id: USER_ID },
+          criadoPor: { id: USER_ID },
+        });
+        mockValue(db.clinicaUsuario.findMany, [{ usuarioId: USER_ID, perfil }]);
         const res = await call("GET", `/api/agendamentos/${RECURSO_ID}/guia-tiss`, token());
         expect(res.status).toBe(200);
         const { include } = db.agendamento.findFirst.mock.calls[0][0];
         expect(Object.keys(include).sort()).toEqual(["clinica", "convenio", "criadoPor", "nutricionista", "paciente"]);
-        expect(Object.keys(include.paciente.include)).toEqual(["convenio"]);
+        // Paciente sem relações clínicas; o convênio do paciente vem do vínculo com ESTA clínica.
+        expect(include.paciente).toBe(true);
+        expect(db.clinicaPaciente.findUnique.mock.calls[0][0].where).toEqual({
+          clinicaId_pacienteId: { clinicaId: CLINICA_A, pacienteId: PACIENTE_ID },
+        });
+        expect(res.body.data.nutricionista.perfil).toBe(perfil);
       });
 
       it("GET /relatorios retorna 200 apenas com dados de agendamento", async () => {
@@ -645,7 +938,7 @@ describe("autorização clínica (HTTP)", () => {
       });
 
       it("GET /dashboard retorna 200", async () => {
-        mockValue(db.paciente.count, 0);
+        mockValue(db.clinicaPaciente.count, 0);
         mockValue(db.agendamento.count, 0);
         mockValue(db.agendamento.findMany, []);
         const res = await call("GET", "/api/dashboard", token());
@@ -665,20 +958,53 @@ describe("autorização clínica (HTTP)", () => {
       expect(db.paciente.findUnique.mock.calls[0][0].select).toEqual({ nome: true });
     });
 
-    it("POST /pacientes/:id/questionarios/:qid/avaliacoes aceita resposta sem token", async () => {
-      mockValue(db.paciente.findUnique, { id: PACIENTE_ID, clinicaId: CLINICA_A });
-      mockValue(db.questionario.findUnique, { id: QUESTIONARIO_ID, ativo: true, clinicaId: CLINICA_A });
-      mockValue(db.avaliacao.create, { id: RECURSO_ID });
-
-      const res = await call(
+    const questionarioDaClinicaA = {
+      clinicaId: CLINICA_A,
+      ativo: true,
+      labelEscolha: [{ nota: 0 }, { nota: 1 }, { nota: 2 }],
+      modulos: [{ perguntas: [{ id: PERGUNTA_ID }] }],
+    };
+    const responder = (respostas: unknown) =>
+      call(
         "POST",
         `/api/pacientes/${PACIENTE_ID}/questionarios/${QUESTIONARIO_ID}/avaliacoes`,
         undefined,
-        { respostas: [{ perguntaId: PERGUNTA_ID, nota: 2 }] },
+        { respostas },
       );
 
+    it("POST /pacientes/:id/questionarios/:qid/avaliacoes aceita resposta sem token na clínica do questionário", async () => {
+      mockValue(db.questionario.findUnique, questionarioDaClinicaA);
+      mockValue(db.avaliacao.create, { id: RECURSO_ID });
+
+      const res = await responder([{ perguntaId: PERGUNTA_ID, nota: 2 }]);
+
       expect(res.status).toBe(201);
-      expect(db.avaliacao.create).toHaveBeenCalledTimes(1);
+      const { data } = db.avaliacao.create.mock.calls[0][0];
+      expect(data.clinicaId).toBe(CLINICA_A);
+      expect(data.scoreTotal).toBe(2);
+    });
+
+    it("recusa paciente sem vínculo com a clínica do questionário (404)", async () => {
+      vinculosPacientes.delete(CLINICA_A);
+      mockValue(db.questionario.findUnique, questionarioDaClinicaA);
+
+      const res = await responder([{ perguntaId: PERGUNTA_ID, nota: 2 }]);
+
+      expect(res.status).toBe(404);
+      expect(db.avaliacao.create).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["pergunta de outro questionário", [{ perguntaId: RECURSO_ID, nota: 1 }]],
+      ["pergunta repetida", [{ perguntaId: PERGUNTA_ID, nota: 1 }, { perguntaId: PERGUNTA_ID, nota: 1 }]],
+      ["nota fora da escala do questionário", [{ perguntaId: PERGUNTA_ID, nota: 4 }]],
+    ])("recusa %s (400) sem gravar", async (_caso, respostas) => {
+      mockValue(db.questionario.findUnique, questionarioDaClinicaA);
+
+      const res = await responder(respostas);
+
+      expect(res.status).toBe(400);
+      expect(db.avaliacao.create).not.toHaveBeenCalled();
     });
 
     it("não concede acesso público a históricos ou resultados clínicos", async () => {
@@ -743,7 +1069,7 @@ describe("autorização clínica (HTTP)", () => {
         refeicoes: [],
       });
       expect(okTemplate.status).toBe(201);
-      expect(db.paciente.findFirst).not.toHaveBeenCalled();
+      expect(db.clinicaPaciente.findUnique).not.toHaveBeenCalled();
 
       vi.clearAllMocks();
       const modeloComPaciente = await call("POST", "/api/planos-alimentares", token, {

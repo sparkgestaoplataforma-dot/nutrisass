@@ -46,7 +46,7 @@ export async function excluir(req: Request<{ id: string }>, res: Response) {
   const clinicaId = getClinicaId(req);
   const { id } = req.params;
 
-  await service.excluirPacienteClinica(id, clinicaId);
+  await service.encerrarVinculoPaciente(id, clinicaId);
   return res.json({ success: true, message: "Paciente excluído" });
 }
 

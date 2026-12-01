@@ -49,15 +49,23 @@ Cada módulo em `apps/api/src/modules/<modulo>/` deve respeitar estritamente a s
 
 ## 3. Regras de Negócio e Segurança Inegociáveis
 
-1. **Isolamento Multi-Tenant Obrigatório (`clinicaId`)**:
-   - Todo recurso pertence a uma clínica (`clinicaId`).
-   - Toda leitura, atualização ou exclusão no Prisma **DEVE** validar o `clinicaId` do token JWT (seja diretamente no `where: { id, clinicaId }` ou via relação `where: { id, paciente: { clinicaId } }`).
-   - Caso o recurso não exista ou pertença a outra clínica, lance `new AppError('... não encontrado', 404)`.
-2. **Proteção de Dados Clínicos (`clinicalGuard` — LGPD e CFN)**:
+1. **Identidades Globais e Vínculos por Clínica**:
+   - `Usuario` e `Paciente` são **identidades globais**: não possuem `clinicaId` nem `perfil`.
+   - A participação em cada clínica é representada por `ClinicaUsuario` (com `perfil` e `status` ATIVO/INATIVO) e `ClinicaPaciente` (com o `convenioId` daquela clínica).
+   - **Perfil e tipo da clínica vêm sempre do vínculo ativo**, resolvidos pelo `authMiddleware` a cada requisição. Nunca confie em `clinicaId`, `perfil`, `usuarioId` ou permissões enviados pelo cliente.
+   - Use os helpers de `apps/api/src/modules/vinculos/infra/vinculos.service.ts` (`buscarVinculoUsuarioAtivo`, `garantirProfissionalVinculado`, `garantirPacienteVinculado`) em vez de reimplementar a checagem em cada módulo.
+2. **Isolamento Multi-Tenant Obrigatório (`clinicaId`)**:
+   - Todo registro histórico (`Agendamento`, `Avaliacao`, `PlanoAlimentar`, `EvolucaoClinica`, `Medida`, `SolicitacaoExame`) possui `clinicaId` próprio — a clínica em que foi criado — e referencia o paciente global por `pacienteId`.
+   - Toda criação grava o `clinicaId` do contexto autenticado (`getClinicaId(req)`).
+   - Toda leitura, atualização ou exclusão filtra pelo **`clinicaId` do próprio registro** (`where: { id, clinicaId }` ou `where: { pacienteId, clinicaId }`).
+   - **PROIBIDO** filtrar histórico via vínculo do paciente (`paciente: { vinculos: { some: { clinicaId } } }`) ou apenas por `pacienteId`: o compartilhamento da identidade do paciente NÃO compartilha o histórico clínico entre clínicas.
+   - Antes de usar um `pacienteId` em uma operação, valide o vínculo com `garantirPacienteVinculado(pacienteId, clinicaId)`.
+   - Caso o recurso não exista, pertença a outra clínica ou o paciente não tenha vínculo, lance `new AppError('... não encontrado', 404)`.
+3. **Proteção de Dados Clínicos (`clinicalGuard` — LGPD e CFN)**:
    - Dados clínicos (Prontuário, Evolução Clínica, Medidas Antropométricas, Planos Alimentares, Exames e Avaliações/Questionários respondidos) são exclusivos de profissionais de saúde.
    - Em clínicas (`TipoClinica.CLINICA`), usuários com perfil `SECRETARIA` **NÃO TÊM ACESSO** a rotas clínicas (`403 Forbidden`) e não podem receber dados clínicos aninhados em rotas cadastrais (`/pacientes`, `/agendamentos`, `/relatorios`, `/dashboard`).
    - Em consultórios individuais (`TipoClinica.AUTONOMO`), o acesso é permitido conforme regra do `clinicalGuard`.
-3. **Datas sem Deslocamento de Fuso Horário**:
+4. **Datas sem Deslocamento de Fuso Horário**:
    - Datas puras (como `dataNascimento`, `data` da medida ou `dataResultado` de exame) devem ser formatadas com `{ timeZone: 'UTC' }` ou ISO `YYYY-MM-DD` para evitar recuo de 1 dia no fuso `America/Sao_Paulo` (`-03:00`).
 
 ---

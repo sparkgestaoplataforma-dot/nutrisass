@@ -14,7 +14,9 @@ router.use(authMiddleware);
 router.get("/meu-perfil", controller.meuPerfil);
 router.put("/meu-perfil", validate(updateMeuPerfilSchema), controller.atualizarMeuPerfil);
 
-// Listagem de nutricionistas (todos os perfis precisam para filtros de UI)
+// Listagem de nutricionistas (todos os perfis precisam para filtros de UI).
+// O `clinicaId` da URL é mantido por compatibilidade, mas ignorado: a clínica vem
+// sempre da sessão (impede listar profissionais de outra clínica).
 router.get("/nutricionistas/clinicaId/:clinicaId", roleGuard("ADMIN", "NUTRICIONISTA", "SECRETARIA"), controller.listarNutricionistas);
 
 // Gerenciamento de usuários (ADMIN e SECRETARIA)

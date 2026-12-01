@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { cpfSchema } from "./cpf.schema.js";
 
 export const loginSchema = z.object({
   email: z.string().email("E-mail inválido"),
@@ -10,6 +11,8 @@ export type LoginInput = z.infer<typeof loginSchema>;
 export const createUsuarioSchema = z.object({
   nome: z.string().min(2, "Nome deve ter no mínimo 2 caracteres"),
   email: z.string().email("E-mail inválido"),
+  /** Opcional: o cadastro atual não coleta CPF do usuário. Quando enviado, deve ser válido. */
+  cpf: cpfSchema.optional(),
   senha: z.string().min(6, "Senha deve ter no mínimo 6 caracteres"),
   perfil: z.enum(["ADMIN", "NUTRICIONISTA", "SECRETARIA"]),
   crn: z.string().trim().max(30, "CRN deve ter no máximo 30 caracteres").nullable().optional(),

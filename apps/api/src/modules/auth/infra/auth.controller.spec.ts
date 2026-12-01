@@ -1,4 +1,6 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, type Mock } from "vitest";
+import type { Request, Response } from "express";
+import type { RequestUser } from "@/shared/middlewares/auth";
 import { login, refresh, logout, me } from "./auth.controller";
 import * as loginUseCase from "../application/login.usecase";
 import * as refreshUseCase from "../application/refresh.usecase";
@@ -13,19 +15,28 @@ vi.mock("../application/refresh.usecase", () => ({
 }));
 
 vi.mock("../application/logout.usecase", () => ({
-  logoutUseCase: vi.fn().mockResolvedValue(true),
+  logoutUseCase: vi.fn().mockResolvedValue(undefined),
 }));
 
 describe("auth.controller", () => {
-  let mockReq: any;
-  let mockRes: any;
+  let mockReq: { body: Record<string, unknown>; headers: { authorization: string }; user: RequestUser };
+  let mockRes: { json: Mock; status: Mock };
+  const req = () => mockReq as unknown as Request;
+  const res = () => mockRes as unknown as Response;
 
   beforeEach(() => {
     vi.clearAllMocks();
     mockReq = {
       body: {},
       headers: { authorization: "Bearer token123" },
-      user: { userId: "user-1", email: "test@test.com" }
+      user: {
+        userId: "user-1",
+        clinicaId: "clinica-1",
+        email: "test@test.com",
+        perfil: "ADMIN",
+        tipoClinica: "CLINICA",
+        sid: "sessao-1",
+      },
     };
     mockRes = {
       json: vi.fn(),
@@ -34,21 +45,21 @@ describe("auth.controller", () => {
   });
 
   describe("login", () => {
-    it("deve realizar login e retornar tokens", async () => {
+    it("deve realizar login e retornar os tokens", async () => {
       mockReq.body = { email: "test@test.com", senha: "123" };
-      await login(mockReq, mockRes);
+      await login(req(), res());
 
       expect(loginUseCase.loginUseCase).toHaveBeenCalledWith(mockReq.body);
-      expect(mockRes.json).toHaveBeenCalledWith(expect.objectContaining({
+      expect(mockRes.json).toHaveBeenCalledWith({
         success: true,
-        data: { accessToken: "abc", refreshToken: "def" }
-      }));
+        data: { accessToken: "abc", refreshToken: "def" },
+      });
     });
   });
 
   describe("refresh", () => {
     it("deve dar erro se refreshToken não for enviado", async () => {
-      await refresh(mockReq, mockRes);
+      await refresh(req(), res());
 
       expect(mockRes.status).toHaveBeenCalledWith(400);
       expect(mockRes.json).toHaveBeenCalledWith(expect.objectContaining({ success: false }));
@@ -56,7 +67,7 @@ describe("auth.controller", () => {
 
     it("deve renovar os tokens", async () => {
       mockReq.body = { refreshToken: "def" };
-      await refresh(mockReq, mockRes);
+      await refresh(req(), res());
 
       expect(refreshUseCase.refreshUseCase).toHaveBeenCalledWith("def");
       expect(mockRes.json).toHaveBeenCalledWith(expect.objectContaining({ success: true }));
@@ -64,22 +75,29 @@ describe("auth.controller", () => {
   });
 
   describe("logout", () => {
-    it("deve realizar logout", async () => {
-      await logout(mockReq, mockRes);
+    it("deve encerrar somente a sessão atual", async () => {
+      await logout(req(), res());
 
-      expect(logoutUseCase.logoutUseCase).toHaveBeenCalledWith("user-1", "token123");
+      expect(logoutUseCase.logoutUseCase).toHaveBeenCalledWith("user-1", "sessao-1", "token123");
       expect(mockRes.json).toHaveBeenCalledWith(expect.objectContaining({ success: true }));
     });
   });
 
   describe("me", () => {
-    it("deve retornar o usuário logado", async () => {
-      await me(mockReq, mockRes);
+    it("deve retornar o contexto da clínica ativa sem expor o identificador da sessão", async () => {
+      await me(req(), res());
 
-      expect(mockRes.json).toHaveBeenCalledWith(expect.objectContaining({
+      expect(mockRes.json).toHaveBeenCalledWith({
         success: true,
-        data: mockReq.user
-      }));
+        data: {
+          userId: "user-1",
+          clinicaId: "clinica-1",
+          email: "test@test.com",
+          perfil: "ADMIN",
+          tipoClinica: "CLINICA",
+        },
+      });
     });
   });
+
 });

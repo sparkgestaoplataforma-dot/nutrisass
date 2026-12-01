@@ -6,6 +6,21 @@ export const Perfil = {
 
 export type Perfil = (typeof Perfil)[keyof typeof Perfil];
 
+/** Situação do vínculo entre uma identidade global e uma clínica. */
+export const StatusVinculo = {
+  ATIVO: 'ATIVO',
+  INATIVO: 'INATIVO',
+} as const;
+
+export type StatusVinculo = (typeof StatusVinculo)[keyof typeof StatusVinculo];
+
+export const TipoClinica = {
+  AUTONOMO: 'AUTONOMO',
+  CLINICA: 'CLINICA',
+} as const;
+
+export type TipoClinica = (typeof TipoClinica)[keyof typeof TipoClinica];
+
 export const Sexo = {
   MASCULINO: 'MASCULINO',
   FEMININO: 'FEMININO',

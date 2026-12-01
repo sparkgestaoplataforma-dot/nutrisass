@@ -1,21 +1,35 @@
+import type {
+  CreateEvolucaoInput,
+  CreateMedidaInput,
+  UpdateEvolucaoInput,
+  UpdateMedidaInput,
+} from '@nutricao/shared';
 import { prisma } from '@/shared/providers/prisma';
 import { AppError } from '@/shared/middlewares/errorHandler';
+import { garantirPacienteVinculado } from '@/modules/vinculos/infra/vinculos.service';
 
-async function garantirPacienteDaClinica(pacienteId: string, clinicaId: string) {
-  const paciente = await prisma.paciente.findFirst({ where: { id: pacienteId, clinicaId } });
-  if (!paciente) throw new AppError('Paciente não encontrado', 404);
-  return paciente;
-}
+/**
+ * Prontuário (evoluções e medidas). Isolamento:
+ * - todo registro é lido/alterado pelo `clinicaId` do PRÓPRIO registro;
+ * - o paciente compartilhado com outras clínicas não expõe o histórico delas;
+ * - criação grava o `clinicaId` da sessão e exige vínculo ATIVO do paciente;
+ * - vínculo encerrado: a clínica ainda lê o próprio histórico, mas não o altera;
+ * - o profissional responsável (`usuarioId`) vem sempre da sessão, nunca do cliente.
+ */
+
+/** Profissional que registrou o evento (nulo em registros anteriores a este campo). */
+const incluirResponsavel = { usuario: { select: { id: true, nome: true } } } as const;
 
 // ==========================================
 // Evolução Clínica
 // ==========================================
 
 export async function listarEvolucoesPaciente(pacienteId: string, clinicaId: string) {
-  await garantirPacienteDaClinica(pacienteId, clinicaId);
+  await garantirPacienteVinculado(pacienteId, clinicaId, { permitirEncerrado: true });
 
   return prisma.evolucaoClinica.findMany({
-    where: { pacienteId },
+    where: { pacienteId, clinicaId },
+    include: incluirResponsavel,
     orderBy: { criadoEm: 'desc' },
   });
 }
@@ -23,36 +37,41 @@ export async function listarEvolucoesPaciente(pacienteId: string, clinicaId: str
 export async function criarEvolucaoPaciente(
   pacienteId: string,
   clinicaId: string,
-  dados: Record<string, unknown>,
+  dados: CreateEvolucaoInput,
+  usuarioId: string,
 ) {
-  await garantirPacienteDaClinica(pacienteId, clinicaId);
+  await garantirPacienteVinculado(pacienteId, clinicaId);
 
+  const { pacienteId: _ignorado, ...campos } = dados;
   return prisma.evolucaoClinica.create({
-    data: { ...(dados as any), pacienteId },
+    data: { ...campos, pacienteId, clinicaId, usuarioId },
   });
+}
+
+async function buscarEvolucaoEditavel(id: string, clinicaId: string) {
+  const existente = await prisma.evolucaoClinica.findFirst({
+    where: { id, clinicaId },
+    select: { pacienteId: true },
+  });
+  if (!existente) throw new AppError('Evolução não encontrada', 404);
+  await garantirPacienteVinculado(existente.pacienteId, clinicaId);
 }
 
 export async function editarEvolucaoPaciente(
   id: string,
   clinicaId: string,
-  dados: Record<string, unknown>,
+  dados: UpdateEvolucaoInput,
 ) {
-  const existente = await prisma.evolucaoClinica.findFirst({
-    where: { id, paciente: { clinicaId } },
-  });
-  if (!existente) throw new AppError('Evolução não encontrada', 404);
+  await buscarEvolucaoEditavel(id, clinicaId);
 
   return prisma.evolucaoClinica.update({
     where: { id },
-    data: dados as any,
+    data: dados,
   });
 }
 
 export async function excluirEvolucaoPaciente(id: string, clinicaId: string) {
-  const existente = await prisma.evolucaoClinica.findFirst({
-    where: { id, paciente: { clinicaId } },
-  });
-  if (!existente) throw new AppError('Evolução não encontrada', 404);
+  await buscarEvolucaoEditavel(id, clinicaId);
 
   await prisma.evolucaoClinica.delete({ where: { id } });
 }
@@ -62,10 +81,11 @@ export async function excluirEvolucaoPaciente(id: string, clinicaId: string) {
 // ==========================================
 
 export async function listarMedidasPaciente(pacienteId: string, clinicaId: string) {
-  await garantirPacienteDaClinica(pacienteId, clinicaId);
+  await garantirPacienteVinculado(pacienteId, clinicaId, { permitirEncerrado: true });
 
   return prisma.medida.findMany({
-    where: { pacienteId },
+    where: { pacienteId, clinicaId },
+    include: incluirResponsavel,
     orderBy: { data: 'desc' },
   });
 }
@@ -73,47 +93,48 @@ export async function listarMedidasPaciente(pacienteId: string, clinicaId: strin
 export async function criarMedidaPaciente(
   pacienteId: string,
   clinicaId: string,
-  dados: Record<string, any>,
+  dados: CreateMedidaInput,
+  usuarioId: string,
 ) {
-  await garantirPacienteDaClinica(pacienteId, clinicaId);
+  await garantirPacienteVinculado(pacienteId, clinicaId);
 
+  const { pacienteId: _ignorado, data, ...campos } = dados;
   return prisma.medida.create({
     data: {
-      ...dados,
+      ...campos,
       pacienteId,
-      data: new Date(dados.data),
+      clinicaId,
+      usuarioId,
+      data: new Date(data),
     },
   });
+}
+
+async function buscarMedidaEditavel(id: string, clinicaId: string) {
+  const existente = await prisma.medida.findFirst({
+    where: { id, clinicaId },
+    select: { pacienteId: true },
+  });
+  if (!existente) throw new AppError('Medida não encontrada', 404);
+  await garantirPacienteVinculado(existente.pacienteId, clinicaId);
 }
 
 export async function editarMedidaPaciente(
   id: string,
   clinicaId: string,
-  dados: Record<string, any>,
+  dados: UpdateMedidaInput,
 ) {
-  const existente = await prisma.medida.findFirst({
-    where: { id, paciente: { clinicaId } },
-  });
-  if (!existente) throw new AppError('Medida não encontrada', 404);
+  await buscarMedidaEditavel(id, clinicaId);
 
-  const { pacienteId: _ignorePacienteId, data, ...rest } = dados;
-  const updateData: Record<string, unknown> = { ...rest };
-  if (data) {
-    updateData.data = new Date(data);
-  }
-
+  const { data, ...campos } = dados;
   return prisma.medida.update({
     where: { id },
-    data: updateData,
+    data: { ...campos, ...(data && { data: new Date(data) }) },
   });
 }
 
 export async function excluirMedidaPaciente(id: string, clinicaId: string) {
-  const existente = await prisma.medida.findFirst({
-    where: { id, paciente: { clinicaId } },
-  });
-  if (!existente) throw new AppError('Medida não encontrada', 404);
+  await buscarMedidaEditavel(id, clinicaId);
 
   await prisma.medida.delete({ where: { id } });
 }
-

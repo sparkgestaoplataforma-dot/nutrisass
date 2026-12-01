@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { cpfSchema } from './cpf.schema.js';
 
 export const onboardingSchema = z.object({
   tipo: z.enum(['AUTONOMO', 'CLINICA']).optional().default('CLINICA'),
@@ -12,6 +13,8 @@ export const onboardingSchema = z.object({
   admin: z.object({
     nome: z.string().min(2, 'Nome deve ter no mínimo 2 caracteres'),
     email: z.string().email('E-mail inválido'),
+    /** Opcional: o onboarding atual não coleta CPF. Quando enviado, deve ser válido. */
+    cpf: cpfSchema.optional(),
     senha: z.string().min(6, 'Senha deve ter no mínimo 6 caracteres'),
   }),
 });

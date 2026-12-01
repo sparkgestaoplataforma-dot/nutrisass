@@ -1,5 +1,5 @@
 import { Request, Response } from 'express';
-import { getClinicaId } from '@/shared/middlewares/auth';
+import { getClinicaId, getUsuarioId } from '@/shared/middlewares/auth';
 import * as examesService from './exames.service';
 
 // Exames Base (config)
@@ -60,6 +60,7 @@ export async function solicitarExame(req: Request<{ pacienteId: string }>, res: 
     pacienteId,
     clinicaId,
     exameBaseIds,
+    getUsuarioId(req),
   );
   return res.status(201).json({ success: true, data: solicitacao });
 }
@@ -72,6 +73,7 @@ export async function lancarExameExterno(req: Request<{ pacienteId: string }>, r
     pacienteId,
     clinicaId,
     req.body,
+    getUsuarioId(req),
   );
   return res.status(201).json({ success: true, data: solicitacao });
 }

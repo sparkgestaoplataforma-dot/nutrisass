@@ -1,17 +1,12 @@
 import { z } from "zod";
+import { cpfSchema } from "./cpf.schema.js";
 
 const emptyToUndefined = (schema: z.ZodTypeAny) =>
   z.preprocess((val) => (val === "" || val === null ? undefined : val), schema);
 
 export const createPacienteSchema = z.object({
   nome: z.string({ required_error: "Nome é obrigatório" }).min(2, "Nome deve ter no mínimo 2 caracteres"),
-  cpf: z
-    .string({ required_error: "CPF é obrigatório" })
-    .min(1, "CPF é obrigatório")
-    .refine((val) => {
-      const clean = (val || "").replace(/\D/g, "");
-      return clean.length === 11;
-    }, "CPF deve conter 11 dígitos"),
+  cpf: cpfSchema,
   whatsapp: z
     .string({ required_error: "WhatsApp é obrigatório" })
     .min(1, "WhatsApp é obrigatório")

@@ -1,5 +1,5 @@
 import { Request, Response } from "express";
-import { getClinicaId, getUsuarioId } from "@/shared/middlewares/auth";
+import { getClinicaId, getUsuarioAutenticado, getUsuarioId } from "@/shared/middlewares/auth";
 import * as service from "./usuarios.service.js";
 
 export async function meuPerfil(req: Request, res: Response) {
@@ -22,8 +22,8 @@ export async function listar(req: Request, res: Response) {
   return res.json({ success: true, data: usuarios });
 }
 
-export async function listarNutricionistas(req: Request<{ clinicaId: string }>, res: Response) {
-  const { clinicaId } = req.params;
+export async function listarNutricionistas(req: Request, res: Response) {
+  const clinicaId = getClinicaId(req);
   const buscarNutricionistas = await service.pegarTodosNutricionistas(clinicaId);
   return res.json({
     success: true,
@@ -32,15 +32,15 @@ export async function listarNutricionistas(req: Request<{ clinicaId: string }>, 
 }
 
 export async function criar(req: Request, res: Response) {
-  const clinicaId = getClinicaId(req);
-  const usuario = await service.criarUsuario(clinicaId, req.body);
+  const { clinicaId, userId, perfil } = getUsuarioAutenticado(req);
+  const usuario = await service.criarUsuario(clinicaId, req.body, { usuarioId: userId, perfil });
   return res.status(201).json({ success: true, data: usuario });
 }
 
 export async function editar(req: Request<{ id: string }>, res: Response) {
-  const clinicaId = getClinicaId(req);
+  const { clinicaId, userId, perfil } = getUsuarioAutenticado(req);
   const { id } = req.params;
-  const usuario = await service.editarUsuario(id, clinicaId, req.body);
+  const usuario = await service.editarUsuario(id, clinicaId, req.body, { usuarioId: userId, perfil });
   return res.json({ success: true, data: usuario });
 }
 

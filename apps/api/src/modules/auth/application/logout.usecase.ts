@@ -1,6 +1,7 @@
-import { redisDel, redisSet } from "@/shared/providers/redis";
+import { encerrarSessao, revogarAccessToken } from './sessao.js';
 
-export async function logoutUseCase(userId: string, accessToken: string) {
-  await redisDel(`refresh:${userId}`);
-  await redisSet(`bl:${accessToken}`, '1', 'EX', 15 * 60);
+/** Encerra apenas a sessão atual: remove o refresh token dela e revoga o access token. */
+export async function logoutUseCase(userId: string, sid: string, accessToken: string) {
+  await encerrarSessao(userId, sid);
+  await revogarAccessToken(accessToken);
 }

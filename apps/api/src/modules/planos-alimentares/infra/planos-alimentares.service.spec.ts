@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import type { CreatePlanoAlimentarInput, UpdatePlanoAlimentarInput } from "@nutricao/shared";
 import { prismaMock } from "@/shared/providers/__mocks__/prisma";
 import {
   criarPlanoAlimentar,
@@ -9,148 +10,276 @@ import {
 } from "./planos-alimentares.service";
 import { AppError } from "@/shared/middlewares/errorHandler.js";
 
-describe("planos-alimentares.service", () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-  });
+const CLINICA = "clinica-1";
+const PACIENTE = "paciente-1";
 
-  const mockPayload = {
-    pacienteId: "paciente-1",
-    titulo: "Plano Teste",
-    observacoes: "Obs teste",
-    refeicoes: [
-      {
-        nome: "Café da Manhã",
-        horario: "08:00",
-        ordem: 1,
-        opcoes: [
+const consultaVinculo = {
+  where: { clinicaId_pacienteId: { clinicaId: CLINICA, pacienteId: PACIENTE } },
+  select: { status: true },
+};
+
+function vinculoPaciente(status: "ATIVO" | "INATIVO" | null) {
+  prismaMock.clinicaPaciente.findUnique.mockResolvedValue(status ? ({ status } as never) : null);
+}
+
+type ItemPlano = CreatePlanoAlimentarInput["refeicoes"][number]["opcoes"][number]["alimentos"][number];
+
+function refeicoesCom(alimentos: ItemPlano[]): CreatePlanoAlimentarInput["refeicoes"] {
+  return [
+    {
+      nome: "Café da Manhã",
+      horario: "08:00",
+      ordem: 1,
+      opcoes: [{ nome: "Opção 1", ordem: 1, alimentos }],
+    },
+  ];
+}
+
+const itemLivre: ItemPlano = {
+  alimento: "Pão",
+  quantidade: 2,
+  unidade: "fatias",
+  calorias: 150,
+  proteinas: null,
+  carboidratos: null,
+  gorduras: null,
+  observacao: "Sem casca",
+};
+
+const itemTaco: ItemPlano = {
+  alimentoId: "alimento-1",
+  medidaCaseiraId: "medida-1",
+  alimento: "Arroz",
+  quantidade: 1,
+  unidade: "colher",
+};
+
+const mockPayload: CreatePlanoAlimentarInput = {
+  pacienteId: PACIENTE,
+  titulo: "Plano Teste",
+  observacoes: "Obs teste",
+  refeicoes: refeicoesCom([itemLivre]),
+};
+
+const refeicoesCreateEsperado = {
+  create: [
+    {
+      nome: "Café da Manhã",
+      horario: "08:00",
+      ordem: 1,
+      opcoes: {
+        create: [
           {
             nome: "Opção 1",
             ordem: 1,
-            alimentos: [
-              {
-                alimento: "Pão",
-                quantidade: 2,
-                unidade: "fatias",
-                calorias: 150,
-                proteinas: null,
-                carboidratos: null,
-                gorduras: null,
-                observacao: "Sem casca",
-              },
-            ],
+            alimentos: {
+              create: [
+                {
+                  alimentoId: undefined,
+                  medidaCaseiraId: undefined,
+                  alimento: "Pão",
+                  quantidade: 2,
+                  unidade: "fatias",
+                  calorias: 150,
+                  proteinas: null,
+                  carboidratos: null,
+                  gorduras: null,
+                  observacao: "Sem casca",
+                },
+              ],
+            },
           },
         ],
       },
-    ],
-  };
+    },
+  ],
+};
+
+describe("planos-alimentares.service", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    prismaMock.$transaction.mockImplementation((async (fn: (tx: typeof prismaMock) => unknown) =>
+      fn(prismaMock)) as never);
+  });
 
   describe("criarPlanoAlimentar", () => {
-    it("deve retornar erro 404 se o paciente não for encontrado na clínica", async () => {
-      prismaMock.paciente.findFirst.mockResolvedValue(null);
+    it("responde 404 se o paciente não tiver vínculo com a clínica", async () => {
+      vinculoPaciente(null);
 
-      await expect(
-        criarPlanoAlimentar("clinica-1", "usuario-1", mockPayload)
-      ).rejects.toThrow(new AppError("Paciente não encontrado nesta clínica", 404));
-    });
-
-    it("deve criar o plano alimentar com sucesso e usar os dados corretamente", async () => {
-      prismaMock.paciente.findFirst.mockResolvedValue({ id: "paciente-1" } as any);
-      
-      const mockPlanoCreated = { id: "plano-1", ...mockPayload };
-      prismaMock.planoAlimentar.create.mockResolvedValue(mockPlanoCreated as any);
-
-      const result = await criarPlanoAlimentar("clinica-1", "usuario-1", mockPayload);
-
-      expect(prismaMock.planoAlimentar.create).toHaveBeenCalledWith(
-        expect.objectContaining({
-          data: expect.objectContaining({
-            clinicaId: "clinica-1",
-            usuarioId: "usuario-1",
-            pacienteId: "paciente-1",
-            titulo: "Plano Teste",
-            refeicoes: expect.objectContaining({
-              create: expect.any(Array),
-            })
-          })
-        })
+      await expect(criarPlanoAlimentar(CLINICA, "usuario-1", mockPayload)).rejects.toThrow(
+        new AppError("Paciente não encontrado", 404),
       );
-      expect(result).toEqual(mockPlanoCreated);
+      expect(prismaMock.clinicaPaciente.findUnique).toHaveBeenCalledWith(consultaVinculo);
+      expect(prismaMock.planoAlimentar.create).not.toHaveBeenCalled();
     });
 
-    it("deve criar um modelo de cardápio da clínica (isTemplate=true) sem exigir paciente", async () => {
-      const templatePayload = {
+    it("responde 404 se o vínculo do paciente estiver INATIVO", async () => {
+      vinculoPaciente("INATIVO");
+
+      await expect(criarPlanoAlimentar(CLINICA, "usuario-1", mockPayload)).rejects.toMatchObject({
+        statusCode: 404,
+      });
+      expect(prismaMock.planoAlimentar.create).not.toHaveBeenCalled();
+    });
+
+    it("cria o plano gravando clinicaId e usuarioId da sessão", async () => {
+      vinculoPaciente("ATIVO");
+      prismaMock.planoAlimentar.create.mockResolvedValue({ id: "plano-1" } as never);
+
+      const result = await criarPlanoAlimentar(CLINICA, "usuario-1", mockPayload);
+
+      expect(prismaMock.planoAlimentar.create).toHaveBeenCalledWith({
+        data: {
+          clinicaId: CLINICA,
+          usuarioId: "usuario-1",
+          pacienteId: PACIENTE,
+          titulo: "Plano Teste",
+          objetivo: undefined,
+          metaCalorias: undefined,
+          metaProteinas: undefined,
+          metaCarboidratos: undefined,
+          metaGorduras: undefined,
+          recomendacaoAguaMl: undefined,
+          observacoes: "Obs teste",
+          refeicoes: refeicoesCreateEsperado,
+        },
+        include: expect.any(Object),
+      });
+      expect(prismaMock.alimento.count).not.toHaveBeenCalled();
+      expect(result).toEqual({ id: "plano-1" });
+    });
+
+    it("cria um modelo da clínica (isTemplate=true) sem exigir paciente", async () => {
+      prismaMock.planoAlimentar.create.mockResolvedValue({ id: "tpl-1" } as never);
+
+      const result = await criarPlanoAlimentar(CLINICA, "usuario-1", {
         ...mockPayload,
         pacienteId: null,
         isTemplate: true,
         titulo: "Modelo Cutting 1600 kcal",
-      };
-      prismaMock.planoAlimentar.create.mockResolvedValue({
-        id: "tpl-1",
-        ...templatePayload,
-      } as any);
+      });
 
-      const result = await criarPlanoAlimentar("clinica-1", "usuario-1", templatePayload as any);
-
-      expect(prismaMock.paciente.findFirst).not.toHaveBeenCalled();
-      expect(prismaMock.planoAlimentar.create).toHaveBeenCalledWith(
-        expect.objectContaining({
-          data: expect.objectContaining({
-            clinicaId: "clinica-1",
-            usuarioId: "usuario-1",
-            pacienteId: null,
-            isTemplate: true,
-            titulo: "Modelo Cutting 1600 kcal",
-          }),
+      expect(prismaMock.clinicaPaciente.findUnique).not.toHaveBeenCalled();
+      expect(prismaMock.planoAlimentar.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          clinicaId: CLINICA,
+          usuarioId: "usuario-1",
+          pacienteId: null,
+          isTemplate: true,
+          titulo: "Modelo Cutting 1600 kcal",
         }),
-      );
+        include: expect.any(Object),
+      });
       expect(result.id).toBe("tpl-1");
+    });
+
+    it("valida alimentos (globais ou da clínica) e medidas caseiras do próprio alimento", async () => {
+      vinculoPaciente("ATIVO");
+      prismaMock.alimento.count.mockResolvedValue(1);
+      prismaMock.medidaCaseira.findMany.mockResolvedValue([
+        { id: "medida-1", alimentoId: "alimento-1" },
+      ] as never);
+      prismaMock.planoAlimentar.create.mockResolvedValue({ id: "plano-2" } as never);
+
+      await criarPlanoAlimentar(CLINICA, "usuario-1", {
+        ...mockPayload,
+        refeicoes: refeicoesCom([itemTaco, { ...itemTaco, quantidade: 2 }]),
+      });
+
+      expect(prismaMock.alimento.count).toHaveBeenCalledWith({
+        where: { id: { in: ["alimento-1"] }, OR: [{ clinicaId: null }, { clinicaId: CLINICA }] },
+      });
+      expect(prismaMock.medidaCaseira.findMany).toHaveBeenCalledWith({
+        where: { id: { in: ["medida-1"] } },
+        select: { id: true, alimentoId: true },
+      });
+      expect(prismaMock.planoAlimentar.create).toHaveBeenCalledTimes(1);
+    });
+
+    it("responde 400 para alimento personalizado de outra clínica", async () => {
+      vinculoPaciente("ATIVO");
+      prismaMock.alimento.count.mockResolvedValue(0);
+
+      await expect(
+        criarPlanoAlimentar(CLINICA, "usuario-1", { ...mockPayload, refeicoes: refeicoesCom([itemTaco]) }),
+      ).rejects.toThrow(new AppError("Alimento não encontrado", 400));
+      expect(prismaMock.planoAlimentar.create).not.toHaveBeenCalled();
+    });
+
+    it("responde 400 para medida caseira de outro alimento", async () => {
+      vinculoPaciente("ATIVO");
+      prismaMock.alimento.count.mockResolvedValue(1);
+      prismaMock.medidaCaseira.findMany.mockResolvedValue([
+        { id: "medida-1", alimentoId: "outro-alimento" },
+      ] as never);
+
+      await expect(
+        criarPlanoAlimentar(CLINICA, "usuario-1", { ...mockPayload, refeicoes: refeicoesCom([itemTaco]) }),
+      ).rejects.toThrow(new AppError("Medida caseira não pertence ao alimento informado", 400));
+      expect(prismaMock.planoAlimentar.create).not.toHaveBeenCalled();
+    });
+
+    it("responde 400 para medida caseira inexistente", async () => {
+      vinculoPaciente("ATIVO");
+      prismaMock.alimento.count.mockResolvedValue(1);
+      prismaMock.medidaCaseira.findMany.mockResolvedValue([]);
+
+      await expect(
+        criarPlanoAlimentar(CLINICA, "usuario-1", { ...mockPayload, refeicoes: refeicoesCom([itemTaco]) }),
+      ).rejects.toMatchObject({ statusCode: 400 });
+      expect(prismaMock.planoAlimentar.create).not.toHaveBeenCalled();
     });
   });
 
   describe("pegarPlanosAlimentares", () => {
-    it("deve listar apenas planos de pacientes (isTemplate=false) quando isTemplate não for informado", async () => {
-      prismaMock.planoAlimentar.findMany.mockResolvedValue([{ id: "plano-1", isTemplate: false }] as any);
+    it("lista apenas planos de pacientes (isTemplate=false) quando isTemplate não for informado", async () => {
+      prismaMock.planoAlimentar.findMany.mockResolvedValue([{ id: "plano-1" }] as never);
 
-      const result = await pegarPlanosAlimentares("clinica-1");
+      const result = await pegarPlanosAlimentares(CLINICA);
 
       expect(prismaMock.planoAlimentar.findMany).toHaveBeenCalledWith({
-        where: { clinicaId: "clinica-1", isTemplate: false },
+        where: { clinicaId: CLINICA, isTemplate: false },
         orderBy: { criadoEm: "desc" },
         include: expect.any(Object),
       });
       expect(result).toHaveLength(1);
     });
 
-    it("deve filtrar apenas modelos da clínica quando isTemplate=true for passado", async () => {
-      prismaMock.planoAlimentar.findMany.mockResolvedValue([{ id: "tpl-1", isTemplate: true }] as any);
+    it("filtra apenas modelos da clínica quando isTemplate=true", async () => {
+      prismaMock.planoAlimentar.findMany.mockResolvedValue([{ id: "tpl-1" }] as never);
 
-      const result = await pegarPlanosAlimentares("clinica-1", undefined, true);
-
-      expect(prismaMock.planoAlimentar.findMany).toHaveBeenCalledWith({
-        where: { clinicaId: "clinica-1", isTemplate: true },
-        orderBy: { criadoEm: "desc" },
-        include: expect.any(Object),
-      });
-      expect(result).toHaveLength(1);
-    });
-
-    it("deve listar os planos filtrados pelo pacienteId mantendo isTemplate=false", async () => {
-      prismaMock.planoAlimentar.findMany.mockResolvedValue([{ id: "plano-1" }] as any);
-
-      await pegarPlanosAlimentares("clinica-1", "paciente-1");
+      await pegarPlanosAlimentares(CLINICA, undefined, true);
 
       expect(prismaMock.planoAlimentar.findMany).toHaveBeenCalledWith({
-        where: { clinicaId: "clinica-1", pacienteId: "paciente-1", isTemplate: false },
+        where: { clinicaId: CLINICA, isTemplate: true },
         orderBy: { criadoEm: "desc" },
         include: expect.any(Object),
       });
     });
 
-    it("deve rejeitar pacienteId combinado com isTemplate=true", async () => {
-      await expect(
-        pegarPlanosAlimentares("clinica-1", "paciente-1", true),
-      ).rejects.toThrow(
+    it("filtra por { clinicaId, pacienteId } e permite leitura com vínculo INATIVO", async () => {
+      vinculoPaciente("INATIVO");
+      prismaMock.planoAlimentar.findMany.mockResolvedValue([{ id: "plano-1" }] as never);
+
+      await pegarPlanosAlimentares(CLINICA, PACIENTE);
+
+      expect(prismaMock.clinicaPaciente.findUnique).toHaveBeenCalledWith(consultaVinculo);
+      expect(prismaMock.planoAlimentar.findMany).toHaveBeenCalledWith({
+        where: { clinicaId: CLINICA, pacienteId: PACIENTE, isTemplate: false },
+        orderBy: { criadoEm: "desc" },
+        include: expect.any(Object),
+      });
+    });
+
+    it("responde 404 para paciente sem vínculo e não consulta planos", async () => {
+      vinculoPaciente(null);
+
+      await expect(pegarPlanosAlimentares(CLINICA, PACIENTE)).rejects.toMatchObject({ statusCode: 404 });
+      expect(prismaMock.planoAlimentar.findMany).not.toHaveBeenCalled();
+    });
+
+    it("rejeita pacienteId combinado com isTemplate=true", async () => {
+      await expect(pegarPlanosAlimentares(CLINICA, PACIENTE, true)).rejects.toThrow(
         new AppError("Não é permitido filtrar por pacienteId ao listar modelos de cardápio", 400),
       );
       expect(prismaMock.planoAlimentar.findMany).not.toHaveBeenCalled();
@@ -158,21 +287,21 @@ describe("planos-alimentares.service", () => {
   });
 
   describe("pegarPlanoAlimentarPorId", () => {
-    it("deve retornar erro 404 se o plano não existir na clínica informada", async () => {
+    it("responde 404 se o plano não existir na clínica informada", async () => {
       prismaMock.planoAlimentar.findFirst.mockResolvedValue(null);
 
-      await expect(
-        pegarPlanoAlimentarPorId("plano-1", "clinica-1")
-      ).rejects.toThrow(new AppError("Plano alimentar não encontrado", 404));
+      await expect(pegarPlanoAlimentarPorId("plano-1", CLINICA)).rejects.toThrow(
+        new AppError("Plano alimentar não encontrado", 404),
+      );
     });
 
-    it("deve buscar o plano com suas relações", async () => {
-      prismaMock.planoAlimentar.findFirst.mockResolvedValue({ id: "plano-1" } as any);
+    it("busca o plano pelo clinicaId do próprio registro", async () => {
+      prismaMock.planoAlimentar.findFirst.mockResolvedValue({ id: "plano-1" } as never);
 
-      const result = await pegarPlanoAlimentarPorId("plano-1", "clinica-1");
+      const result = await pegarPlanoAlimentarPorId("plano-1", CLINICA);
 
       expect(prismaMock.planoAlimentar.findFirst).toHaveBeenCalledWith({
-        where: { id: "plano-1", clinicaId: "clinica-1" },
+        where: { id: "plano-1", clinicaId: CLINICA },
         include: expect.objectContaining({
           usuario: { select: { nome: true, email: true, crn: true } },
         }),
@@ -182,44 +311,78 @@ describe("planos-alimentares.service", () => {
   });
 
   describe("editarPlanoAlimentar", () => {
-    it("deve retornar erro 404 se o plano não existir", async () => {
+    const updatePayload: UpdatePlanoAlimentarInput = {
+      titulo: "Novo Titulo",
+      refeicoes: refeicoesCom([itemLivre]),
+    };
+
+    it("responde 404 se o plano não existir na clínica", async () => {
       prismaMock.planoAlimentar.findFirst.mockResolvedValue(null);
 
-      await expect(
-        editarPlanoAlimentar("plano-1", "clinica-1", mockPayload)
-      ).rejects.toThrow(new AppError("Plano alimentar não encontrado", 404));
+      await expect(editarPlanoAlimentar("plano-1", CLINICA, updatePayload)).rejects.toThrow(
+        new AppError("Plano alimentar não encontrado", 404),
+      );
+      expect(prismaMock.planoAlimentar.findFirst).toHaveBeenCalledWith({
+        where: { id: "plano-1", clinicaId: CLINICA },
+      });
+      expect(prismaMock.planoAlimentar.update).not.toHaveBeenCalled();
     });
 
-    it("deve excluir as refeições e alimentos antigos e atualizar com sucesso", async () => {
-      prismaMock.planoAlimentar.findFirst.mockResolvedValue({ id: "plano-1" } as any);
-      
-      // Mock the transaction to execute its callback with the prisma mock
-      prismaMock.$transaction.mockImplementation(async (callback: any) => {
-        return await callback(prismaMock);
-      });
-      
-      prismaMock.planoRefeicao.deleteMany.mockResolvedValue({ count: 1 } as any);
-      prismaMock.planoAlimentar.update.mockResolvedValue({ id: "plano-1", titulo: "Novo Titulo" } as any);
+    it("substitui as refeições e atualiza plano de paciente com vínculo ATIVO", async () => {
+      prismaMock.planoAlimentar.findFirst.mockResolvedValue({ id: "plano-1", pacienteId: PACIENTE } as never);
+      vinculoPaciente("ATIVO");
+      prismaMock.planoRefeicao.deleteMany.mockResolvedValue({ count: 1 });
+      prismaMock.planoAlimentar.update.mockResolvedValue({ id: "plano-1", titulo: "Novo Titulo" } as never);
 
-      const updatePayload = { ...mockPayload, titulo: "Novo Titulo" };
-      const result = await editarPlanoAlimentar("plano-1", "clinica-1", updatePayload);
+      const result = await editarPlanoAlimentar("plano-1", CLINICA, updatePayload);
 
+      expect(prismaMock.clinicaPaciente.findUnique).toHaveBeenCalledWith(consultaVinculo);
       expect(prismaMock.planoRefeicao.deleteMany).toHaveBeenCalledWith({
         where: { planoAlimentarId: "plano-1" },
       });
-
-      expect(prismaMock.planoAlimentar.update).toHaveBeenCalledWith(
-        expect.objectContaining({
-          where: { id: "plano-1" },
-          data: expect.objectContaining({
-            titulo: "Novo Titulo",
-            refeicoes: expect.objectContaining({
-              create: expect.any(Array),
-            }),
-          }),
-        })
-      );
+      expect(prismaMock.planoAlimentar.update).toHaveBeenCalledWith({
+        where: { id: "plano-1" },
+        data: { titulo: "Novo Titulo", refeicoes: refeicoesCreateEsperado },
+        include: expect.any(Object),
+      });
       expect(result.titulo).toBe("Novo Titulo");
+    });
+
+    it("plano de paciente com vínculo INATIVO responde 404 e não altera", async () => {
+      prismaMock.planoAlimentar.findFirst.mockResolvedValue({ id: "plano-1", pacienteId: PACIENTE } as never);
+      vinculoPaciente("INATIVO");
+
+      await expect(editarPlanoAlimentar("plano-1", CLINICA, updatePayload)).rejects.toMatchObject({
+        statusCode: 404,
+      });
+      expect(prismaMock.planoRefeicao.deleteMany).not.toHaveBeenCalled();
+      expect(prismaMock.planoAlimentar.update).not.toHaveBeenCalled();
+    });
+
+    it("modelo da clínica (sem paciente) é editado sem checar vínculo", async () => {
+      prismaMock.planoAlimentar.findFirst.mockResolvedValue({ id: "tpl-1", pacienteId: null } as never);
+      prismaMock.planoAlimentar.update.mockResolvedValue({ id: "tpl-1" } as never);
+
+      await editarPlanoAlimentar("tpl-1", CLINICA, { titulo: "Modelo" });
+
+      expect(prismaMock.clinicaPaciente.findUnique).not.toHaveBeenCalled();
+      expect(prismaMock.planoRefeicao.deleteMany).not.toHaveBeenCalled();
+      expect(prismaMock.planoAlimentar.update).toHaveBeenCalledWith({
+        where: { id: "tpl-1" },
+        data: { titulo: "Modelo" },
+        include: expect.any(Object),
+      });
+    });
+
+    it("responde 400 para alimento de outra clínica na edição", async () => {
+      prismaMock.planoAlimentar.findFirst.mockResolvedValue({ id: "plano-1", pacienteId: PACIENTE } as never);
+      vinculoPaciente("ATIVO");
+      prismaMock.alimento.count.mockResolvedValue(0);
+
+      await expect(
+        editarPlanoAlimentar("plano-1", CLINICA, { refeicoes: refeicoesCom([itemTaco]) }),
+      ).rejects.toThrow(new AppError("Alimento não encontrado", 400));
+      expect(prismaMock.planoAlimentar.update).not.toHaveBeenCalled();
     });
   });
 
@@ -229,83 +392,88 @@ describe("planos-alimentares.service", () => {
     const atorAdmin = { usuarioId: "admin-1", perfil: "ADMIN", tipoClinica: "CLINICA" as const };
     const atorAutonomo = { usuarioId: "usuario-2", perfil: "NUTRICIONISTA", tipoClinica: "AUTONOMO" as const };
 
-    it("deve retornar erro 404 se o plano não existir ao deletar", async () => {
+    function modelo() {
+      return { id: "tpl-1", isTemplate: true, usuarioId: "usuario-1", pacienteId: null } as never;
+    }
+
+    it("responde 404 se o plano não existir ao deletar", async () => {
       prismaMock.planoAlimentar.findFirst.mockResolvedValue(null);
 
-      await expect(
-        excluirPlanoAlimentar("plano-1", "clinica-1", atorNutri)
-      ).rejects.toThrow(new AppError("Plano alimentar não encontrado", 404));
+      await expect(excluirPlanoAlimentar("plano-1", CLINICA, atorNutri)).rejects.toThrow(
+        new AppError("Plano alimentar não encontrado", 404),
+      );
       expect(prismaMock.planoAlimentar.delete).not.toHaveBeenCalled();
     });
 
-    it("deve deletar plano de paciente com sucesso verificando clinicaId mesmo por outro nutricionista", async () => {
+    it("exclui plano de paciente com vínculo ATIVO, mesmo por outro nutricionista", async () => {
       prismaMock.planoAlimentar.findFirst.mockResolvedValue({
         id: "plano-1",
         isTemplate: false,
         usuarioId: "usuario-1",
-      } as any);
-      prismaMock.planoAlimentar.delete.mockResolvedValue({ id: "plano-1" } as any);
+        pacienteId: PACIENTE,
+      } as never);
+      vinculoPaciente("ATIVO");
+      prismaMock.planoAlimentar.delete.mockResolvedValue({ id: "plano-1" } as never);
 
-      const result = await excluirPlanoAlimentar("plano-1", "clinica-1", outroNutri);
+      const result = await excluirPlanoAlimentar("plano-1", CLINICA, outroNutri);
 
-      expect(prismaMock.planoAlimentar.delete).toHaveBeenCalledWith({
-        where: { id: "plano-1" },
+      expect(prismaMock.planoAlimentar.findFirst).toHaveBeenCalledWith({
+        where: { id: "plano-1", clinicaId: CLINICA },
       });
+      expect(prismaMock.planoAlimentar.delete).toHaveBeenCalledWith({ where: { id: "plano-1" } });
       expect(result.success).toBe(true);
     });
 
-    it("deve permitir que o autor exclua seu próprio modelo compartilhado", async () => {
+    it("plano de paciente com vínculo INATIVO responde 404 e não exclui", async () => {
       prismaMock.planoAlimentar.findFirst.mockResolvedValue({
-        id: "tpl-1",
-        isTemplate: true,
+        id: "plano-1",
+        isTemplate: false,
         usuarioId: "usuario-1",
-      } as any);
-      prismaMock.planoAlimentar.delete.mockResolvedValue({ id: "tpl-1" } as any);
+        pacienteId: PACIENTE,
+      } as never);
+      vinculoPaciente("INATIVO");
 
-      const result = await excluirPlanoAlimentar("tpl-1", "clinica-1", atorNutri);
+      await expect(excluirPlanoAlimentar("plano-1", CLINICA, atorNutri)).rejects.toMatchObject({
+        statusCode: 404,
+      });
+      expect(prismaMock.planoAlimentar.delete).not.toHaveBeenCalled();
+    });
+
+    it("permite que o autor exclua seu próprio modelo compartilhado", async () => {
+      prismaMock.planoAlimentar.findFirst.mockResolvedValue(modelo());
+      prismaMock.planoAlimentar.delete.mockResolvedValue({ id: "tpl-1" } as never);
+
+      const result = await excluirPlanoAlimentar("tpl-1", CLINICA, atorNutri);
+
+      expect(prismaMock.clinicaPaciente.findUnique).not.toHaveBeenCalled();
+      expect(prismaMock.planoAlimentar.delete).toHaveBeenCalledWith({ where: { id: "tpl-1" } });
+      expect(result.success).toBe(true);
+    });
+
+    it("permite que ADMIN exclua modelo compartilhado de outro profissional em CLINICA", async () => {
+      prismaMock.planoAlimentar.findFirst.mockResolvedValue(modelo());
+      prismaMock.planoAlimentar.delete.mockResolvedValue({ id: "tpl-1" } as never);
+
+      const result = await excluirPlanoAlimentar("tpl-1", CLINICA, atorAdmin);
 
       expect(prismaMock.planoAlimentar.delete).toHaveBeenCalledWith({ where: { id: "tpl-1" } });
       expect(result.success).toBe(true);
     });
 
-    it("deve permitir que ADMIN exclua modelo compartilhado de outro profissional em CLINICA", async () => {
-      prismaMock.planoAlimentar.findFirst.mockResolvedValue({
-        id: "tpl-1",
-        isTemplate: true,
-        usuarioId: "usuario-1",
-      } as any);
-      prismaMock.planoAlimentar.delete.mockResolvedValue({ id: "tpl-1" } as any);
+    it("bloqueia exclusão de modelo compartilhado por outro nutricionista em CLINICA (403)", async () => {
+      prismaMock.planoAlimentar.findFirst.mockResolvedValue(modelo());
 
-      const result = await excluirPlanoAlimentar("tpl-1", "clinica-1", atorAdmin);
-
-      expect(prismaMock.planoAlimentar.delete).toHaveBeenCalledWith({ where: { id: "tpl-1" } });
-      expect(result.success).toBe(true);
-    });
-
-    it("deve bloquear exclusão de modelo compartilhado por outro nutricionista em CLINICA (403)", async () => {
-      prismaMock.planoAlimentar.findFirst.mockResolvedValue({
-        id: "tpl-1",
-        isTemplate: true,
-        usuarioId: "usuario-1",
-      } as any);
-
-      await expect(
-        excluirPlanoAlimentar("tpl-1", "clinica-1", outroNutri),
-      ).rejects.toThrow(
+      await expect(excluirPlanoAlimentar("tpl-1", CLINICA, outroNutri)).rejects.toThrow(
         new AppError("Apenas o autor ou um administrador pode excluir modelos compartilhados da clínica", 403),
       );
       expect(prismaMock.planoAlimentar.delete).not.toHaveBeenCalled();
     });
 
-    it("deve permitir exclusão de modelo em clínica AUTONOMO", async () => {
-      prismaMock.planoAlimentar.findFirst.mockResolvedValue({
-        id: "tpl-1",
-        isTemplate: true,
-        usuarioId: "usuario-1",
-      } as any);
-      prismaMock.planoAlimentar.delete.mockResolvedValue({ id: "tpl-1" } as any);
+    it("permite exclusão de modelo em clínica AUTONOMO", async () => {
+      prismaMock.planoAlimentar.findFirst.mockResolvedValue(modelo());
+      prismaMock.planoAlimentar.delete.mockResolvedValue({ id: "tpl-1" } as never);
 
-      const result = await excluirPlanoAlimentar("tpl-1", "clinica-1", atorAutonomo);
+      const result = await excluirPlanoAlimentar("tpl-1", CLINICA, atorAutonomo);
 
       expect(prismaMock.planoAlimentar.delete).toHaveBeenCalledWith({ where: { id: "tpl-1" } });
       expect(result.success).toBe(true);

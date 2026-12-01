@@ -1,3 +1,4 @@
+export * from "./cpf.schema.js";
 export * from "./auth.schema.js";
 export * from "./paciente.schema.js";
 export * from "./agenda.schema.js";

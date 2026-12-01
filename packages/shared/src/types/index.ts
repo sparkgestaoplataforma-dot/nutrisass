@@ -1,3 +1,5 @@
+import type { Perfil, TipoClinica } from "../constants/enums.js";
+
 export interface ApiResponse<T = unknown> {
   success: boolean;
   data?: T;
@@ -13,18 +15,28 @@ export interface PaginatedResponse<T> {
   totalPages: number;
 }
 
-export interface TokenPayload {
+/**
+ * Contexto autenticado de uma sessão: identidade global (`userId`, `email`)
+ * operando em UMA clínica ativa. `perfil` e `tipoClinica` são resolvidos pelo
+ * servidor a partir do vínculo `ClinicaUsuario` ATIVO — nunca do JWT nem do cliente.
+ * É o formato devolvido por `GET /auth/me`.
+ */
+export interface AuthUser {
   userId: string;
   clinicaId: string;
   email: string;
-  perfil: string;
-  tipoClinica: "AUTONOMO" | "CLINICA";
+  perfil: Perfil;
+  tipoClinica: TipoClinica;
 }
+
+/** @deprecated Use `AuthUser`. Mantido enquanto o frontend migra para o novo contrato. */
+export type TokenPayload = AuthUser;
 
 export interface AuthTokens {
   accessToken: string;
   refreshToken: string;
 }
+
 
 export type NotificationType = "AGENDAMENTO" | "SISTEMA" | "USUARIO";
 

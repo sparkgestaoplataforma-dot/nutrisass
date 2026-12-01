@@ -1,56 +1,27 @@
-import jwt from 'jsonwebtoken';
-import { redisGet, redisSet } from "@/shared/providers/redis";
-import { env } from "@/config/env";
+import { redisGet } from "@/shared/providers/redis";
 import { AppError } from "@/shared/middlewares/errorHandler";
-import { prisma } from "@/shared/providers/prisma";
-import type { TokenPayload, AuthTokens } from '@nutricao/shared';
+import { buscarVinculoUsuarioAtivo } from "@/modules/vinculos/infra/vinculos.service";
+import type { AuthTokens } from '@nutricao/shared';
+import { chaveSessao, emitirSessao, encerrarSessao, verificarRefreshToken } from './sessao.js';
 
+/**
+ * Renova a sessão (rotação do refresh token, mesma sessão e mesma clínica):
+ * - o refresh token precisa ser exatamente o registrado para a sessão — após
+ *   logout ou rotação, o token antigo é recusado;
+ * - o vínculo com a clínica precisa continuar ATIVO; caso contrário a sessão é encerrada.
+ */
 export async function refreshUseCase(refreshToken: string): Promise<AuthTokens> {
-  let decoded: TokenPayload;
+  const { userId, clinicaId, sid } = verificarRefreshToken(refreshToken);
 
-  try {
-    decoded = jwt.verify(refreshToken, env.JWT_SECRET) as TokenPayload;
-  } catch {
-    throw new AppError('Refresh token inválido', 401);
-  }
-
-  const storedToken = await redisGet(`refresh:${decoded.userId}`);
-
-  if (storedToken && storedToken !== refreshToken) {
+  const tokenRegistrado = await redisGet(chaveSessao(userId, sid));
+  if (tokenRegistrado !== refreshToken) {
     throw new AppError('Refresh token inválido ou expirado', 401);
   }
 
-  const usuario = await prisma.usuario.findUnique({
-    where: { id: decoded.userId },
-    include: { clinica: { select: { tipo: true } } },
-  });
-
-  if (!usuario) {
-    throw new AppError('Usuário não encontrado', 404);
+  if (!(await buscarVinculoUsuarioAtivo(userId, clinicaId))) {
+    await encerrarSessao(userId, sid);
+    throw new AppError('Acesso à clínica revogado ou inexistente', 401);
   }
 
-  const payload: TokenPayload = {
-    userId: usuario.id,
-    clinicaId: usuario.clinicaId,
-    email: usuario.email,
-    perfil: usuario.perfil,
-    tipoClinica: usuario.clinica.tipo,
-  };
-
-  const newAccessToken = jwt.sign(payload, env.JWT_SECRET, {
-    expiresIn: env.JWT_EXPIRES_IN,
-  });
-
-  const newRefreshToken = jwt.sign(payload, env.JWT_SECRET, {
-    expiresIn: env.JWT_REFRESH_EXPIRES_IN,
-  });
-
-  await redisSet(
-    `refresh:${decoded.userId}`,
-    newRefreshToken,
-    'EX',
-    7 * 24 * 60 * 60,
-  );
-
-  return { accessToken: newAccessToken, refreshToken: newRefreshToken };
+  return emitirSessao(userId, clinicaId, sid);
 }

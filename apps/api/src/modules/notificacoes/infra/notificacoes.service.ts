@@ -1,35 +1,47 @@
 import { redisGet, redisLRange, redisSMembers, redisSAdd } from "@/shared/providers/redis.js";
 import type { Notificacao } from "@nutricao/shared";
 
-export async function limparNotificacoesUsuario(userId: string): Promise<boolean> {
-    const idNotificacoes = await redisLRange(`usuario:${userId}:notificacoes`, 0, -1);
+/**
+ * Caixa de notificações de um usuário EM UMA clínica. Usuários globais podem atuar
+ * em várias clínicas: notificações de uma clínica não aparecem no contexto de outra
+ * (nem após o encerramento do vínculo). Também é o nome da sala do Socket.IO.
+ */
+export function caixaNotificacoes(userId: string, clinicaId: string): string {
+    return `usuario:${userId}:clinica:${clinicaId}`;
+}
+
+export async function limparNotificacoesUsuario(userId: string, clinicaId: string): Promise<boolean> {
+    const caixa = caixaNotificacoes(userId, clinicaId);
+    const idNotificacoes = await redisLRange(`${caixa}:notificacoes`, 0, -1);
     
     if (idNotificacoes.length > 0) {
         for (const id of idNotificacoes) {
-            await redisSAdd(`usuario:${userId}:notificacoes:removidas`, id);
+            await redisSAdd(`${caixa}:notificacoes:removidas`, id);
         }
     }
 
     return true;
 }
 
-export async function marcarTodasComoLidas(userId: string): Promise<boolean> {
-    const idNotificacoes = await redisLRange(`usuario:${userId}:notificacoes`, 0, -1);
+export async function marcarTodasComoLidas(userId: string, clinicaId: string): Promise<boolean> {
+    const caixa = caixaNotificacoes(userId, clinicaId);
+    const idNotificacoes = await redisLRange(`${caixa}:notificacoes`, 0, -1);
     
     if (idNotificacoes.length > 0) {
         for (const id of idNotificacoes) {
-            await redisSAdd(`usuario:${userId}:notificacoes:lidas`, id);
+            await redisSAdd(`${caixa}:notificacoes:lidas`, id);
         }
     }
 
     return true;
 }
 
-export async function listarNotificacoesUsuario(userId: string): Promise<Notificacao[]> {
-    const idNotificacoes = await redisLRange(`usuario:${userId}:notificacoes`, 0, 20);
+export async function listarNotificacoesUsuario(userId: string, clinicaId: string): Promise<Notificacao[]> {
+    const caixa = caixaNotificacoes(userId, clinicaId);
+    const idNotificacoes = await redisLRange(`${caixa}:notificacoes`, 0, 20);
 
-    const removidas = new Set(await redisSMembers(`usuario:${userId}:notificacoes:removidas`));
-    const lidas = new Set(await redisSMembers(`usuario:${userId}:notificacoes:lidas`));
+    const removidas = new Set(await redisSMembers(`${caixa}:notificacoes:removidas`));
+    const lidas = new Set(await redisSMembers(`${caixa}:notificacoes:lidas`));
 
     const notificacoes = await Promise.all(
         idNotificacoes

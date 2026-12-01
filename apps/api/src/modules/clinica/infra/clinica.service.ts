@@ -1,84 +1,90 @@
 import bcrypt from 'bcryptjs';
-import jwt from 'jsonwebtoken';
-import { prisma } from '@/shared/providers/prisma';
-import { env } from '@/config/env';
+import { prisma, type Prisma } from '@/shared/providers/prisma';
 import { AppError } from '@/shared/middlewares/errorHandler';
-import { redisSet } from '@/shared/providers/redis';
-import type { TokenPayload, AuthTokens } from '@nutricao/shared';
+import { isViolacaoUnicidade } from '@/shared/utils/prisma-errors';
+import {
+  normalizarCpf,
+  type AuthTokens,
+  type OnboardingInput,
+  type UpdateClinicaInput,
+} from '@nutricao/shared';
+import { emitirSessao } from '@/modules/auth/application/sessao';
 
-export async function realizarOnboardingClinica(dados: {
-  tipo?: 'CLINICA' | 'AUTONOMO';
-  clinica: Record<string, any>;
-  admin: Record<string, any>;
-}) {
-  const { tipo = 'CLINICA', clinica, admin } = dados;
+type TipoClinica = 'CLINICA' | 'AUTONOMO';
+type DadosNovaClinica = OnboardingInput['clinica'];
+
+function perfilDoResponsavel(tipo: TipoClinica) {
+  return tipo === 'AUTONOMO' ? 'NUTRICIONISTA' : 'ADMIN';
+}
+
+async function garantirCnpjDisponivel(cnpj?: string) {
+  if (!cnpj) return;
+  const existente = await prisma.clinica.findUnique({ where: { cnpj }, select: { id: true } });
+  if (existente) throw new AppError('CNPJ já cadastrado', 409);
+}
+
+/** Cria a clínica com o vínculo ATIVO do responsável e o convênio padrão "Particular". */
+function criarClinicaComResponsavel(
+  tx: Prisma.TransactionClient,
+  usuarioId: string,
+  tipo: TipoClinica,
+  clinica: DadosNovaClinica,
+) {
+  return tx.clinica.create({
+    data: {
+      nome: clinica.nome,
+      cnpj: clinica.cnpj || null,
+      telefone: clinica.telefone || null,
+      email: clinica.email || null,
+      endereco: clinica.endereco || null,
+      tipo,
+      vinculosUsuarios: {
+        create: { usuarioId, perfil: perfilDoResponsavel(tipo), status: 'ATIVO' },
+      },
+      convenios: { create: { nome: 'Particular' } },
+    },
+  });
+}
+
+function conflitoDeCadastro(err: unknown): never {
+  if (isViolacaoUnicidade(err)) {
+    throw new AppError('E-mail, CPF ou CNPJ já cadastrado', 409);
+  }
+  throw err;
+}
+
+/**
+ * Cadastro público (mesmo fluxo de antes): cria a identidade global do responsável,
+ * a clínica e o vínculo ATIVO entre eles (ADMIN, ou NUTRICIONISTA no modo Autônomo).
+ */
+export async function realizarOnboardingClinica(dados: OnboardingInput) {
+  const { tipo, clinica, admin } = dados;
+  const cpf = admin.cpf ? normalizarCpf(admin.cpf) : null;
 
   const emailExistente = await prisma.usuario.findUnique({
     where: { email: admin.email },
+    select: { id: true },
   });
   if (emailExistente) throw new AppError('E-mail já cadastrado', 409);
 
-  if (clinica.cnpj) {
-    const cnpjExistente = await prisma.clinica.findUnique({
-      where: { cnpj: clinica.cnpj },
-    });
-    if (cnpjExistente) throw new AppError('CNPJ já cadastrado', 409);
-  }
+  await garantirCnpjDisponivel(clinica.cnpj);
 
   const senhaHash = await bcrypt.hash(admin.senha, 10);
 
-  const result = await prisma.$transaction(async (tx) => {
-    const novaClinica = await tx.clinica.create({
-      data: {
-        nome: clinica.nome,
-        cnpj: clinica.cnpj || null,
-        telefone: clinica.telefone || null,
-        email: clinica.email || null,
-        endereco: clinica.endereco || null,
-        tipo,
-      },
-    });
+  const { novaClinica, usuarioId } = await prisma
+    .$transaction(async (tx) => {
+      const usuario = await tx.usuario.create({
+        data: { nome: admin.nome, email: admin.email, senha: senhaHash, ...(cpf && { cpf }) },
+        select: { id: true },
+      });
+      const criada = await criarClinicaComResponsavel(tx, usuario.id, tipo, clinica);
+      return { novaClinica: criada, usuarioId: usuario.id };
+    })
+    .catch(conflitoDeCadastro);
 
-    const novoAdmin = await tx.usuario.create({
-      data: {
-        clinicaId: novaClinica.id,
-        nome: admin.nome,
-        email: admin.email,
-        senha: senhaHash,
-        perfil: tipo === 'AUTONOMO' ? 'NUTRICIONISTA' : 'ADMIN',
-      },
-    });
+  const tokens: AuthTokens = await emitirSessao(usuarioId, novaClinica.id);
 
-    await tx.convenio.create({
-      data: {
-        clinicaId: novaClinica.id,
-        nome: 'Particular',
-      },
-    });
-
-    return { clinica: novaClinica, admin: novoAdmin };
-  });
-
-  const payload: TokenPayload = {
-    userId: result.admin.id,
-    clinicaId: result.clinica.id,
-    email: result.admin.email,
-    perfil: result.admin.perfil,
-    tipoClinica: result.clinica.tipo,
-  };
-
-  const accessToken = jwt.sign(payload, env.JWT_SECRET, {
-    expiresIn: env.JWT_EXPIRES_IN,
-  });
-
-  const refreshToken = jwt.sign(payload, env.JWT_SECRET, {
-    expiresIn: env.JWT_REFRESH_EXPIRES_IN,
-  });
-
-  return {
-    clinica: result.clinica,
-    tokens: { accessToken, refreshToken } as AuthTokens,
-  };
+  return { clinica: novaClinica, tokens };
 }
 
 export async function obterClinicaPorId(clinicaId: string) {
@@ -87,20 +93,23 @@ export async function obterClinicaPorId(clinicaId: string) {
   });
 }
 
-export async function atualizarDadosClinica(clinicaId: string, dados: Record<string, any>) {
-  return prisma.clinica.update({
-    where: { id: clinicaId },
-    data: dados as any,
-  });
+export async function atualizarDadosClinica(clinicaId: string, dados: UpdateClinicaInput) {
+  return prisma.clinica
+    .update({
+      where: { id: clinicaId },
+      // CNPJ vazio vira null: evita colisão na restrição de unicidade.
+      data: { ...dados, ...(dados.cnpj !== undefined && { cnpj: dados.cnpj || null }) },
+    })
+    .catch(conflitoDeCadastro);
 }
 
 export async function alterarModoClinica(params: {
   clinicaId: string;
   userId: string;
-  email: string;
+  sid: string;
   tipo: 'AUTONOMO' | 'CLINICA';
 }) {
-  const { clinicaId, userId, email, tipo } = params;
+  const { clinicaId, userId, sid, tipo } = params;
 
   const clinica = await prisma.clinica.findUnique({ where: { id: clinicaId } });
   if (!clinica) throw new AppError('Clínica não encontrada', 404);
@@ -110,8 +119,11 @@ export async function alterarModoClinica(params: {
   }
 
   if (tipo === 'AUTONOMO') {
-    const totalUsuarios = await prisma.usuario.count({ where: { clinicaId } });
-    if (totalUsuarios > 1) {
+    // Vínculos INATIVOS (usuários excluídos) não contam.
+    const vinculosAtivos = await prisma.clinicaUsuario.count({
+      where: { clinicaId, status: 'ATIVO' },
+    });
+    if (vinculosAtivos > 1) {
       throw new AppError(
         'Para migrar para o modo Autônomo, a clínica deve ter apenas 1 usuário. Remova os demais primeiro.',
         400,
@@ -119,42 +131,29 @@ export async function alterarModoClinica(params: {
     }
   }
 
-  const result = await prisma.$transaction(async (tx) => {
+  const novoPerfil = tipo === 'AUTONOMO' ? 'NUTRICIONISTA' : 'ADMIN';
+
+  await prisma.$transaction(async (tx) => {
     await tx.clinica.update({
       where: { id: clinicaId },
       data: { tipo },
     });
 
-    const novoPerfil = tipo === 'AUTONOMO' ? 'NUTRICIONISTA' : 'ADMIN';
-    await tx.usuario.update({
-      where: { id: userId },
+    // O perfil pertence ao vínculo nesta clínica, não à identidade global do usuário.
+    await tx.clinicaUsuario.update({
+      where: { clinicaId_usuarioId: { clinicaId, usuarioId: userId } },
       data: { perfil: novoPerfil },
     });
-
-    return { tipo, perfil: novoPerfil };
   });
 
-  const payload: TokenPayload = {
-    userId,
-    clinicaId,
-    email,
-    perfil: result.perfil,
-    tipoClinica: result.tipo,
-  };
-
-  const accessToken = jwt.sign(payload, env.JWT_SECRET, {
-    expiresIn: env.JWT_EXPIRES_IN,
-  });
-  const refreshToken = jwt.sign(payload, env.JWT_SECRET, {
-    expiresIn: env.JWT_REFRESH_EXPIRES_IN,
-  });
-
-  await redisSet(`refresh:${userId}`, refreshToken, 'EX', 7 * 24 * 60 * 60);
+  // Perfil e tipo são resolvidos do vínculo a cada requisição; a sessão atual é
+  // apenas renovada (mesmo `sid`) para manter o contrato de resposta do frontend.
+  const tokens = await emitirSessao(userId, clinicaId, sid);
 
   return {
-    tipo: result.tipo,
-    perfil: result.perfil,
-    tokens: { accessToken, refreshToken },
+    tipo,
+    perfil: novoPerfil,
+    tokens,
   };
 }
 
