@@ -12,10 +12,11 @@ description: >-
 Siga este fluxo padronizado sempre que o usuário pedir para implementar uma issue `SAASN-XX` do DockNotes.
 
 ## Passo 1 — Leitura no DockNotes e Trava de Responsável
-1. Siga `.agents/skills/docknotes-board/SKILL.md` (**Fluxo 2**):
-   - Abra `EXECUÇÃO > Sprint Ativa` (ou `Fluxo de trabalho > Backlog` se indicado), clique no card `SAASN-XX` e leia todo o Drawer (`Descrição`, `Sub-tasks`, `Checklists`, `Comentários` e `Responsáveis`).
-   - **Valide o Responsável**: Confirme que `Jeffson Luiz Oliveira de Lima Santos` está em `Responsáveis`. Caso contrário, interrompa e avise o usuário.
-   - **Mova para `Fazendo`**: Altere o `Status` do card para **`Fazendo`**.
+1. Siga `.agents/skills/docknotes-board/SKILL.md` (**Fluxo 2**, via MCP `docknotes`):
+   - Localize o card `SAASN-XX` com `get_board` (campo `number`) e leia-o com `get_work_item` (descrição, tipo, prioridade, datas e `assignees`).
+   - Se precisar de `Comentários`, `Sub-tasks` ou `Checklists` (o MCP não os retorna), peça ao usuário para colá-los no chat.
+   - **Valide o Responsável**: Confirme que `Jeffson Luiz Oliveira de Lima Santos` está em `assignees`. Caso contrário, interrompa e avise o usuário.
+   - **Mova para `Fazendo`**: `move_work_item(id, columnName: "Fazendo")`.
 
 ## Passo 2 — Diagnóstico Rápido no Código (Se o Card Antigo Não Estiver "Mastigado")
 - Se o card já tiver o contrato completo da skill `especificar-task`, siga-o diretamente.
