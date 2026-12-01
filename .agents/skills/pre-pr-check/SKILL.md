@@ -32,6 +32,11 @@ Execute todos os passos abaixo antes de concluir uma entrega ou abrir um Pull Re
    - Possui o guard adequado (`clinicalGuard`, `roleGuard`, `featureGuard` ou `superAdminMiddleware`)?
    - Todas as FKs recebidas no `body` validam pertença à `clinicaId` no Service?
    - Se tocou em `/api/backoffice/*`, garante que nenhum dado clínico nominal de paciente é retornado (LGPD)?
+5. **Espelho de Skills (`.agents/skills/` ≡ `.claude/skills/`)**:
+   ```bash
+   diff -rq .agents/skills .claude/skills
+   ```
+   *(Resultado esperado: nenhuma saída. Se houver divergência, **pare e pergunte ao usuário qual versão deve ser mantida** antes de sincronizar — nunca escolha sozinho.)*
 
 ## 2. Verificação de Tipos (TypeScript Lint)
 Execute na raiz do monorepo:
