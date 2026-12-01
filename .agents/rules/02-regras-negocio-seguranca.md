@@ -4,7 +4,10 @@
 - `Usuario` e `Paciente` são identidades globais, sem `clinicaId` nem `perfil`.
 - `ClinicaUsuario` guarda `perfil` e `status` (ATIVO/INATIVO) do usuário em cada clínica. Um mesmo usuário pode ser ADMIN na clínica A e SECRETARIA na clínica B.
 - `ClinicaPaciente` representa o cadastro do paciente em cada clínica e guarda o `convenioId` e o `status` daquele contexto.
-- A sessão (JWT) representa **uma clínica ativa**. O `authMiddleware` resolve `perfil` e `tipoClinica` a partir do vínculo ATIVO em toda requisição: vínculo inativado ou removido deixa de autorizar imediatamente, mesmo com token válido.
+- A sessão (JWT: `userId`, `sid`, `clinicaId`) tem duas fases:
+  - **Sem clínica** (`clinicaId: null`): aberta pelo login (e-mail + senha). Só acessa as rotas da própria sessão (`authSessaoMiddleware`): `GET /auth/clinicas`, `POST /auth/selecionar-clinica`, `POST /auth/sair-clinica` e `POST /auth/logout`. Qualquer outra rota responde `403` com `codigo: CLINICA_NAO_SELECIONADA`.
+  - **Com clínica ativa**: definida em `POST /auth/selecionar-clinica` após validar o vínculo no servidor. A seleção é **sempre** exibida após o login, mesmo com uma única clínica. Selecionar/sair reemite os tokens no mesmo `sid` e revoga o access token anterior.
+- O `authMiddleware` resolve `perfil` e `tipoClinica` a partir do vínculo ATIVO em toda requisição: vínculo inativado ou removido (ou clínica desativada) deixa de autorizar imediatamente, mesmo com token válido.
 - Encerrar um vínculo nunca exclui a identidade global nem os registros históricos.
 - Helpers obrigatórios (`apps/api/src/modules/vinculos/infra/vinculos.service.ts`):
   - `garantirPacienteVinculado(pacienteId, clinicaId)` antes de usar um `pacienteId` (404 se não houver vínculo).
@@ -15,9 +18,14 @@
 - Toda consulta ou mutação no banco de dados deve ser restrita ao `clinicaId` do usuário autenticado (`getClinicaId(req)`).
 - Registros históricos (`Agendamento`, `EvolucaoClinica`, `Medida`, `SolicitacaoExame`, `PlanoAlimentar`, `Avaliacao`) têm `clinicaId` próprio:
   - Na criação: validar o vínculo do paciente com `garantirPacienteVinculado` e gravar `clinicaId` do token.
-  - Na listagem por `pacienteId`: `where: { pacienteId, clinicaId }`.
-  - Na leitura/edição/exclusão por `id`: buscar antes com `findFirst({ where: { id, clinicaId } })`. **Nunca** executar `update` ou `delete` pelo `id` sem antes confirmar que o registro pertence à `clinicaId` do token.
-- **PROIBIDO**: filtrar histórico apenas por `pacienteId`, ou via vínculo do paciente (`paciente: { vinculos: { some: { clinicaId } } }`). O paciente compartilhado entre clínicas NÃO compartilha o histórico clínico.
+  - Na listagem por `pacienteId`: `where: await escopoLeituraHistorico(pacienteId, clinicaId)` (`vinculos.service.ts`).
+  - Na leitura por `id`: `where: { id, ...(await escopoLeituraRegistro(clinicaId, pacienteId?)) }` — sem `pacienteId` (query opcional `?pacienteId=`), apenas a própria clínica.
+  - Na edição/exclusão por `id`: buscar antes com `findFirst({ where: { id, clinicaId } })`. **Nunca** executar `update` ou `delete` pelo `id` sem antes confirmar que o registro pertence à `clinicaId` do token.
+- **Compartilhamento do histórico (consentimento global do paciente)**:
+  - `Paciente.termoAssinado = true` autoriza as clínicas vinculadas ao paciente a **CONSULTAR** os registros históricos produzidos nas outras clínicas vinculadas. É coletado no questionário respondido pelo paciente; recusa mantém `false`; não há revogação neste escopo.
+  - Exige vínculo **ATIVO** da clínica da sessão com o paciente (vínculo encerrado lê só o próprio histórico) e continua sujeito ao `clinicalGuard`.
+  - **Nunca** autoriza editar ou excluir registros de outra clínica: a clínica de origem (`clinicaId` do registro) é a proprietária. Respostas de leitura incluem `clinica: { nome }` para identificar a origem.
+- **PROIBIDO**: filtrar histórico apenas por `pacienteId`, via vínculo do paciente (`paciente: { vinculos: { some: { clinicaId } } }`), ou montar o filtro de compartilhamento fora de `escopoLeituraHistorico`.
 - **Validação Obrigatória de Chaves Estrangeiras (FKs) do Payload (Anti-IDOR Cross-Tenant)**:
   - Jamais confie em IDs secundários enviados em `req.body` ou `req.query`. Antes de gravar, valide no Service:
     - `pacienteId`: `garantirPacienteVinculado(pacienteId, clinicaId)`.
@@ -53,8 +61,8 @@
 
 ## 4. Autenticação, Status de Conta, Validação Zod e Transações
 1. **Bloqueio de Contas e Vínculos Inativos**:
-   - Login, refresh e toda requisição autenticada (`authMiddleware`) devem recusar a sessão quando `Clinica.ativa === false` **ou** o vínculo `ClinicaUsuario.status !== 'ATIVO'` (`401`), invalidando o refresh token da sessão.
-   - A sessão é identificada por `sid`; o refresh token fica no Redis em `refresh:${userId}:${sid}` e deve ser exatamente igual ao enviado. Sempre que novos tokens forem emitidos (login, refresh, onboarding, mudança de modo da clínica), o novo `refreshToken` **deve** substituir o anterior no Redis.
+   - "Vínculo válido" = `ClinicaUsuario.status === 'ATIVO'` **e** `Clinica.ativa === true` (`buscarVinculoUsuarioAtivo`). Somente clínicas com vínculo válido são listadas e podem ser selecionadas (`403` caso contrário). Refresh e toda requisição autenticada com clínica (`authMiddleware`) recusam a sessão sem vínculo válido (`401`), invalidando o refresh token da sessão.
+   - A sessão é identificada por `sid`; o refresh token fica no Redis em `refresh:${userId}:${sid}` e deve ser exatamente igual ao enviado. Sempre que novos tokens forem emitidos (login, refresh, seleção/saída de clínica, onboarding, mudança de modo da clínica), o novo `refreshToken` **deve** substituir o anterior no Redis.
 2. **Proibição de Mass Assignment (Zod Obrigatório)**:
    - Toda rota `POST`, `PUT` ou `PATCH` que receba corpo (`req.body`) **deve** possuir middleware `validate(schema)` com schema definido em `@nutricao/shared`. É proibido passar `req.body` não validado para Services/Prisma.
    - `clinicaId`, `usuarioId` (responsável pelo registro) e `perfil` **nunca** vêm do corpo: são sempre extraídos da sessão.

@@ -1,6 +1,8 @@
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { ProtectedRoute } from './ProtectedRoute';
 import { ClinicalRoute } from './ClinicalRoute';
+import { ClinicaSelecionadaRoute } from './ClinicaSelecionadaRoute';
+import { SelecionarClinicaPage } from '@/pages/SelecionarClinica/SelecionarClinicaPage';
 import { DashboardLayout } from '@/components/DashboardLayout/DashboardLayout';
 import { LoginPage } from '@/pages/Login/LoginPage';
 import { LandingPage } from '@/pages/Landing/LandingPage';
@@ -41,30 +43,36 @@ export function AppRoutes() {
           element={<Navigate to="/esqueci-senha" replace />}
         />
 
-        {/* Rotas protegidas (dashboard) */}
+        {/* Rotas protegidas: exigem autenticação */}
         <Route element={<ProtectedRoute />}>
-          <Route element={<ClinicalRoute />}>
-            <Route path="/pacientes/:pacienteId/planos/:id/pdf" element={<PlanoAlimentarPdfPage />} />
-          </Route>
-          <Route element={<DashboardLayout />}>
-            <Route path="/dashboard" element={<DashboardPage />} />
-            <Route path="/agenda" element={<AgendaPage />} />
-            <Route path="/pacientes" element={<PacientesPage />} />
-            <Route path="/pacientes/novo" element={<PacienteFormPage />} />
-            <Route path="/pacientes/:id" element={<ProntuarioPage />} />
-            <Route path="/pacientes/:id/editar" element={<PacienteFormPage />} />
-            <Route path="/exames" element={<ExamesPage />} />
-            <Route path="/alimentos" element={<AlimentosPage />} />
-            <Route path="/relatorios" element={<RelatoriosPage />} />
-            <Route path="/configuracoes" element={<ConfigPage />} />
+          {/* Sempre exibida após o login, mesmo com uma única clínica */}
+          <Route path="/selecionar-clinica" element={<SelecionarClinicaPage />} />
 
-            {/* Rotas exclusivamente clínicas */}
+          {/* Exigem clínica ativa selecionada */}
+          <Route element={<ClinicaSelecionadaRoute />}>
             <Route element={<ClinicalRoute />}>
-              <Route path="/pacientes/:pacienteId/comparativo" element={<ComparativoPage />} />
-              <Route
-                path="/avaliacoes/:avaliacaoId/:pacienteId"
-                element={<AvaliacaoDetalhesPage />}
-              />
+              <Route path="/pacientes/:pacienteId/planos/:id/pdf" element={<PlanoAlimentarPdfPage />} />
+            </Route>
+            <Route element={<DashboardLayout />}>
+              <Route path="/dashboard" element={<DashboardPage />} />
+              <Route path="/agenda" element={<AgendaPage />} />
+              <Route path="/pacientes" element={<PacientesPage />} />
+              <Route path="/pacientes/novo" element={<PacienteFormPage />} />
+              <Route path="/pacientes/:id" element={<ProntuarioPage />} />
+              <Route path="/pacientes/:id/editar" element={<PacienteFormPage />} />
+              <Route path="/exames" element={<ExamesPage />} />
+              <Route path="/alimentos" element={<AlimentosPage />} />
+              <Route path="/relatorios" element={<RelatoriosPage />} />
+              <Route path="/configuracoes" element={<ConfigPage />} />
+
+              {/* Rotas exclusivamente clínicas */}
+              <Route element={<ClinicalRoute />}>
+                <Route path="/pacientes/:pacienteId/comparativo" element={<ComparativoPage />} />
+                <Route
+                  path="/avaliacoes/:avaliacaoId/:pacienteId"
+                  element={<AvaliacaoDetalhesPage />}
+                />
+              </Route>
             </Route>
           </Route>
         </Route>

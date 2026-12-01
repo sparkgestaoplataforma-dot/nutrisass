@@ -1,5 +1,14 @@
-import axios from 'axios';
+import axios, { isAxiosError } from 'axios';
+import type { ApiResponse } from '@nutricao/shared';
 import { useAuthStore } from '@/stores/authStore';
+import { queryClient } from '@/services/queryClient';
+import { descartarDadosDaClinica, ehClinicaNaoSelecionada } from '@/utils/sessao';
+
+/** Mensagem de erro devolvida pela API (`{ success: false, message }`), ou o texto padrão. */
+export function mensagemErroApi(error: unknown, padrao: string): string {
+  if (isAxiosError<ApiResponse>(error)) return error.response?.data?.message ?? padrao;
+  return padrao;
+}
 
 const apiBaseUrl = import.meta.env.VITE_API_URL
   ? `${import.meta.env.VITE_API_URL}/api`
@@ -23,6 +32,17 @@ api.interceptors.response.use(
     const originalRequest = error.config;
 
     const isLoginRequest = originalRequest?.url?.includes('/auth/login');
+
+    // Sessão autenticada sem clínica ativa: remove o contexto local e descarta o cache.
+    // As rotas protegidas redirecionam para a seleção de clínica.
+    if (ehClinicaNaoSelecionada(error)) {
+      const { accessToken, refreshToken, user, voltarParaSelecao } = useAuthStore.getState();
+      if (user && accessToken && refreshToken) {
+        voltarParaSelecao({ accessToken, refreshToken });
+        descartarDadosDaClinica(queryClient);
+      }
+      return Promise.reject(error);
+    }
 
     if (error.response?.status === 401 && !originalRequest?._retry && !isLoginRequest) {
       originalRequest._retry = true;

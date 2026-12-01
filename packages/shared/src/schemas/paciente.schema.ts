@@ -52,6 +52,12 @@ export const createPacienteQuestionarioAvaliacaoSchema = z.object({
         .max(4, "A nota deve ser entre 0 e 4"),
     }),
   ),
+  /**
+   * Resposta ao termo de compartilhamento do histórico clínico entre clínicas.
+   * Obrigatória enquanto o paciente não tiver aceitado (`Paciente.termoAssinado`);
+   * `true` registra o aceite e `false` (recusa) não altera o consentimento.
+   */
+  consentimentoCompartilhamento: z.boolean().optional(),
 });
 
 export const UpdatePacienteQuestionarioAvaliacaoSchema =

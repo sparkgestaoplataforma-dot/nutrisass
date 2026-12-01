@@ -49,10 +49,21 @@ const usuarioDaTela = {
 const novoUsuario = {
   nome: "Ana",
   email: "ana@nutri.com",
+  cpf: "529.982.247-25",
   senha: "segredo123",
   perfil: "NUTRICIONISTA" as const,
   crn: " CRN-3 1 ",
 };
+const CPF_NORMALIZADO = "52998224725";
+
+/** Simula `usuario.findUnique` respondendo de acordo com a chave buscada (e-mail ou CPF). */
+function usuariosExistentes(porChave: { email?: { id: string }; cpf?: { id: string } }) {
+  prismaMock.usuario.findUnique.mockImplementation(((args: { where: { email?: string; cpf?: string } }) =>
+    Promise.resolve(
+      (args.where.email !== undefined ? porChave.email : args.where.cpf !== undefined ? porChave.cpf : undefined) ??
+        null,
+    )) as never);
+}
 
 describe("usuarios.service (contrato atual sobre vínculos ClinicaUsuario)", () => {
   beforeEach(() => {
@@ -102,7 +113,7 @@ describe("usuarios.service (contrato atual sobre vínculos ClinicaUsuario)", () 
       expect(prismaMock.clinicaUsuario.create).not.toHaveBeenCalled();
     });
 
-    it("cria a identidade global com vínculo ATIVO, sem exigir CPF (formulário atual)", async () => {
+    it("cria a identidade global com o CPF normalizado (somente dígitos) e vínculo ATIVO", async () => {
       prismaMock.usuario.findUnique.mockResolvedValue(null);
       prismaMock.clinicaUsuario.create.mockResolvedValue(vinculo("NUTRICIONISTA"));
 
@@ -115,7 +126,13 @@ describe("usuarios.service (contrato atual sobre vínculos ClinicaUsuario)", () 
             status: "ATIVO",
             clinica: { connect: { id: CLINICA } },
             usuario: {
-              create: { nome: "Ana", email: "ana@nutri.com", senha: "hashed_password", crn: "CRN-3 1" },
+              create: {
+                nome: "Ana",
+                email: "ana@nutri.com",
+                cpf: CPF_NORMALIZADO,
+                senha: "hashed_password",
+                crn: "CRN-3 1",
+              },
             },
           },
         }),
@@ -123,16 +140,37 @@ describe("usuarios.service (contrato atual sobre vínculos ClinicaUsuario)", () 
       expect(result).toEqual(usuarioDaTela);
     });
 
-    it("grava o CPF normalizado quando informado", async () => {
+    it("verifica a unicidade do CPF entre usuários pelo valor normalizado", async () => {
       prismaMock.usuario.findUnique.mockResolvedValue(null);
       prismaMock.clinicaUsuario.create.mockResolvedValue(vinculo("NUTRICIONISTA"));
 
-      await criarUsuario(CLINICA, { ...novoUsuario, cpf: "529.982.247-25" }, ADMIN);
+      await criarUsuario(CLINICA, novoUsuario, ADMIN);
 
-      const { data } = prismaMock.clinicaUsuario.create.mock.calls[0][0] as unknown as {
-        data: { usuario: { create: { cpf: string } } };
-      };
-      expect(data.usuario.create.cpf).toBe("52998224725");
+      expect(prismaMock.usuario.findUnique).toHaveBeenCalledWith({
+        where: { cpf: CPF_NORMALIZADO },
+        select: { id: true },
+      });
+    });
+
+    it("CPF já cadastrado em outro usuário responde 409 'CPF já cadastrado' sem gravar", async () => {
+      usuariosExistentes({ cpf: { id: "outro-usuario" } });
+
+      await expect(criarUsuario(CLINICA, novoUsuario, ADMIN)).rejects.toThrow(
+        new AppError("CPF já cadastrado", 409),
+      );
+      expect(prismaMock.clinicaUsuario.create).not.toHaveBeenCalled();
+      expect(prismaMock.usuario.update).not.toHaveBeenCalled();
+    });
+
+    it("o mesmo CPF de um paciente não impede o cadastro do usuário (unicidade independente)", async () => {
+      // Nenhum usuário com este CPF; a tabela de pacientes não participa da verificação.
+      prismaMock.usuario.findUnique.mockResolvedValue(null);
+      prismaMock.paciente.findUnique.mockResolvedValue({ id: "paciente-mesmo-cpf", cpf: CPF_NORMALIZADO } as never);
+      prismaMock.clinicaUsuario.create.mockResolvedValue(vinculo("NUTRICIONISTA"));
+
+      await expect(criarUsuario(CLINICA, novoUsuario, ADMIN)).resolves.toEqual(usuarioDaTela);
+      expect(prismaMock.paciente.findUnique).not.toHaveBeenCalled();
+      expect(prismaMock.paciente.findFirst).not.toHaveBeenCalled();
     });
 
     it("e-mail já cadastrado continua respondendo 409 'E-mail já cadastrado'", async () => {
@@ -159,13 +197,31 @@ describe("usuarios.service (contrato atual sobre vínculos ClinicaUsuario)", () 
       });
       expect(prismaMock.usuario.update).toHaveBeenCalledWith({
         where: { id: USUARIO },
-        data: { nome: "Ana", email: "ana@nutri.com", senha: "hashed_password", crn: "CRN-3 1" },
+        data: {
+          nome: "Ana",
+          email: "ana@nutri.com",
+          cpf: CPF_NORMALIZADO,
+          senha: "hashed_password",
+          crn: "CRN-3 1",
+        },
       });
       expect(prismaMock.clinicaUsuario.update).toHaveBeenCalledWith(
         expect.objectContaining({ where: chave, data: { status: "ATIVO", perfil: "NUTRICIONISTA" } }),
       );
       expect(prismaMock.usuario.create).not.toHaveBeenCalled();
       expect(result).toEqual(usuarioDaTela);
+    });
+
+    it("não reativa usuário informando o CPF de outro usuário (409 'CPF já cadastrado')", async () => {
+      usuariosExistentes({ email: { id: USUARIO }, cpf: { id: "outro-usuario" } });
+      prismaMock.clinicaUsuario.findUnique.mockResolvedValue({ status: "INATIVO" } as never);
+      prismaMock.clinicaUsuario.count.mockResolvedValue(0);
+
+      await expect(criarUsuario(CLINICA, novoUsuario, ADMIN)).rejects.toThrow(
+        new AppError("CPF já cadastrado", 409),
+      );
+      expect(prismaMock.usuario.update).not.toHaveBeenCalled();
+      expect(prismaMock.clinicaUsuario.update).not.toHaveBeenCalled();
     });
 
     it("não reativa nem altera identidade que pertence também a outra clínica (409)", async () => {

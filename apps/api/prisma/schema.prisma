@@ -89,8 +89,10 @@ model Clinica {
 /// status) é representada por `ClinicaUsuario`.
 model Usuario {
   id                  String           @id @default(uuid())
-  /// Opcional: os fluxos atuais não coletam o CPF do usuário. Único quando
-  /// preenchido. Armazenado somente com dígitos.
+  /// Obrigatório em todo cadastro novo de usuário; anulável no banco apenas para
+  /// preservar contas criadas antes da exigência (o login continua por e-mail).
+  /// Único entre usuários e independente de `Paciente.cpf`: a mesma pessoa pode ser
+  /// usuário e paciente com o mesmo CPF. Armazenado somente com dígitos.
   cpf                 String?          @unique
   nome                String
   email               String           @unique
@@ -150,8 +152,13 @@ model Paciente {
   identidade              String?
   ufIdentidade            String?            @map("uf_identidade")
   orgaoExpedidor          String?            @map("orgao_expedidor")
-  /// Único quando preenchido (identidade global). Armazenado somente com dígitos.
+  /// Único entre pacientes quando preenchido (identidade global) e independente de
+  /// `Usuario.cpf`. Armazenado somente com dígitos.
   cpf                     String?            @unique
+  /// Consentimento GLOBAL do paciente para que as clínicas às quais está vinculado
+  /// CONSULTEM (nunca alterem) o histórico clínico registrado em outras clínicas.
+  /// Coletado no questionário; recusa mantém `false`. Sem revogação neste escopo.
+  termoAssinado           Boolean            @default(false) @map("termo_assinado")
   endereco                String?
   bairro                  String?
   municipio               String?

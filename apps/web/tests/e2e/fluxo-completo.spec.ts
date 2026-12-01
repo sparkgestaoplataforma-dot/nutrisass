@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { gerarCpfValido } from "./utils/cpf";
 
 // Utilizando execução em série garantimos ordem lógica do fluxo sem interrupções
 // de concorrência que quebram acessos a dados no banco.
@@ -9,7 +10,11 @@ test.describe.serial("Jornada Completa do Usuário (Macro E2E)", () => {
   const nutriEmail = `nutri-${timestamp}@e2etest.com`;
   const pacienteNome = `Paciente Teste ${timestamp}`;
   const pacienteEmail = `paciente-${timestamp}@teste.com`;
-  const pacienteCpf = "52998224725";
+  // CPFs únicos por execução. O paciente usa o MESMO CPF do administrador: a
+  // unicidade é independente entre `Usuario` e `Paciente`.
+  const adminCpf = gerarCpfValido(timestamp);
+  const nutriCpf = gerarCpfValido(timestamp + 1);
+  const pacienteCpf = adminCpf;
   const pacienteWhatsapp = "11987654321";
 
   let pacienteId: string;
@@ -27,6 +32,25 @@ test.describe.serial("Jornada Completa do Usuário (Macro E2E)", () => {
     await page.close();
   });
 
+  /**
+   * Login (e-mail + senha) → tela de seleção de clínica, que aparece SEMPRE, mesmo
+   * quando o usuário possui uma única clínica → dashboard da clínica escolhida.
+   */
+  async function entrarComo(email: string) {
+    await page.goto("/login");
+    await page.getByPlaceholder("seu@email.com").fill(email);
+    await page.getByPlaceholder("Sua senha").fill("123456");
+    await page.getByRole("button", { name: "Acessar" }).click();
+
+    await expect(page).toHaveURL(/\/selecionar-clinica/, { timeout: 15000 });
+    await expect(page.getByRole("heading", { name: "Selecione a clínica" })).toBeVisible();
+    const clinicas = page.locator("main ul > li > button");
+    await expect(clinicas).toHaveCount(1);
+    await clinicas.filter({ hasText: clincaNome }).click();
+
+    await expect(page).toHaveURL(/\/dashboard/, { timeout: 15000 });
+  }
+
   test("Etapa 1: Cadastro da Clínica e Nutricionista", async () => {
     await page.goto("/cadastro");
 
@@ -39,6 +63,7 @@ test.describe.serial("Jornada Completa do Usuário (Macro E2E)", () => {
     // Formulário Administrador
     await page.getByPlaceholder("Seu nome").fill("Nutricionista E2E Admin");
     await page.getByPlaceholder("seu@email.com").fill(adminEmail);
+    await page.getByLabel("CPF *").fill(adminCpf);
     await page.getByPlaceholder("Mínimo 6 caracteres").fill("123456");
 
     // Submeter
@@ -63,14 +88,9 @@ test.describe.serial("Jornada Completa do Usuário (Macro E2E)", () => {
     await expect(page).toHaveURL(/\/login/);
   });
 
-  test("Etapa 2: Login com credenciais criadas", async () => {
+  test("Etapa 2: Login com credenciais criadas e seleção de clínica", async () => {
     test.setTimeout(30000);
-    await page.goto("/login");
-    await page.getByPlaceholder("seu@email.com").fill(adminEmail);
-    await page.getByPlaceholder("Sua senha").fill("123456");
-    await page.getByRole("button", { name: "Acessar" }).click();
-
-    await expect(page).toHaveURL(/\/dashboard/);
+    await entrarComo(adminEmail);
     await expect(page.getByRole("button", { name: "Sair" }).first()).toBeVisible();
 
     // Capturar token direto do localStorage para uso futuro dinâmico
@@ -91,6 +111,7 @@ test.describe.serial("Jornada Completa do Usuário (Macro E2E)", () => {
 
     await page.locator('input[name="nome"]').fill("Nutricionista de Teste");
     await page.locator('input[name="email"]').fill(nutriEmail);
+    await page.locator("#usuario-cpf").fill(nutriCpf);
     await page.locator('input[name="senha"]').fill("123456");
     await page.locator('select[name="perfil"]').selectOption("NUTRICIONISTA");
 
@@ -231,11 +252,7 @@ test.describe.serial("Jornada Completa do Usuário (Macro E2E)", () => {
 
   test("Etapa 4.5: Validar e Limpar Notificações de Agendamento", async () => {
     // Notificações de agendamento são persistidas na caixa do nutricionista alvo
-    await page.goto("/login");
-    await page.getByPlaceholder("seu@email.com").fill(nutriEmail);
-    await page.getByPlaceholder("Sua senha").fill("123456");
-    await page.getByRole("button", { name: "Acessar" }).click();
-    await expect(page).toHaveURL(/\/dashboard/, { timeout: 15000 });
+    await entrarComo(nutriEmail);
 
     // Abrir o centro de notificações
     const bellButton = page.getByRole("button", { name: "Notificações" });
@@ -309,6 +326,23 @@ test.describe.serial("Jornada Completa do Usuário (Macro E2E)", () => {
       }
     }
 
+    // Termo de compartilhamento: paciente novo (termoAssinado = false) vê a seção,
+    // sem nenhuma opção pré-selecionada, e precisa responder para finalizar.
+    const termo = page.locator("#termo-compartilhamento");
+    const aceitar = termo.getByLabel("Sim, autorizo o compartilhamento do meu histórico clínico.");
+    const recusar = termo.getByLabel("Não autorizo o compartilhamento do meu histórico clínico.");
+    await expect(termo).toBeVisible();
+    await expect(aceitar).not.toBeChecked();
+    await expect(recusar).not.toBeChecked();
+
+    await page.getByRole("button", { name: "Finalizar Questionário" }).click();
+    await expect(
+      page.getByText("Por favor, informe se autoriza ou não o compartilhamento do seu histórico clínico."),
+    ).toBeVisible();
+
+    // A recusa é uma resposta válida e não bloqueia a conclusão.
+    await recusar.check();
+
     await page.getByRole("button", { name: "Finalizar Questionário" }).click();
 
     await expect(
@@ -345,12 +379,7 @@ test.describe.serial("Jornada Completa do Usuário (Macro E2E)", () => {
 
   test("Etapa 6: Validar o Score no Prontuário do Login da Clínica", async () => {
     // Fazer Login novamente como ADMIN da clínica
-    await page.goto("/login");
-    await page.getByPlaceholder("seu@email.com").fill(adminEmail);
-    await page.getByPlaceholder("Sua senha").fill("123456");
-    await page.getByRole("button", { name: "Acessar" }).click();
-
-    await expect(page).toHaveURL(/\/dashboard/);
+    await entrarComo(adminEmail);
 
     // Ir para o Prontuário do paciente
     await page.goto(`/pacientes/${pacienteId}`);

@@ -1,10 +1,26 @@
 import { describe, it, expect, vi, beforeEach, type Mock } from "vitest";
 import type { Request, Response } from "express";
 import type { RequestUser } from "@/shared/middlewares/auth";
-import { login, refresh, logout, me } from "./auth.controller";
+import type { SessaoClaims } from "../application/sessao";
+import {
+  login,
+  refresh,
+  logout,
+  me,
+  listarClinicas,
+  selecionarClinica,
+  sairDaClinica,
+} from "./auth.controller";
 import * as loginUseCase from "../application/login.usecase";
 import * as refreshUseCase from "../application/refresh.usecase";
 import * as logoutUseCase from "../application/logout.usecase";
+import * as clinicaSessao from "../application/clinica-sessao.usecase";
+
+vi.mock("../application/clinica-sessao.usecase", () => ({
+  listarClinicasDisponiveisUseCase: vi.fn().mockResolvedValue({ usuario: { nome: "U", email: "u@x.com" }, clinicas: [] }),
+  selecionarClinicaUseCase: vi.fn().mockResolvedValue({ accessToken: "na-clinica", refreshToken: "r1" }),
+  sairDaClinicaUseCase: vi.fn().mockResolvedValue({ accessToken: "sem-clinica", refreshToken: "r2" }),
+}));
 
 vi.mock("../application/login.usecase", () => ({
   loginUseCase: vi.fn().mockResolvedValue({ accessToken: "abc", refreshToken: "def" }),
@@ -19,7 +35,12 @@ vi.mock("../application/logout.usecase", () => ({
 }));
 
 describe("auth.controller", () => {
-  let mockReq: { body: Record<string, unknown>; headers: { authorization: string }; user: RequestUser };
+  let mockReq: {
+    body: Record<string, unknown>;
+    headers: { authorization: string };
+    user: RequestUser;
+    sessao: SessaoClaims;
+  };
   let mockRes: { json: Mock; status: Mock };
   const req = () => mockReq as unknown as Request;
   const res = () => mockRes as unknown as Response;
@@ -37,6 +58,7 @@ describe("auth.controller", () => {
         tipoClinica: "CLINICA",
         sid: "sessao-1",
       },
+      sessao: { userId: "user-1", clinicaId: null, sid: "sessao-1" },
     };
     mockRes = {
       json: vi.fn(),
@@ -100,4 +122,44 @@ describe("auth.controller", () => {
     });
   });
 
+  describe("seleção de clínica (sessão, com ou sem clínica ativa)", () => {
+    it("listarClinicas usa apenas a identidade da sessão", async () => {
+      await listarClinicas(req(), res());
+
+      expect(clinicaSessao.listarClinicasDisponiveisUseCase).toHaveBeenCalledWith("user-1");
+      expect(mockRes.json).toHaveBeenCalledWith({
+        success: true,
+        data: { usuario: { nome: "U", email: "u@x.com" }, clinicas: [] },
+      });
+    });
+
+    it("selecionarClinica repassa a sessão, o token atual e a clínica escolhida", async () => {
+      mockReq.body = { clinicaId: "clinica-2" };
+
+      await selecionarClinica(req(), res());
+
+      expect(clinicaSessao.selecionarClinicaUseCase).toHaveBeenCalledWith(
+        { userId: "user-1", sid: "sessao-1", accessToken: "token123" },
+        "clinica-2",
+      );
+      expect(mockRes.json).toHaveBeenCalledWith({
+        success: true,
+        data: { accessToken: "na-clinica", refreshToken: "r1" },
+      });
+    });
+
+    it("sairDaClinica repassa a sessão e o token atual", async () => {
+      await sairDaClinica(req(), res());
+
+      expect(clinicaSessao.sairDaClinicaUseCase).toHaveBeenCalledWith({
+        userId: "user-1",
+        sid: "sessao-1",
+        accessToken: "token123",
+      });
+      expect(mockRes.json).toHaveBeenCalledWith({
+        success: true,
+        data: { accessToken: "sem-clinica", refreshToken: "r2" },
+      });
+    });
+  });
 });

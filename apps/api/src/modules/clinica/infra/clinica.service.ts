@@ -9,6 +9,7 @@ import {
   type UpdateClinicaInput,
 } from '@nutricao/shared';
 import { emitirSessao } from '@/modules/auth/application/sessao';
+import { garantirCpfDisponivelParaUsuario } from '@/modules/usuarios/infra/usuarios.service';
 
 type TipoClinica = 'CLINICA' | 'AUTONOMO';
 type DadosNovaClinica = OnboardingInput['clinica'];
@@ -59,7 +60,7 @@ function conflitoDeCadastro(err: unknown): never {
  */
 export async function realizarOnboardingClinica(dados: OnboardingInput) {
   const { tipo, clinica, admin } = dados;
-  const cpf = admin.cpf ? normalizarCpf(admin.cpf) : null;
+  const cpf = normalizarCpf(admin.cpf);
 
   const emailExistente = await prisma.usuario.findUnique({
     where: { email: admin.email },
@@ -67,6 +68,7 @@ export async function realizarOnboardingClinica(dados: OnboardingInput) {
   });
   if (emailExistente) throw new AppError('E-mail já cadastrado', 409);
 
+  await garantirCpfDisponivelParaUsuario(cpf);
   await garantirCnpjDisponivel(clinica.cnpj);
 
   const senhaHash = await bcrypt.hash(admin.senha, 10);
@@ -74,7 +76,7 @@ export async function realizarOnboardingClinica(dados: OnboardingInput) {
   const { novaClinica, usuarioId } = await prisma
     .$transaction(async (tx) => {
       const usuario = await tx.usuario.create({
-        data: { nome: admin.nome, email: admin.email, senha: senhaHash, ...(cpf && { cpf }) },
+        data: { nome: admin.nome, email: admin.email, cpf, senha: senhaHash },
         select: { id: true },
       });
       const criada = await criarClinicaComResponsavel(tx, usuario.id, tipo, clinica);

@@ -20,6 +20,11 @@ router.post(
   validate(createPacienteQuestionarioAvaliacaoSchema),
   controller.criarAvaliacao,
 );
+router.get(
+  "/:id/questionarios/:questionarioId/consentimento",
+  publicRateLimiter,
+  controller.buscarConsentimento,
+);
 
 router.get("/:id/nome", controller.buscarNomePorId);
 

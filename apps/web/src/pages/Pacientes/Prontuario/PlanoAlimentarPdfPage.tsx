@@ -60,7 +60,8 @@ export function PlanoAlimentarPdfPage() {
 
   const { data: response, isLoading, error } = useQuery({
     queryKey: ['plano-alimentar', id],
-    queryFn: () => buscarPlano(id!),
+    // O paciente da rota permite abrir planos dele criados em outras clínicas (consentimento).
+    queryFn: () => buscarPlano(id!, pacienteId),
     enabled: hasClinicalAccess && !!id,
   });
 

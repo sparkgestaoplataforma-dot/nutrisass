@@ -3,6 +3,7 @@ import {
   createPlanoAlimentarSchema,
   updatePlanoAlimentarSchema,
   listPlanosAlimentaresQuerySchema,
+  leituraHistoricoQuerySchema,
 } from "@nutricao/shared";
 import { validate, validateQuery } from "@/shared/middlewares/validate";
 import { authMiddleware } from "@/shared/middlewares/auth";
@@ -15,7 +16,7 @@ router.use(authMiddleware);
 router.use(clinicalGuard);
 
 router.get("/", validateQuery(listPlanosAlimentaresQuerySchema), controller.listar);
-router.get("/:id", controller.buscarPorId);
+router.get("/:id", validateQuery(leituraHistoricoQuerySchema), controller.buscarPorId);
 router.post("/", validate(createPlanoAlimentarSchema), controller.criar);
 router.put("/:id", validate(updatePlanoAlimentarSchema), controller.editar);
 router.delete("/:id", controller.excluir);

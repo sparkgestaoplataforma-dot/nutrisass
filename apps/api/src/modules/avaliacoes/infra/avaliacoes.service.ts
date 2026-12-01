@@ -1,11 +1,26 @@
 import { prisma } from "@/shared/providers/prisma";
 import { AppError } from "@/shared/middlewares/errorHandler.js";
-import { garantirPacienteVinculado } from "@/modules/vinculos/infra/vinculos.service";
+import {
+  escopoLeituraHistorico,
+  escopoLeituraRegistro,
+  garantirPacienteVinculado,
+  incluirClinicaDeOrigem,
+} from "@/modules/vinculos/infra/vinculos.service";
 
-export async function pegarAvaliacaoPorId(id: string, clinicaId: string) {
+/**
+ * Avaliações (questionários respondidos). Leitura: própria clínica e, com o
+ * consentimento do paciente, também as das outras clínicas vinculadas. Leitura por
+ * id de registro de outra clínica exige informar o paciente (`pacienteId`), cujo
+ * vínculo e consentimento são validados. Exclusão: somente a clínica de origem.
+ */
+
+export async function pegarAvaliacaoPorId(id: string, clinicaId: string, pacienteId?: string) {
+  const escopo = await escopoLeituraRegistro(clinicaId, pacienteId);
+
   const avaliacao = await prisma.avaliacao.findFirst({
-    where: { id, clinicaId },
+    where: { id, ...escopo },
     include: {
+      ...incluirClinicaDeOrigem,
       questionario: {
         include: {
           regras: {
@@ -30,10 +45,13 @@ export async function pegarAvaliacaoPorId(id: string, clinicaId: string) {
   };
 }
 
-export async function pegarAvaliacaoComRespostas(id: string, clinicaId: string) {
+export async function pegarAvaliacaoComRespostas(id: string, clinicaId: string, pacienteId?: string) {
+  const escopo = await escopoLeituraRegistro(clinicaId, pacienteId);
+
   const avaliacao = await prisma.avaliacao.findFirst({
-    where: { id, clinicaId },
+    where: { id, ...escopo },
     include: {
+      ...incluirClinicaDeOrigem,
       questionario: {
         include: {
           labelEscolha: {
@@ -82,18 +100,20 @@ export async function pegarAvaliacoesPorPacienteId(
   page: number = 1,
   limit: number = 20,
 ) {
-  // Leitura do histórico da própria clínica (permitida mesmo com vínculo encerrado).
-  await garantirPacienteVinculado(pacienteId, clinicaId, { permitirEncerrado: true });
+  // Histórico da própria clínica (inclusive com vínculo encerrado) e, com consentimento,
+  // o das outras clínicas vinculadas.
+  const escopo = await escopoLeituraHistorico(pacienteId, clinicaId);
 
   const skip = (page - 1) * limit;
 
   const [avaliacoes, total] = await Promise.all([
     prisma.avaliacao.findMany({
-      where: { pacienteId, clinicaId },
+      where: escopo,
       orderBy: { dataRealizacao: "desc" },
       skip,
       take: limit,
       include: {
+        ...incluirClinicaDeOrigem,
         questionario: {
           include: {
             regras: {
@@ -104,7 +124,7 @@ export async function pegarAvaliacoesPorPacienteId(
       },
     }),
     prisma.avaliacao.count({
-      where: { pacienteId, clinicaId },
+      where: escopo,
     })
   ]);
 
@@ -131,6 +151,7 @@ export async function pegarAvaliacoesPorPacienteId(
 }
 
 export async function excluirAvaliacao(id: string, clinicaId: string) {
+  // Somente a clínica de origem exclui, mesmo com o histórico compartilhado.
   const avaliacao = await prisma.avaliacao.findFirst({
     where: { id, clinicaId },
   });

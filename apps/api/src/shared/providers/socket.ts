@@ -8,10 +8,14 @@ import { caixaNotificacoes } from '@/modules/notificacoes/infra/notificacoes.ser
 
 let io: Server;
 
-/** Mesmas regras do `authMiddleware`: token de acesso válido, não revogado e vínculo ATIVO. */
+/**
+ * Mesmas regras do `authMiddleware`: token de acesso válido, não revogado, com
+ * clínica selecionada e vínculo ATIVO (as salas do socket são por clínica).
+ */
 async function autenticarSocket(token: string) {
   if (await redisGet(`bl:${token}`)) throw new Error('Token revogado');
   const { userId, clinicaId } = verificarAccessToken(token);
+  if (!clinicaId) throw new Error('Nenhuma clínica selecionada');
   if (!(await buscarVinculoUsuarioAtivo(userId, clinicaId))) {
     throw new Error('Vínculo inativo ou inexistente');
   }

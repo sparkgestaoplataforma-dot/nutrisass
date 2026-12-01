@@ -9,13 +9,16 @@ import { prismaMock } from "@/shared/providers/__mocks__/prisma";
 import { authRoutes } from "@/modules/auth/infra/auth.routes";
 import { clinicaRoutes } from "@/modules/clinica/infra/clinica.routes";
 import { usuariosRoutes } from "@/modules/usuarios/infra/usuarios.routes";
+import { CODIGOS_ERRO } from "@nutricao/shared";
 import { emitirSessao } from "@/modules/auth/application/sessao";
 
 /**
- * Compatibilidade: os fluxos que as telas atuais executam (onboarding, login, gestão de
- * usuários) continuam funcionando com os MESMOS payloads e respostas, agora sobre a
- * estrutura de identidades globais + vínculos `ClinicaUsuario`. Nenhum fluxo novo
- * (seleção/troca de clínica, convites, nova clínica) é exposto.
+ * Fluxos HTTP das telas (onboarding, login, seleção de clínica, gestão de usuários)
+ * sobre a estrutura de identidades globais + vínculos `ClinicaUsuario`:
+ * - o login (e-mail + senha) abre uma sessão SEM clínica ativa;
+ * - a clínica é escolhida em `POST /auth/selecionar-clinica` (vínculo validado no
+ *   servidor) e abandonada em `POST /auth/sair-clinica`, sem encerrar a autenticação;
+ * - fluxos fora do escopo (convites, nova clínica) continuam inexistentes.
  */
 
 const { store } = vi.hoisted(() => ({ store: new Map<string, string>() }));
@@ -78,6 +81,7 @@ beforeEach(() => {
 interface Resposta<T = unknown> {
   success?: boolean;
   message?: string;
+  codigo?: string;
   data: T;
 }
 
@@ -99,37 +103,136 @@ async function sessaoDe(usuarioId: string, perfil: Perfil) {
 }
 
 describe("onboarding e login: mesmo contrato de antes", () => {
-  it("POST /clinica/onboarding com o payload atual (sem CPF) cria clínica, conta e vínculo ADMIN", async () => {
+  const onboardingPayload = {
+    tipo: "CLINICA",
+    clinica: { nome: "Clínica X" },
+    admin: { nome: "Admin", email: "admin@x.com", cpf: "529.982.247-25", senha: "123456" },
+  };
+
+  it("POST /clinica/onboarding com CPF cria clínica, conta (CPF só dígitos) e vínculo ADMIN", async () => {
     prismaMock.usuario.findUnique.mockResolvedValue(null);
     prismaMock.usuario.create.mockResolvedValue({ id: ADMIN_ID } as never);
     prismaMock.clinica.create.mockResolvedValue({ id: CLINICA, nome: "Clínica X", tipo: "CLINICA" } as never);
 
-    const res = await call<{ clinica: unknown; tokens: Record<string, string> }>("POST", "/api/clinica/onboarding", undefined, {
-      tipo: "CLINICA",
-      clinica: { nome: "Clínica X" },
-      admin: { nome: "Admin", email: "admin@x.com", senha: "123456" },
-    });
+    const res = await call<{ clinica: unknown; tokens: Record<string, string> }>("POST", "/api/clinica/onboarding", undefined, onboardingPayload);
 
     expect(res.status).toBe(201);
     expect(Object.keys(res.body.data).sort()).toEqual(["clinica", "tokens"]);
     expect(Object.keys(res.body.data.tokens).sort()).toEqual(["accessToken", "refreshToken"]);
+    expect(prismaMock.usuario.create.mock.calls[0][0].data).toMatchObject({ cpf: "52998224725" });
     expect(prismaMock.clinica.create.mock.calls[0][0].data).toMatchObject({
       vinculosUsuarios: { create: { usuarioId: ADMIN_ID, perfil: "ADMIN", status: "ATIVO" } },
     });
   });
 
-  it("POST /auth/login devolve apenas os tokens e /auth/me o mesmo contexto de antes", async () => {
+  it.each([
+    ["sem CPF", { nome: "Admin", email: "admin@x.com", senha: "123456" }],
+    ["com CPF inválido", { nome: "Admin", email: "admin@x.com", cpf: "123.456.789-01", senha: "123456" }],
+  ])("POST /clinica/onboarding %s responde 422 sem criar nada", async (_caso, admin) => {
+    const res = await call("POST", "/api/clinica/onboarding", undefined, { ...onboardingPayload, admin });
+
+    expect(res.status).toBe(422);
+    expect(prismaMock.usuario.create).not.toHaveBeenCalled();
+    expect(prismaMock.clinica.create).not.toHaveBeenCalled();
+  });
+
+  it("POST /clinica/onboarding com CPF de outro usuário responde 409 'CPF já cadastrado'", async () => {
+    prismaMock.usuario.findUnique.mockImplementation(((args: { where: { email?: string } }) =>
+      Promise.resolve(args.where.email ? null : { id: OUTRO_ID })) as never);
+
+    const res = await call("POST", "/api/clinica/onboarding", undefined, onboardingPayload);
+
+    expect(res.status).toBe(409);
+    expect(res.body.message).toBe("CPF já cadastrado");
+    expect(prismaMock.usuario.create).not.toHaveBeenCalled();
+  });
+
+  it("POST /auth/login (e-mail + senha) devolve apenas os tokens, de uma sessão ainda sem clínica", async () => {
     prismaMock.usuario.findUnique.mockResolvedValue({ id: ADMIN_ID, senha: bcrypt.hashSync("123456", 4) } as never);
-    prismaMock.clinicaUsuario.findMany.mockResolvedValue([
-      { perfil: "ADMIN", clinica: { id: CLINICA, nome: "Clínica X", tipo: "CLINICA" } },
-    ] as never);
     vinculos.set(ADMIN_ID, "ADMIN");
 
     const login = await call<{ accessToken: string; refreshToken: string }>("POST", "/api/auth/login", undefined, { email: "admin@x.com", senha: "123456" });
     expect(login.status).toBe(200);
     expect(Object.keys(login.body.data).sort()).toEqual(["accessToken", "refreshToken"]);
 
+    // Mesmo com uma única clínica, nada é acessível antes da seleção.
     const me = await call("GET", "/api/auth/me", login.body.data.accessToken);
+    expect(me.status).toBe(403);
+    expect(me.body.codigo).toBe(CODIGOS_ERRO.CLINICA_NAO_SELECIONADA);
+  });
+
+  it.each([
+    ["POST", "/api/auth/trocar-clinica"],
+    ["DELETE", `/api/auth/convites/${CLINICA}`],
+    ["POST", "/api/clinica/nova"],
+  ])("fluxos fora do escopo não são expostos: %s %s não existe", async (method, path) => {
+    const token = await sessaoDe(ADMIN_ID, "ADMIN");
+    const res = await call(method, path, token, method === "GET" ? undefined : {});
+    expect(res.status).toBe(404);
+  });
+});
+
+describe("seleção de clínica após o login", () => {
+  const OUTRA_CLINICA = "55555555-5555-4555-8555-555555555555";
+
+  async function login() {
+    prismaMock.usuario.findUnique.mockResolvedValue({
+      id: ADMIN_ID,
+      nome: "Admin",
+      email: "admin@x.com",
+      senha: bcrypt.hashSync("123456", 4),
+    } as never);
+    vinculos.set(ADMIN_ID, "ADMIN");
+    const res = await call<{ accessToken: string; refreshToken: string }>("POST", "/api/auth/login", undefined, {
+      email: "admin@x.com",
+      senha: "123456",
+    });
+    return res.body.data;
+  }
+
+  async function selecionar(accessToken: string, clinicaId: string) {
+    return call<{ accessToken: string; refreshToken: string }>("POST", "/api/auth/selecionar-clinica", accessToken, { clinicaId });
+  }
+
+  it("rotas de dados da clínica respondem 403 CLINICA_NAO_SELECIONADA antes da seleção, sem tocar o banco", async () => {
+    const { accessToken } = await login();
+    prismaMock.clinicaUsuario.findMany.mockClear();
+
+    const res = await call("GET", "/api/usuarios", accessToken);
+
+    expect(res.status).toBe(403);
+    expect(res.body.codigo).toBe(CODIGOS_ERRO.CLINICA_NAO_SELECIONADA);
+    expect(prismaMock.clinicaUsuario.findMany).not.toHaveBeenCalled();
+  });
+
+  it("GET /auth/clinicas lista as clínicas com vínculo válido, mesmo quando há apenas uma", async () => {
+    const { accessToken } = await login();
+    prismaMock.clinicaUsuario.findMany.mockResolvedValue([
+      { perfil: "ADMIN", clinica: { id: CLINICA, nome: "Clínica X", tipo: "CLINICA", logomarca: null } },
+    ] as never);
+
+    const res = await call("GET", "/api/auth/clinicas", accessToken);
+
+    expect(res.status).toBe(200);
+    expect(res.body.data).toEqual({
+      usuario: { nome: "Admin", email: "admin@x.com" },
+      clinicas: [{ clinicaId: CLINICA, nome: "Clínica X", logomarca: null, perfil: "ADMIN", tipoClinica: "CLINICA" }],
+    });
+    expect(prismaMock.clinicaUsuario.findMany.mock.calls[0][0]?.where).toEqual({
+      usuarioId: ADMIN_ID,
+      status: "ATIVO",
+      clinica: { ativa: true },
+    });
+  });
+
+  it("POST /auth/selecionar-clinica define o contexto ativo; /auth/me reflete o vínculo e o token anterior deixa de valer", async () => {
+    const { accessToken } = await login();
+
+    const selecao = await selecionar(accessToken, CLINICA);
+
+    expect(selecao.status).toBe(200);
+    expect(Object.keys(selecao.body.data).sort()).toEqual(["accessToken", "refreshToken"]);
+    const me = await call("GET", "/api/auth/me", selecao.body.data.accessToken);
     expect(me.status).toBe(200);
     expect(me.body.data).toEqual({
       userId: ADMIN_ID,
@@ -138,18 +241,54 @@ describe("onboarding e login: mesmo contrato de antes", () => {
       perfil: "ADMIN",
       tipoClinica: "CLINICA",
     });
+    expect((await call("GET", "/api/auth/clinicas", accessToken)).status).toBe(401);
   });
 
-  it.each([
-    ["POST", "/api/auth/selecionar-clinica"],
-    ["POST", "/api/auth/trocar-clinica"],
-    ["GET", "/api/auth/clinicas"],
-    ["DELETE", `/api/auth/convites/${CLINICA}`],
-    ["POST", "/api/clinica/nova"],
-  ])("nenhum fluxo novo é exposto: %s %s não existe", async (method, path) => {
-    const token = await sessaoDe(ADMIN_ID, "ADMIN");
-    const res = await call(method, path, token, method === "GET" ? undefined : {});
-    expect(res.status).toBe(404);
+  it("clínica sem vínculo (identificador manipulado) responde 403 e a sessão continua sem clínica", async () => {
+    const { accessToken } = await login();
+
+    const selecao = await selecionar(accessToken, OUTRA_CLINICA);
+
+    expect(selecao.status).toBe(403);
+    const me = await call("GET", "/api/auth/me", accessToken);
+    expect(me.status).toBe(403);
+    expect(me.body.codigo).toBe(CODIGOS_ERRO.CLINICA_NAO_SELECIONADA);
+  });
+
+  it("clinicaId fora do formato responde 422", async () => {
+    const { accessToken } = await login();
+    expect((await selecionar(accessToken, "nao-e-uuid")).status).toBe(422);
+  });
+
+  it("sem autenticação, listar/selecionar/sair respondem 401", async () => {
+    expect((await call("GET", "/api/auth/clinicas")).status).toBe(401);
+    expect((await call("POST", "/api/auth/selecionar-clinica", undefined, { clinicaId: CLINICA })).status).toBe(401);
+    expect((await call("POST", "/api/auth/sair-clinica", undefined, {})).status).toBe(401);
+  });
+
+  it("POST /auth/sair-clinica volta à seleção preservando a autenticação e revoga o contexto anterior", async () => {
+    const { accessToken } = await login();
+    const naClinica = (await selecionar(accessToken, CLINICA)).body.data;
+
+    const saida = await call<{ accessToken: string; refreshToken: string }>("POST", "/api/auth/sair-clinica", naClinica.accessToken, {});
+
+    expect(saida.status).toBe(200);
+    // Token da clínica anterior não acessa mais nada.
+    expect((await call("GET", "/api/usuarios", naClinica.accessToken)).status).toBe(401);
+    // Nova sessão: autenticada, mas sem clínica até nova seleção.
+    expect((await call("GET", "/api/auth/me", saida.body.data.accessToken)).status).toBe(403);
+    prismaMock.clinicaUsuario.findMany.mockResolvedValue([]);
+    expect((await call("GET", "/api/auth/clinicas", saida.body.data.accessToken)).status).toBe(200);
+    // Refresh da clínica anterior foi substituído.
+    expect((await call("POST", "/api/auth/refresh", undefined, { refreshToken: naClinica.refreshToken })).status).toBe(401);
+    expect((await call("POST", "/api/auth/refresh", undefined, { refreshToken: saida.body.data.refreshToken })).status).toBe(200);
+  });
+
+  it("POST /auth/logout funciona também antes da seleção de clínica", async () => {
+    const { accessToken, refreshToken } = await login();
+
+    expect((await call("POST", "/api/auth/logout", accessToken, {})).status).toBe(200);
+    expect((await call("POST", "/api/auth/refresh", undefined, { refreshToken })).status).toBe(401);
   });
 });
 
@@ -157,6 +296,7 @@ describe("gestão de usuários: mesmos payloads e respostas da tela atual", () =
   const formulario = {
     nome: "Maria",
     email: "maria@nutri.com",
+    cpf: "529.982.247-25",
     senha: "segredo1",
     perfil: "NUTRICIONISTA",
     crn: "",
@@ -166,7 +306,7 @@ describe("gestão de usuários: mesmos payloads e respostas da tela atual", () =
     usuario: { id: OUTRO_ID, nome: "Maria", email: "maria@nutri.com", crn: null, criadoEm: new Date("2026-01-01") },
   });
 
-  it.each<Perfil>(["ADMIN", "SECRETARIA"])("%s cadastra usuário com o formulário atual (sem CPF)", async (perfil) => {
+  it.each<Perfil>(["ADMIN", "SECRETARIA"])("%s cadastra usuário informando o CPF", async (perfil) => {
     prismaMock.clinica.findUnique.mockResolvedValue({ tipo: "CLINICA" } as never);
     prismaMock.usuario.findUnique.mockResolvedValue(null);
     prismaMock.clinicaUsuario.create.mockResolvedValue(vinculoMaria() as never);
@@ -178,7 +318,30 @@ describe("gestão de usuários: mesmos payloads e respostas da tela atual", () =
     expect(prismaMock.clinicaUsuario.create.mock.calls[0][0].data).toMatchObject({
       status: "ATIVO",
       clinica: { connect: { id: CLINICA } },
+      usuario: { create: { cpf: "52998224725" } },
     });
+  });
+
+  it.each([
+    ["sem CPF", { cpf: undefined }],
+    ["com CPF inválido", { cpf: "111.111.111-11" }],
+  ])("POST /usuarios %s responde 422 sem gravar", async (_caso, alteracao) => {
+    const res = await call("POST", "/api/usuarios", await sessaoDe(ADMIN_ID, "ADMIN"), { ...formulario, ...alteracao });
+
+    expect(res.status).toBe(422);
+    expect(prismaMock.clinicaUsuario.create).not.toHaveBeenCalled();
+  });
+
+  it("POST /usuarios com CPF de outro usuário responde 409 'CPF já cadastrado'", async () => {
+    prismaMock.clinica.findUnique.mockResolvedValue({ tipo: "CLINICA" } as never);
+    prismaMock.usuario.findUnique.mockImplementation(((args: { where: { email?: string } }) =>
+      Promise.resolve(args.where.email ? null : { id: "terceiro" })) as never);
+
+    const res = await call("POST", "/api/usuarios", await sessaoDe(ADMIN_ID, "ADMIN"), formulario);
+
+    expect(res.status).toBe(409);
+    expect(res.body.message).toBe("CPF já cadastrado");
+    expect(prismaMock.clinicaUsuario.create).not.toHaveBeenCalled();
   });
 
   it("GET /usuarios lista os usuários da clínica no formato de antes", async () => {

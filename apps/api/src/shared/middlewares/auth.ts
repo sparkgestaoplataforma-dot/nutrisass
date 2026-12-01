@@ -1,8 +1,8 @@
 import { Request, Response, NextFunction } from 'express';
-import type { AuthUser, Perfil } from '@nutricao/shared';
+import { CODIGOS_ERRO, type AuthUser, type Perfil } from '@nutricao/shared';
 import { redisGet } from '@/shared/providers/redis';
 import { AppError } from '@/shared/middlewares/errorHandler';
-import { verificarAccessToken } from '@/modules/auth/application/sessao';
+import { verificarAccessToken, type SessaoClaims } from '@/modules/auth/application/sessao';
 import { buscarVinculoUsuarioAtivo } from '@/modules/vinculos/infra/vinculos.service';
 
 /** Contexto autenticado da requisição: vínculo ATIVO + identificador da sessão. */
@@ -13,7 +13,10 @@ export interface RequestUser extends AuthUser {
 declare global {
   namespace Express {
     interface Request {
+      /** Contexto de clínica (somente após `authMiddleware`). */
       user?: RequestUser;
+      /** Sessão autenticada, com ou sem clínica ativa (após `authSessaoMiddleware`). */
+      sessao?: SessaoClaims;
     }
   }
 }
@@ -26,26 +29,53 @@ export function extrairBearerToken(req: Request): string {
   return authHeader.slice('Bearer '.length);
 }
 
-/**
- * Autentica a sessão e resolve o contexto a partir do banco:
- * - o token identifica apenas usuário, clínica ativa e sessão;
- * - `perfil` e `tipoClinica` vêm do vínculo `ClinicaUsuario` ATIVO;
- * - vínculo inativo/inexistente invalida a sessão mesmo com token válido (401).
- */
-export async function authMiddleware(req: Request, _res: Response, next: NextFunction) {
+/** Access token presente, não revogado e assinado: devolve os identificadores da sessão. */
+async function autenticarToken(req: Request): Promise<SessaoClaims> {
   const token = extrairBearerToken(req);
 
   if (await redisGet(`bl:${token}`)) {
     throw new AppError('Token inválido', 401);
   }
 
-  const { userId, clinicaId, sid } = verificarAccessToken(token);
+  return verificarAccessToken(token);
+}
+
+/**
+ * Autentica apenas a SESSÃO (com ou sem clínica ativa). Exclusivo das rotas que
+ * operam sobre a própria sessão: listar/selecionar/sair da clínica e logout.
+ * Não dá acesso a dados de clínica.
+ */
+export async function authSessaoMiddleware(req: Request, _res: Response, next: NextFunction) {
+  req.sessao = await autenticarToken(req);
+  next();
+}
+
+/**
+ * Autentica a sessão e resolve o contexto da clínica ativa a partir do banco:
+ * - o token identifica apenas usuário, clínica ativa e sessão;
+ * - sessão sem clínica selecionada não acessa dados (403 `CLINICA_NAO_SELECIONADA`);
+ * - `perfil` e `tipoClinica` vêm do vínculo `ClinicaUsuario` ATIVO;
+ * - vínculo inativo/inexistente ou clínica desativada invalida a sessão mesmo com
+ *   token válido (401).
+ */
+export async function authMiddleware(req: Request, _res: Response, next: NextFunction) {
+  const sessao = await autenticarToken(req);
+  const { userId, clinicaId, sid } = sessao;
+
+  if (!clinicaId) {
+    throw new AppError(
+      'Selecione uma clínica para continuar',
+      403,
+      CODIGOS_ERRO.CLINICA_NAO_SELECIONADA,
+    );
+  }
 
   const vinculo = await buscarVinculoUsuarioAtivo(userId, clinicaId);
   if (!vinculo) {
     throw new AppError('Acesso à clínica revogado ou inexistente', 401);
   }
 
+  req.sessao = sessao;
   req.user = {
     userId,
     clinicaId,
@@ -70,6 +100,12 @@ export function getUsuarioId(req: Request): string {
 export function getUsuarioAutenticado(req: Request): RequestUser {
   if (!req.user) throw new AppError('Não autenticado', 401);
   return req.user;
+}
+
+/** Sessão autenticada (com ou sem clínica ativa). */
+export function getSessao(req: Request): SessaoClaims {
+  if (!req.sessao) throw new AppError('Não autenticado', 401);
+  return req.sessao;
 }
 
 /**

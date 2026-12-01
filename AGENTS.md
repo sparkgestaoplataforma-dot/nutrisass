@@ -53,12 +53,14 @@ Cada módulo em `apps/api/src/modules/<modulo>/` deve respeitar estritamente a s
    - `Usuario` e `Paciente` são **identidades globais**: não possuem `clinicaId` nem `perfil`.
    - A participação em cada clínica é representada por `ClinicaUsuario` (com `perfil` e `status` ATIVO/INATIVO) e `ClinicaPaciente` (com o `convenioId` daquela clínica e `status`).
    - **Perfil e tipo da clínica vêm sempre do vínculo ativo**, resolvidos pelo `authMiddleware` a cada requisição. Nunca confie em `clinicaId`, `perfil`, `usuarioId` ou permissões enviados pelo cliente.
+   - **Seleção de clínica**: o login abre uma sessão sem clínica; a clínica ativa é escolhida em `POST /auth/selecionar-clinica` (vínculo validado no servidor) e abandonada em `POST /auth/sair-clinica`, sem encerrar a autenticação. Sem clínica selecionada, as rotas de dados respondem `403 CLINICA_NAO_SELECIONADA` (ver `.agents/rules/02-regras-negocio-seguranca.md`).
    - Use os helpers de `apps/api/src/modules/vinculos/infra/vinculos.service.ts` (`buscarVinculoUsuarioAtivo`, `garantirProfissionalVinculado`, `garantirPacienteVinculado`) em vez de reimplementar a checagem em cada módulo.
 2. **Isolamento Multi-Tenant Obrigatório (`clinicaId` e FKs do Payload)**:
    - Todo registro histórico (`Agendamento`, `Avaliacao`, `PlanoAlimentar`, `EvolucaoClinica`, `Medida`, `SolicitacaoExame`) possui `clinicaId` próprio — a clínica em que foi criado — e referencia o paciente global por `pacienteId`.
    - Toda criação grava o `clinicaId` do contexto autenticado (`getClinicaId(req)`).
-   - Toda leitura, atualização ou exclusão filtra pelo **`clinicaId` do próprio registro** (`where: { id, clinicaId }` ou `where: { pacienteId, clinicaId }`).
-   - **PROIBIDO** filtrar histórico via vínculo do paciente (`paciente: { vinculos: { some: { clinicaId } } }`) ou apenas por `pacienteId`: o compartilhamento da identidade do paciente NÃO compartilha o histórico clínico entre clínicas.
+   - Toda atualização ou exclusão filtra pelo **`clinicaId` do próprio registro** (`where: { id, clinicaId }`): a clínica de origem é sempre a proprietária.
+   - Toda **leitura** de histórico usa `escopoLeituraHistorico(pacienteId, clinicaId)` (ou `escopoLeituraRegistro` na leitura por id): sem consentimento, `where: { pacienteId, clinicaId }`; com o **consentimento global do paciente** (`Paciente.termoAssinado = true`) e vínculo ATIVO da clínica da sessão, `where: { pacienteId, clinicaId: { in: <clínicas vinculadas ao paciente> } }` — **somente leitura**.
+   - **PROIBIDO** filtrar histórico via vínculo do paciente (`paciente: { vinculos: { some: { clinicaId } } }`), apenas por `pacienteId` ou montar o filtro de compartilhamento fora do `escopoLeituraHistorico`: a identidade compartilhada do paciente, sozinha, NÃO compartilha o histórico clínico entre clínicas.
    - Antes de usar um `pacienteId`, valide o vínculo com `garantirPacienteVinculado(pacienteId, clinicaId)`; antes de atribuir um profissional (`nutricionistaId`), use `garantirProfissionalVinculado`.
    - Toda FK secundária enviada em `req.body` (`convenioId`, `alimentoId`, `medidaCaseiraId`, `perguntaId`, `exameBaseId`) deve ter pertença comprovada à mesma clínica (ou TACO global).
    - Caso o recurso não exista, pertença a outra clínica ou o paciente não tenha vínculo, lance `new AppError('... não encontrado', 404)`.

@@ -17,12 +17,21 @@ vi.mock("@/shared/providers/redis", () => ({
   redisDel: vi.fn().mockResolvedValue(undefined),
 }));
 
-/** Mesmo payload que o onboarding atual envia (sem CPF). */
+/** Payload do onboarding: o CPF do responsável é obrigatório (aceita máscara). */
 const onboardingBody = {
   tipo: "CLINICA" as const,
   clinica: { nome: "Clinica X" },
-  admin: { nome: "Admin", email: "admin@x.com", senha: "123456" },
+  admin: { nome: "Admin", email: "admin@x.com", cpf: "529.982.247-25", senha: "123456" },
 };
+
+/** Simula `usuario.findUnique` respondendo de acordo com a chave buscada (e-mail ou CPF). */
+function usuariosExistentes(porChave: { email?: { id: string }; cpf?: { id: string } }) {
+  prismaMock.usuario.findUnique.mockImplementation(((args: { where: { email?: string; cpf?: string } }) =>
+    Promise.resolve(
+      (args.where.email !== undefined ? porChave.email : args.where.cpf !== undefined ? porChave.cpf : undefined) ??
+        null,
+    )) as never);
+}
 
 describe("clinica.controller", () => {
   let mockReq: { body: unknown; headers: Record<string, string>; user: Record<string, string> };
@@ -91,9 +100,13 @@ describe("clinica.controller", () => {
         where: { email: "admin@x.com" },
         select: { id: true },
       });
+      expect(prismaMock.usuario.findUnique).toHaveBeenCalledWith({
+        where: { cpf: "52998224725" },
+        select: { id: true },
+      });
       expect(bcrypt.hash).toHaveBeenCalledWith("123456", 10);
       expect(prismaMock.usuario.create).toHaveBeenCalledWith({
-        data: { nome: "Admin", email: "admin@x.com", senha: "hashed-password" },
+        data: { nome: "Admin", email: "admin@x.com", cpf: "52998224725", senha: "hashed-password" },
         select: { id: true },
       });
       expect(prismaMock.clinica.create).toHaveBeenCalledWith({
@@ -124,18 +137,29 @@ describe("clinica.controller", () => {
       });
     });
 
-    it("grava o CPF normalizado quando informado", async () => {
-      mockReq.body = { ...onboardingBody, admin: { ...onboardingBody.admin, cpf: "529.982.247-25" } };
+    it("CPF já cadastrado em outro usuário responde 409 'CPF já cadastrado' sem criar nada", async () => {
+      mockReq.body = onboardingBody;
+      usuariosExistentes({ cpf: { id: "outro-usuario" } });
+
+      await expect(onboarding(req(), res())).rejects.toMatchObject({
+        statusCode: 409,
+        message: "CPF já cadastrado",
+      });
+      expect(prismaMock.$transaction).not.toHaveBeenCalled();
+      expect(prismaMock.usuario.create).not.toHaveBeenCalled();
+    });
+
+    it("o mesmo CPF de um paciente não impede o onboarding (unicidade independente)", async () => {
+      mockReq.body = onboardingBody;
       prismaMock.usuario.findUnique.mockResolvedValue(null);
+      prismaMock.paciente.findUnique.mockResolvedValue({ id: "paciente-mesmo-cpf" } as never);
       prismaMock.usuario.create.mockResolvedValue({ id: "new-admin" } as never);
       prismaMock.clinica.create.mockResolvedValue({ id: "new-clinica" } as never);
 
       await onboarding(req(), res());
 
-      expect(prismaMock.usuario.create).toHaveBeenCalledWith({
-        data: { nome: "Admin", email: "admin@x.com", senha: "hashed-password", cpf: "52998224725" },
-        select: { id: true },
-      });
+      expect(mockRes.status).toHaveBeenCalledWith(201);
+      expect(prismaMock.paciente.findUnique).not.toHaveBeenCalled();
     });
 
     it("e-mail já cadastrado continua respondendo 409 'E-mail já cadastrado'", async () => {

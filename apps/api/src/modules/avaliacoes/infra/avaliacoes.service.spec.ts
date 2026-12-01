@@ -15,6 +15,7 @@ const consultaVinculo = {
 
 function vinculoPaciente(status: "ATIVO" | "INATIVO" | null) {
   prismaMock.clinicaPaciente.findUnique.mockResolvedValue(status ? ({ status } as never) : null);
+  prismaMock.clinicaPaciente.findMany.mockResolvedValue([]); // paciente sem consentimento de compartilhamento
 }
 
 describe("avaliacoes.service", () => {
@@ -124,6 +125,7 @@ describe("avaliacoes.service", () => {
       expect(prismaMock.avaliacao.findFirst).toHaveBeenCalledWith({
         where: { id: "avaliacao-1", clinicaId: "clinica-1" },
         include: {
+          clinica: { select: { nome: true } },
           questionario: {
             include: {
               labelEscolha: { orderBy: { nota: "asc" } },
@@ -170,6 +172,7 @@ describe("avaliacoes.service", () => {
         skip: 0,
         take: 20,
         include: {
+          clinica: { select: { nome: true } },
           questionario: {
             include: {
               regras: {

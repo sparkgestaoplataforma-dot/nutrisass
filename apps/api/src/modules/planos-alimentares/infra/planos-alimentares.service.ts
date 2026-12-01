@@ -1,7 +1,12 @@
 import { prisma, type Prisma } from "@/shared/providers/prisma";
 import { AppError } from "@/shared/middlewares/errorHandler";
 import { CreatePlanoAlimentarInput, UpdatePlanoAlimentarInput } from "@nutricao/shared";
-import { garantirPacienteVinculado } from "@/modules/vinculos/infra/vinculos.service";
+import {
+  escopoLeituraHistorico,
+  escopoLeituraRegistro,
+  garantirPacienteVinculado,
+  incluirClinicaDeOrigem,
+} from "@/modules/vinculos/infra/vinculos.service";
 
 type RefeicoesPlano = CreatePlanoAlimentarInput["refeicoes"];
 
@@ -148,20 +153,18 @@ export async function pegarPlanosAlimentares(
     );
   }
 
-  const where: Prisma.PlanoAlimentarWhereInput = {
-    clinicaId,
-    isTemplate,
-  };
-  if (pacienteId) {
-    // Leitura do histórico da própria clínica (permitida com vínculo encerrado).
-    await garantirPacienteVinculado(pacienteId, clinicaId, { permitirEncerrado: true });
-    where.pacienteId = pacienteId;
-  }
+  // Modelos de cardápio são sempre da própria clínica. Planos de um paciente: histórico
+  // da própria clínica (inclusive com vínculo encerrado) e, com o consentimento do
+  // paciente, também os das outras clínicas vinculadas (somente leitura).
+  const where: Prisma.PlanoAlimentarWhereInput = pacienteId
+    ? { ...(await escopoLeituraHistorico(pacienteId, clinicaId)), isTemplate }
+    : { clinicaId, isTemplate };
 
   return prisma.planoAlimentar.findMany({
     where,
     orderBy: { criadoEm: "desc" },
     include: {
+      ...incluirClinicaDeOrigem,
       paciente: { select: { nome: true } },
       refeicoes: {
         orderBy: { ordem: "asc" },
@@ -184,9 +187,16 @@ export async function pegarPlanosAlimentares(
   });
 }
 
-export async function pegarPlanoAlimentarPorId(id: string, clinicaId: string) {
+/**
+ * Plano por id. Sem `pacienteId`, somente planos/modelos da própria clínica (edição).
+ * Com `pacienteId`, também planos desse paciente criados em outras clínicas, se ele
+ * consentiu o compartilhamento (visualização/PDF, somente leitura).
+ */
+export async function pegarPlanoAlimentarPorId(id: string, clinicaId: string, pacienteId?: string) {
+  const escopo = await escopoLeituraRegistro(clinicaId, pacienteId);
+
   const plano = await prisma.planoAlimentar.findFirst({
-    where: { id, clinicaId },
+    where: { id, ...escopo },
     include: {
       clinica: { select: { nome: true, logomarca: true } },
       usuario: { select: { nome: true, email: true, crn: true } },

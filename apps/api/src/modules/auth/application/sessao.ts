@@ -3,10 +3,16 @@ import jwt from "jsonwebtoken";
 import type { AuthTokens } from "@nutricao/shared";
 import { env } from "@/config/env";
 import { AppError } from "@/shared/middlewares/errorHandler";
-import { redisDel, redisSet } from "@/shared/providers/redis";
+import { redisDel, redisGet, redisSet } from "@/shared/providers/redis";
 
 /**
- * Sessão = identidade global + UMA clínica ativa + identificador de sessão (`sid`).
+ * Sessão = identidade global + identificador de sessão (`sid`) + clínica ativa.
+ *
+ * A sessão tem duas fases:
+ * - `clinicaId: null`: aberta pelo login. Autentica a identidade, mas não dá acesso
+ *   a dados de nenhuma clínica — serve apenas para listar e escolher a clínica.
+ * - `clinicaId` preenchido: definido em `selecionarClinicaUseCase` depois de validar o
+ *   vínculo. `sairDaClinicaUseCase` volta para a primeira fase na MESMA sessão.
  *
  * O JWT carrega apenas identificadores. Perfil e tipo da clínica NÃO viajam no
  * token: são resolvidos pelo `authMiddleware` a partir do vínculo ATIVO a cada
@@ -19,7 +25,8 @@ import { redisDel, redisSet } from "@/shared/providers/redis";
 
 export interface SessaoClaims {
   userId: string;
-  clinicaId: string;
+  /** Clínica ativa da sessão; `null` enquanto nenhuma clínica foi selecionada. */
+  clinicaId: string | null;
   sid: string;
 }
 
@@ -33,7 +40,7 @@ export function chaveSessao(userId: string, sid: string): string {
 
 export async function emitirSessao(
   userId: string,
-  clinicaId: string,
+  clinicaId: string | null,
   sid: string = randomUUID(),
 ): Promise<AuthTokens> {
   const claims: SessaoClaims = { userId, clinicaId, sid };
@@ -48,6 +55,7 @@ export async function emitirSessao(
     jwtid: randomUUID(),
   });
 
+  // Substitui o refresh token anterior da mesma sessão (rotação/troca de clínica).
   await redisSet(chaveSessao(userId, sid), refreshToken, "EX", REFRESH_TTL_SEGUNDOS);
 
   return { accessToken, refreshToken };
@@ -55,6 +63,11 @@ export async function emitirSessao(
 
 export async function encerrarSessao(userId: string, sid: string): Promise<void> {
   await redisDel(chaveSessao(userId, sid));
+}
+
+/** Indica se a sessão ainda está aberta (não houve logout nem expiração do refresh). */
+export async function sessaoAberta(userId: string, sid: string): Promise<boolean> {
+  return (await redisGet(chaveSessao(userId, sid))) !== null;
 }
 
 function verificarToken(token: string, tipo: TipoToken, mensagem: string): jwt.JwtPayload {
@@ -78,9 +91,12 @@ function exigirString(valor: unknown, mensagem: string): string {
 }
 
 function lerClaimsSessao(decoded: jwt.JwtPayload, mensagem: string): SessaoClaims {
+  const { clinicaId } = decoded;
+  if (clinicaId !== null && typeof clinicaId !== "string") throw new AppError(mensagem, 401);
+
   return {
     userId: exigirString(decoded.userId, mensagem),
-    clinicaId: exigirString(decoded.clinicaId, mensagem),
+    clinicaId: clinicaId || null,
     sid: exigirString(decoded.sid, mensagem),
   };
 }

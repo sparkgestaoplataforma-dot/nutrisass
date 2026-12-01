@@ -22,6 +22,8 @@ import { getPacientePorId } from '@/services/pacientes';
 import { getClinica } from '@/services/clinica';
 import { escapeHtml, printDocument, renderTimbrado } from '@/utils/print';
 import { avaliarResultadoExame } from '@/utils/nutricaoCalculos';
+import { useOrigemRegistro } from '@/hooks/useOrigemRegistro';
+import { OrigemRegistroBadge } from '@/components/OrigemRegistroBadge/OrigemRegistroBadge';
 import styles from '../ProntuarioPage.module.scss';
 
 interface ExamesTabProps {
@@ -51,6 +53,7 @@ export function ExamesTab({ pacienteId }: ExamesTabProps) {
   const [externoBusca, setExternoBusca] = useState('');
   const [externoItens, setExternoItens] = useState<Record<string, string>>({});
   const queryClient = useQueryClient();
+  const { ehDeOutraClinica } = useOrigemRegistro();
 
   const { data: solicitacoes = [] } = useQuery({
     queryKey: ['exames-solicitacoes', pacienteId],
@@ -561,26 +564,32 @@ export function ExamesTab({ pacienteId }: ExamesTabProps) {
                 {new Date(sol.dataSolicitada).toLocaleDateString('pt-BR', isExterno(sol) ? { timeZone: 'UTC' } : undefined)}
                 {isExterno(sol) && <span className={styles.externoBadge}>Externo</span>}
               </h3>
-              <div className={styles.medidaActionsCell}>
-                <button
-                  type="button"
-                  className={styles.medidaEditBtn}
-                  title="Imprimir pedido de exames em papel timbrado"
-                  onClick={() => imprimirSolicitacao(sol)}
-                >
-                  <HugeiconsIcon icon={PrinterIcon} size={16} strokeWidth={2} />
-                </button>
-                <button
-                  type="button"
-                  className={styles.medidaActionBtn}
-                  title="Excluir solicitação"
-                  onClick={() => {
-                    if (confirm('Excluir esta solicitação?')) excluirMutation.mutate(sol.id);
-                  }}
-                >
-                  <HugeiconsIcon icon={Delete02Icon} size={16} strokeWidth={2} />
-                </button>
-              </div>
+              {ehDeOutraClinica(sol) ? (
+                // Registro de outra clínica: somente leitura (sem impressão em papel
+                // timbrado desta clínica, exclusão ou lançamento de resultado).
+                <OrigemRegistroBadge registro={sol} />
+              ) : (
+                <div className={styles.medidaActionsCell}>
+                  <button
+                    type="button"
+                    className={styles.medidaEditBtn}
+                    title="Imprimir pedido de exames em papel timbrado"
+                    onClick={() => imprimirSolicitacao(sol)}
+                  >
+                    <HugeiconsIcon icon={PrinterIcon} size={16} strokeWidth={2} />
+                  </button>
+                  <button
+                    type="button"
+                    className={styles.medidaActionBtn}
+                    title="Excluir solicitação"
+                    onClick={() => {
+                      if (confirm('Excluir esta solicitação?')) excluirMutation.mutate(sol.id);
+                    }}
+                  >
+                    <HugeiconsIcon icon={Delete02Icon} size={16} strokeWidth={2} />
+                  </button>
+                </div>
+              )}
             </div>
             <div className={styles.medidasTable}>
               <table>
@@ -617,27 +626,29 @@ export function ExamesTab({ pacienteId }: ExamesTabProps) {
                           : '-'}
                       </td>
                       <td>
-                        <button
-                          className={item.resultado ? styles.medidaEditBtn : styles.medidaActionBtn}
-                          style={!item.resultado ? { color: '#10b981' } : undefined}
-                          title={item.resultado ? 'Editar resultado' : 'Registrar resultado'}
-                          onClick={() =>
-                            setResultadoForm({
-                              itemId: item.id,
-                              exameNome: item.exameBase.nome,
-                              resultado: item.resultado || '',
-                              dataResultado: item.dataResultado
-                                ? new Date(item.dataResultado).toISOString().split('T')[0]
-                                : new Date().toISOString().split('T')[0],
-                            })
-                          }
-                        >
-                          <HugeiconsIcon
-                            icon={item.resultado ? PencilEdit01Icon : TaskDone01Icon}
-                            size={16}
-                            strokeWidth={2}
-                          />
-                        </button>
+                        {!ehDeOutraClinica(sol) && (
+                          <button
+                            className={item.resultado ? styles.medidaEditBtn : styles.medidaActionBtn}
+                            style={!item.resultado ? { color: '#10b981' } : undefined}
+                            title={item.resultado ? 'Editar resultado' : 'Registrar resultado'}
+                            onClick={() =>
+                              setResultadoForm({
+                                itemId: item.id,
+                                exameNome: item.exameBase.nome,
+                                resultado: item.resultado || '',
+                                dataResultado: item.dataResultado
+                                  ? new Date(item.dataResultado).toISOString().split('T')[0]
+                                  : new Date().toISOString().split('T')[0],
+                              })
+                            }
+                          >
+                            <HugeiconsIcon
+                              icon={item.resultado ? PencilEdit01Icon : TaskDone01Icon}
+                              size={16}
+                              strokeWidth={2}
+                            />
+                          </button>
+                        )}
                       </td>
                     </tr>
                   ))}
@@ -673,29 +684,31 @@ export function ExamesTab({ pacienteId }: ExamesTabProps) {
                       </span>
                     </div>
                   </div>
-                  <div className={styles.cardActions} style={{ padding: '0', marginTop: '0.25rem', paddingTop: '0.5rem', border: 'none' }}>
-                    <button
-                      className={styles.actionBtn}
-                      style={{ color: '#10b981', display: 'flex', gap: '0.25rem', alignItems: 'center', fontSize: '0.75rem', fontWeight: 600, width: '100%' }}
-                      onClick={() =>
-                        setResultadoForm({
-                          itemId: item.id,
-                          exameNome: item.exameBase.nome,
-                          resultado: item.resultado || '',
-                          dataResultado: item.dataResultado
-                            ? new Date(item.dataResultado).toISOString().split('T')[0]
-                            : new Date().toISOString().split('T')[0],
-                        })
-                      }
-                    >
-                      <HugeiconsIcon
-                        icon={item.resultado ? PencilEdit01Icon : TaskDone01Icon}
-                        size={14}
-                        strokeWidth={2}
-                      />
-                      {item.resultado ? 'Editar Resultado' : 'Registrar Resultado'}
-                    </button>
-                  </div>
+                  {!ehDeOutraClinica(sol) && (
+                    <div className={styles.cardActions} style={{ padding: '0', marginTop: '0.25rem', paddingTop: '0.5rem', border: 'none' }}>
+                      <button
+                        className={styles.actionBtn}
+                        style={{ color: '#10b981', display: 'flex', gap: '0.25rem', alignItems: 'center', fontSize: '0.75rem', fontWeight: 600, width: '100%' }}
+                        onClick={() =>
+                          setResultadoForm({
+                            itemId: item.id,
+                            exameNome: item.exameBase.nome,
+                            resultado: item.resultado || '',
+                            dataResultado: item.dataResultado
+                              ? new Date(item.dataResultado).toISOString().split('T')[0]
+                              : new Date().toISOString().split('T')[0],
+                          })
+                        }
+                      >
+                        <HugeiconsIcon
+                          icon={item.resultado ? PencilEdit01Icon : TaskDone01Icon}
+                          size={14}
+                          strokeWidth={2}
+                        />
+                        {item.resultado ? 'Editar Resultado' : 'Registrar Resultado'}
+                      </button>
+                    </div>
+                  )}
                 </div>
               ))}
             </div>

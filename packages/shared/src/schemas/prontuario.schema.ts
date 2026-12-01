@@ -98,3 +98,14 @@ export const updateMedidaSchema = createMedidaSchema
   .partial();
 
 export type UpdateMedidaInput = z.infer<typeof updateMedidaSchema>;
+
+/**
+ * Query opcional das leituras de UM registro histórico por id. Informar o paciente
+ * permite ler registros dele originados em outras clínicas, se ele consentiu o
+ * compartilhamento (o vínculo e o consentimento são validados no servidor).
+ */
+export const leituraHistoricoQuerySchema = z.object({
+  pacienteId: z.string().uuid("ID do paciente inválido").optional(),
+});
+
+export type LeituraHistoricoQuery = z.infer<typeof leituraHistoricoQuerySchema>;

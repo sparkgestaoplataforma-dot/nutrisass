@@ -208,7 +208,8 @@ export function ProntuarioPage() {
     isLoading: isLoadingAvaliacaoDetalhe
   } = useQuery({
     queryKey: ["avaliacao-selecionada", avaliacaoSelecionadaId],
-    queryFn: () => getAvaliacoesPorId(avaliacaoSelecionadaId!),
+    // O paciente permite abrir avaliações dele feitas em outras clínicas (consentimento).
+    queryFn: () => getAvaliacoesPorId(avaliacaoSelecionadaId!, id),
     enabled: hasClinicalAccess && !!avaliacaoSelecionadaId,
   });
 

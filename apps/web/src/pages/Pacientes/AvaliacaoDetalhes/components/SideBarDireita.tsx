@@ -14,6 +14,8 @@ import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
 import { Paciente } from "@/services/pacientes";
 import { Skeleton } from "@/components/Loading/Skeleton";
+import { OrigemRegistroBadge } from "@/components/OrigemRegistroBadge/OrigemRegistroBadge";
+import { useOrigemRegistro } from "@/hooks/useOrigemRegistro";
 import { SkeletonObservacao } from "@/components/Loading/skeletons/SkeletonObservacao";
 
 interface SidebarDireitaProps {
@@ -31,6 +33,7 @@ export function SidebarDireita({
   onDeleteClick,
   isLoading = false,
 }: SidebarDireitaProps) {
+  const { ehDeOutraClinica } = useOrigemRegistro();
 
   const handleExportPDF = () => {
     if (!avaliacao || !paciente) return;
@@ -211,12 +214,17 @@ export function SidebarDireita({
           <span>Exportar PDF</span>
         </button>
 
-        <button className={styles.sideNavItem} onClick={onDeleteClick}>
-          <div className={styles.sideNavIcon}>
-            <HugeiconsIcon icon={Delete02Icon} size={16} strokeWidth={1.8} />
-          </div>
-          <span>Excluir Avaliação</span>
-        </button>
+        {avaliacao && ehDeOutraClinica(avaliacao) ? (
+          // Avaliação de outra clínica (compartilhada com consentimento): somente leitura.
+          <OrigemRegistroBadge registro={avaliacao} />
+        ) : (
+          <button className={styles.sideNavItem} onClick={onDeleteClick}>
+            <div className={styles.sideNavIcon}>
+              <HugeiconsIcon icon={Delete02Icon} size={16} strokeWidth={1.8} />
+            </div>
+            <span>Excluir Avaliação</span>
+          </button>
+        )}
 
       </div>
     </>

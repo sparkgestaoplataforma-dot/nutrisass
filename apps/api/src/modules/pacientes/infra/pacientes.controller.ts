@@ -64,6 +64,15 @@ export async function criarAvaliacao(req: Request, res: Response) {
   });
 }
 
+export async function buscarConsentimento(
+  req: Request<{ id: string; questionarioId: string }>,
+  res: Response,
+) {
+  const data = await service.pegarConsentimentoParaQuestionario(req.params.id, req.params.questionarioId);
+
+  return res.json({ success: true, data });
+}
+
 export async function buscarNomePorId(req: Request<{ id: string }>, res: Response) {
   const id = req.params.id as string;
 

@@ -9,6 +9,7 @@ import {
   criarAvaliacaoPaciente,
   pegarNomePacientePorId,
   pegarAvaliacoesPaciente,
+  pegarConsentimentoParaQuestionario,
 } from "./pacientes.service";
 import { AppError } from "@/shared/middlewares/errorHandler";
 import * as avaliacoesService from "../../avaliacoes/infra/avaliacoes.service";
@@ -496,6 +497,25 @@ describe("pacientes.service", () => {
       } as never;
     }
 
+    /** Situação global do consentimento do paciente (`Paciente.termoAssinado`). */
+    function termoAssinado(assinado: boolean) {
+      prismaMock.paciente.findUnique.mockResolvedValue({ termoAssinado: assinado } as never);
+    }
+
+    function respostaValida() {
+      prismaMock.questionario.findUnique.mockResolvedValue(questionario());
+      prismaMock.clinicaPaciente.findUnique.mockResolvedValue(statusVinculo("ATIVO"));
+      prismaMock.avaliacao.create.mockResolvedValue({ id: "nova-avaliacao" } as never);
+    }
+
+    const respostas = [{ perguntaId: "p1", nota: 1 }];
+
+    beforeEach(() => {
+      prismaMock.$transaction.mockImplementation((async (fn: (tx: typeof prismaMock) => unknown) =>
+        fn(prismaMock)) as never);
+      termoAssinado(true);
+    });
+
     it("usa o clinicaId do questionário e calcula a pontuação no servidor", async () => {
       prismaMock.questionario.findUnique.mockResolvedValue(questionario());
       prismaMock.clinicaPaciente.findUnique.mockResolvedValue(statusVinculo("ATIVO"));
@@ -603,6 +623,105 @@ describe("pacientes.service", () => {
         criarAvaliacaoPaciente(PACIENTE, QUESTIONARIO, { respostas: [{ perguntaId: "p1", nota: 4 }] }),
       ).rejects.toThrow(new AppError("Nota inválida para este questionário", 400));
       expect(prismaMock.avaliacao.create).not.toHaveBeenCalled();
+    });
+
+    describe("termo de compartilhamento do histórico (consentimento global)", () => {
+      it("sem termo assinado, exige a resposta ao termo (400) e não grava nada", async () => {
+        respostaValida();
+        termoAssinado(false);
+
+        await expect(criarAvaliacaoPaciente(PACIENTE, QUESTIONARIO, { respostas })).rejects.toThrow(
+          new AppError("Responda se autoriza o compartilhamento do seu histórico clínico", 400),
+        );
+        expect(prismaMock.avaliacao.create).not.toHaveBeenCalled();
+        expect(prismaMock.paciente.update).not.toHaveBeenCalled();
+      });
+
+      it("aceite persiste termoAssinado = true no Paciente global, na mesma transação da avaliação", async () => {
+        respostaValida();
+        termoAssinado(false);
+
+        await criarAvaliacaoPaciente(PACIENTE, QUESTIONARIO, { respostas, consentimentoCompartilhamento: true });
+
+        expect(prismaMock.$transaction).toHaveBeenCalledOnce();
+        expect(prismaMock.avaliacao.create).toHaveBeenCalledOnce();
+        expect(prismaMock.paciente.update).toHaveBeenCalledWith({
+          where: { id: PACIENTE },
+          data: { termoAssinado: true },
+        });
+      });
+
+      it("recusa não bloqueia o questionário e mantém termoAssinado = false", async () => {
+        respostaValida();
+        termoAssinado(false);
+
+        const result = await criarAvaliacaoPaciente(PACIENTE, QUESTIONARIO, {
+          respostas,
+          consentimentoCompartilhamento: false,
+        });
+
+        expect(result.id).toBe("nova-avaliacao");
+        expect(prismaMock.paciente.update).not.toHaveBeenCalled();
+      });
+
+      it("com o termo já assinado, a resposta ao termo não é exigida", async () => {
+        respostaValida();
+        termoAssinado(true);
+
+        await expect(criarAvaliacaoPaciente(PACIENTE, QUESTIONARIO, { respostas })).resolves.toMatchObject({
+          id: "nova-avaliacao",
+        });
+        expect(prismaMock.paciente.update).not.toHaveBeenCalled();
+      });
+
+      it("uma recusa enviada depois do aceite não revoga o consentimento", async () => {
+        respostaValida();
+        termoAssinado(true);
+
+        await criarAvaliacaoPaciente(PACIENTE, QUESTIONARIO, { respostas, consentimentoCompartilhamento: false });
+
+        expect(prismaMock.paciente.update).not.toHaveBeenCalled();
+      });
+    });
+  });
+
+  describe("pegarConsentimentoParaQuestionario (rota pública do questionário)", () => {
+    const CLINICA_QUESTIONARIO = "clinica-do-questionario";
+
+    it("devolve somente a situação do termo, após validar questionário e vínculo ATIVO", async () => {
+      prismaMock.questionario.findUnique.mockResolvedValue({ clinicaId: CLINICA_QUESTIONARIO, ativo: true } as never);
+      prismaMock.clinicaPaciente.findUnique.mockResolvedValue(statusVinculo("ATIVO"));
+      prismaMock.paciente.findUnique.mockResolvedValue({ termoAssinado: false } as never);
+
+      await expect(pegarConsentimentoParaQuestionario(PACIENTE, QUESTIONARIO)).resolves.toEqual({
+        termoAssinado: false,
+      });
+      expect(prismaMock.clinicaPaciente.findUnique).toHaveBeenCalledWith({
+        where: chaveVinculo(PACIENTE, CLINICA_QUESTIONARIO),
+        select: { status: true },
+      });
+      expect(prismaMock.paciente.findUnique).toHaveBeenCalledWith({
+        where: { id: PACIENTE },
+        select: { termoAssinado: true },
+      });
+    });
+
+    it("404 quando o questionário não existe", async () => {
+      prismaMock.questionario.findUnique.mockResolvedValue(null);
+      await expect(pegarConsentimentoParaQuestionario(PACIENTE, QUESTIONARIO)).rejects.toMatchObject({ statusCode: 404 });
+      expect(prismaMock.paciente.findUnique).not.toHaveBeenCalled();
+    });
+
+    it("400 quando o questionário está inativo", async () => {
+      prismaMock.questionario.findUnique.mockResolvedValue({ clinicaId: CLINICA_QUESTIONARIO, ativo: false } as never);
+      await expect(pegarConsentimentoParaQuestionario(PACIENTE, QUESTIONARIO)).rejects.toMatchObject({ statusCode: 400 });
+    });
+
+    it("404 quando o paciente não tem vínculo ATIVO com a clínica do questionário", async () => {
+      prismaMock.questionario.findUnique.mockResolvedValue({ clinicaId: CLINICA_QUESTIONARIO, ativo: true } as never);
+      prismaMock.clinicaPaciente.findUnique.mockResolvedValue(null);
+      await expect(pegarConsentimentoParaQuestionario(PACIENTE, QUESTIONARIO)).rejects.toMatchObject({ statusCode: 404 });
+      expect(prismaMock.paciente.findUnique).not.toHaveBeenCalled();
     });
   });
 

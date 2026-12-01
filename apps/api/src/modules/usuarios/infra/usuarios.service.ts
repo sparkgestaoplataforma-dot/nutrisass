@@ -107,6 +107,18 @@ function conflitoDeIdentidade(err: unknown): never {
   throw err;
 }
 
+/**
+ * CPF é único entre usuários (já normalizado, somente dígitos). A verificação
+ * consulta apenas `Usuario`: o mesmo CPF pode existir em `Paciente`.
+ * `usuarioIdPermitido` é a própria identidade em uma reativação.
+ */
+export async function garantirCpfDisponivelParaUsuario(cpf: string, usuarioIdPermitido?: string) {
+  const dono = await prisma.usuario.findUnique({ where: { cpf }, select: { id: true } });
+  if (dono && dono.id !== usuarioIdPermitido) {
+    throw new AppError("CPF já cadastrado", 409);
+  }
+}
+
 export async function criarUsuario(
   clinicaId: string,
   data: CreateUsuarioInput,
@@ -126,15 +138,7 @@ export async function criarUsuario(
 
   garantirPermissaoSobrePerfil(ator, data.perfil);
 
-  const cpf = data.cpf ? normalizarCpf(data.cpf) : null;
-  const senhaHash = await bcrypt.hash(data.senha, 10);
-  const dadosIdentidade = {
-    nome: data.nome,
-    email: data.email,
-    senha: senhaHash,
-    crn: data.crn?.trim() || null,
-    ...(cpf && { cpf }),
-  };
+  const cpf = normalizarCpf(data.cpf);
 
   const existente = await prisma.usuario.findUnique({
     where: { email: data.email },
@@ -152,7 +156,20 @@ export async function criarUsuario(
     const podeReativar =
       vinculo?.status === "INATIVO" && !(await identidadeCompartilhada(existente.id, clinicaId));
     if (!podeReativar) throw new AppError("E-mail já cadastrado", 409);
+  }
 
+  await garantirCpfDisponivelParaUsuario(cpf, existente?.id);
+
+  const senhaHash = await bcrypt.hash(data.senha, 10);
+  const dadosIdentidade = {
+    nome: data.nome,
+    email: data.email,
+    cpf,
+    senha: senhaHash,
+    crn: data.crn?.trim() || null,
+  };
+
+  if (existente) {
     const reativado = await prisma
       .$transaction(async (tx) => {
         await tx.usuario.update({ where: { id: existente.id }, data: dadosIdentidade });

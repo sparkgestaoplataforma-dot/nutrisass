@@ -11,7 +11,7 @@ import {
   Tick01Icon,
   CheckmarkCircle02Icon,
 } from '@hugeicons/core-free-icons';
-import { createAgendamentoSchema, type CreateAgendamentoInput, type TokenPayload } from '@nutricao/shared';
+import { cpfValido, createAgendamentoSchema, type CreateAgendamentoInput, type TokenPayload } from '@nutricao/shared';
 import { listarPacientes, criarPaciente } from '@/services/pacientes';
 import { listarApenasNutricionistas } from '@/services/usuario';
 import { listarConvenios } from '@/services/convenios';
@@ -158,9 +158,8 @@ export function AgendamentoModal({
       return null;
     }
 
-    const cpfDigits = (novoPaciente.cpf || '').replace(/\D/g, '');
-    if (cpfDigits.length !== 11) {
-      setErroNovoPaciente('Informe um CPF válido com 11 dígitos.');
+    if (!cpfValido(novoPaciente.cpf || '')) {
+      setErroNovoPaciente('Informe um CPF válido.');
       return null;
     }
 

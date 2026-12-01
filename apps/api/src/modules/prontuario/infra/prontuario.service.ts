@@ -6,29 +6,38 @@ import type {
 } from '@nutricao/shared';
 import { prisma } from '@/shared/providers/prisma';
 import { AppError } from '@/shared/middlewares/errorHandler';
-import { garantirPacienteVinculado } from '@/modules/vinculos/infra/vinculos.service';
+import {
+  escopoLeituraHistorico,
+  garantirPacienteVinculado,
+  incluirClinicaDeOrigem,
+} from '@/modules/vinculos/infra/vinculos.service';
 
 /**
  * Prontuário (evoluções e medidas). Isolamento:
- * - todo registro é lido/alterado pelo `clinicaId` do PRÓPRIO registro;
- * - o paciente compartilhado com outras clínicas não expõe o histórico delas;
+ * - leitura: histórico da própria clínica e, com o consentimento do paciente
+ *   (`termoAssinado`), também o das outras clínicas vinculadas (`escopoLeituraHistorico`);
+ * - edição/exclusão: somente registros com o `clinicaId` da sessão (a clínica de
+ *   origem é a proprietária, mesmo com o histórico compartilhado);
  * - criação grava o `clinicaId` da sessão e exige vínculo ATIVO do paciente;
  * - vínculo encerrado: a clínica ainda lê o próprio histórico, mas não o altera;
  * - o profissional responsável (`usuarioId`) vem sempre da sessão, nunca do cliente.
  */
 
-/** Profissional que registrou o evento (nulo em registros anteriores a este campo). */
-const incluirResponsavel = { usuario: { select: { id: true, nome: true } } } as const;
+/** Profissional que registrou o evento (nulo em registros anteriores a este campo) e clínica de origem. */
+const incluirResponsavel = {
+  usuario: { select: { id: true, nome: true } },
+  ...incluirClinicaDeOrigem,
+} as const;
 
 // ==========================================
 // Evolução Clínica
 // ==========================================
 
 export async function listarEvolucoesPaciente(pacienteId: string, clinicaId: string) {
-  await garantirPacienteVinculado(pacienteId, clinicaId, { permitirEncerrado: true });
+  const escopo = await escopoLeituraHistorico(pacienteId, clinicaId);
 
   return prisma.evolucaoClinica.findMany({
-    where: { pacienteId, clinicaId },
+    where: escopo,
     include: incluirResponsavel,
     orderBy: { criadoEm: 'desc' },
   });
@@ -81,10 +90,10 @@ export async function excluirEvolucaoPaciente(id: string, clinicaId: string) {
 // ==========================================
 
 export async function listarMedidasPaciente(pacienteId: string, clinicaId: string) {
-  await garantirPacienteVinculado(pacienteId, clinicaId, { permitirEncerrado: true });
+  const escopo = await escopoLeituraHistorico(pacienteId, clinicaId);
 
   return prisma.medida.findMany({
-    where: { pacienteId, clinicaId },
+    where: escopo,
     include: incluirResponsavel,
     orderBy: { data: 'desc' },
   });

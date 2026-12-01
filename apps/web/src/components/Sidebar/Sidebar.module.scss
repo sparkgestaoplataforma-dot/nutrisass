@@ -136,6 +136,38 @@
   }
 }
 
+// Clínica ativa
+.clinicaSection {
+  display: flex;
+  flex-direction: column;
+  gap: $space-1;
+  padding: $space-4 $space-3;
+  border-top: 1px solid $gray-100;
+
+  .navItem {
+    width: 100%;
+    border: none;
+    background: none;
+    font-family: inherit;
+    cursor: pointer;
+    text-align: left;
+
+    &:disabled {
+      cursor: wait;
+      opacity: 0.6;
+    }
+  }
+}
+
+.clinicaNome {
+  padding: 0 $space-3;
+  margin-bottom: $space-1;
+  font-size: $font-size-sm;
+  font-weight: $font-weight-semibold;
+  color: $gray-800;
+  @include truncate;
+}
+
 // User section
 .userSection {
   display: flex;

@@ -9,8 +9,10 @@ import {
   SettingsIcon,
   Cancel01Icon,
   AppleIcon,
+  ArrowDataTransferHorizontalIcon,
 } from '@hugeicons/core-free-icons';
 import { useAuthStore } from '@/stores/authStore';
+import { useTrocarClinica } from '@/hooks/useAuth';
 import styles from './Sidebar.module.scss';
 
 const navItems = [
@@ -40,6 +42,8 @@ interface SidebarProps {
 
 export function Sidebar({ isOpen = false, onClose }: SidebarProps) {
   const user = useAuthStore((s) => s.user);
+  const clinicaNome = useAuthStore((s) => s.clinicaNome);
+  const { mutate: trocarClinica, isPending: trocandoClinica } = useTrocarClinica();
 
   return (
     <aside className={`${styles.sidebar} ${isOpen ? styles.sidebarOpen : ''}`}>
@@ -74,6 +78,28 @@ export function Sidebar({ isOpen = false, onClose }: SidebarProps) {
           </NavLink>
         ))}
       </nav>
+
+      {/* Clínica ativa + retorno à seleção (mantém a autenticação) */}
+      <div className={styles.clinicaSection}>
+        <p className={styles.navLabel}>Clínica ativa</p>
+        {clinicaNome && (
+          <p className={styles.clinicaNome} title={clinicaNome}>
+            {clinicaNome}
+          </p>
+        )}
+        <button
+          type="button"
+          className={styles.navItem}
+          onClick={() => {
+            onClose?.();
+            trocarClinica();
+          }}
+          disabled={trocandoClinica}
+        >
+          <HugeiconsIcon icon={ArrowDataTransferHorizontalIcon} size={18} strokeWidth={2} />
+          <span>{trocandoClinica ? 'Trocando...' : 'Trocar clínica'}</span>
+        </button>
+      </div>
 
       {/* User footer */}
       {user && (

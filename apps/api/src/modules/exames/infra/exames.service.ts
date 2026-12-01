@@ -6,7 +6,11 @@ import type {
 } from '@nutricao/shared';
 import { prisma, type Prisma } from '@/shared/providers/prisma';
 import { AppError } from '@/shared/middlewares/errorHandler';
-import { garantirPacienteVinculado } from '@/modules/vinculos/infra/vinculos.service';
+import {
+  escopoLeituraHistorico,
+  garantirPacienteVinculado,
+  incluirClinicaDeOrigem,
+} from '@/modules/vinculos/infra/vinculos.service';
 
 function normalizeText(str: string): string {
   return (str || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
@@ -95,18 +99,20 @@ export async function excluirExameBase(id: string, clinicaId: string) {
 // ==========================================
 // Solicitações e Resultados de Exame (Paciente)
 // ==========================================
-// Isolamento: solicitações são lidas/alteradas pelo `clinicaId` do PRÓPRIO registro;
-// criação grava o `clinicaId` da sessão e exige vínculo ATIVO do paciente; vínculo
-// encerrado deixa o histórico da clínica somente leitura. O profissional responsável
-// (`usuarioId`) vem sempre da sessão.
+// Isolamento: solicitações são alteradas/excluídas somente pela clínica do PRÓPRIO
+// registro; a leitura inclui as de outras clínicas vinculadas apenas com o consentimento
+// do paciente (`escopoLeituraHistorico`). Criação grava o `clinicaId` da sessão e exige
+// vínculo ATIVO do paciente; vínculo encerrado deixa o histórico da clínica somente
+// leitura. O profissional responsável (`usuarioId`) vem sempre da sessão.
 
 export async function listarSolicitacoesPaciente(pacienteId: string, clinicaId: string) {
-  await garantirPacienteVinculado(pacienteId, clinicaId, { permitirEncerrado: true });
+  const escopo = await escopoLeituraHistorico(pacienteId, clinicaId);
 
   return prisma.solicitacaoExame.findMany({
-    where: { pacienteId, clinicaId },
+    where: escopo,
     include: {
       usuario: { select: { id: true, nome: true } },
+      ...incluirClinicaDeOrigem,
       itens: {
         include: { exameBase: true },
       },

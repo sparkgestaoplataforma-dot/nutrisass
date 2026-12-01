@@ -12,12 +12,29 @@ const consultaVinculo = {
   select: { status: true },
 };
 
-/** Simula o vínculo `ClinicaPaciente` do paciente com a clínica da sessão (null = sem vínculo). */
+/**
+ * Simula o vínculo `ClinicaPaciente` do paciente com a clínica da sessão (null = sem
+ * vínculo). Por padrão o paciente não consentiu o compartilhamento do histórico.
+ */
 function vinculoPaciente(status: 'ATIVO' | 'INATIVO' | null) {
   prismaMock.clinicaPaciente.findUnique.mockResolvedValue(
     status ? ({ status } as never) : null,
   );
+  prismaMock.clinicaPaciente.findMany.mockResolvedValue([]);
 }
+
+/** Paciente consentiu: vínculos ATIVOS com a clínica da sessão e com outra clínica. */
+function pacienteComConsentimento() {
+  prismaMock.clinicaPaciente.findMany.mockResolvedValue([
+    { clinicaId, status: 'ATIVO' },
+    { clinicaId: 'outra-clinica', status: 'ATIVO' },
+  ] as never);
+}
+
+const incluirResponsavelEOrigem = {
+  usuario: { select: { id: true, nome: true } },
+  clinica: { select: { nome: true } },
+};
 
 describe('Prontuario Service', () => {
   describe('Evoluções Clínicas', () => {
@@ -32,7 +49,7 @@ describe('Prontuario Service', () => {
       expect(prismaMock.clinicaPaciente.findUnique).toHaveBeenCalledWith(consultaVinculo);
       expect(prismaMock.evolucaoClinica.findMany).toHaveBeenCalledWith({
         where: { pacienteId, clinicaId },
-        include: { usuario: { select: { id: true, nome: true } } },
+        include: incluirResponsavelEOrigem,
         orderBy: { criadoEm: 'desc' },
       });
       expect(res).toEqual([{ id: 'ev-1', estadoClinico: 'Bem' }]);
@@ -46,9 +63,38 @@ describe('Prontuario Service', () => {
 
       expect(prismaMock.evolucaoClinica.findMany).toHaveBeenCalledWith({
         where: { pacienteId, clinicaId },
-        include: { usuario: { select: { id: true, nome: true } } },
+        include: incluirResponsavelEOrigem,
         orderBy: { criadoEm: 'desc' },
       });
+    });
+
+    it('listarEvolucoesPaciente com consentimento do paciente inclui as evoluções das outras clínicas vinculadas', async () => {
+      vinculoPaciente('ATIVO');
+      pacienteComConsentimento();
+      prismaMock.evolucaoClinica.findMany.mockResolvedValue([]);
+
+      await prontuarioService.listarEvolucoesPaciente(pacienteId, clinicaId);
+
+      expect(prismaMock.evolucaoClinica.findMany).toHaveBeenCalledWith({
+        where: { pacienteId, clinicaId: { in: [clinicaId, 'outra-clinica'] } },
+        include: incluirResponsavelEOrigem,
+        orderBy: { criadoEm: 'desc' },
+      });
+    });
+
+    it('editarEvolucaoPaciente: o consentimento não permite alterar evolução de outra clínica (404)', async () => {
+      vinculoPaciente('ATIVO');
+      pacienteComConsentimento();
+      prismaMock.evolucaoClinica.findFirst.mockResolvedValue(null);
+
+      await expect(
+        prontuarioService.editarEvolucaoPaciente('ev-de-outra-clinica', clinicaId, { estadoClinico: 'x' }),
+      ).rejects.toMatchObject({ statusCode: 404 });
+      expect(prismaMock.evolucaoClinica.findFirst).toHaveBeenCalledWith({
+        where: { id: 'ev-de-outra-clinica', clinicaId },
+        select: { pacienteId: true },
+      });
+      expect(prismaMock.evolucaoClinica.update).not.toHaveBeenCalled();
     });
 
     it('listarEvolucoesPaciente lança 404 sem vínculo e não consulta registros', async () => {
@@ -177,7 +223,7 @@ describe('Prontuario Service', () => {
       expect(prismaMock.clinicaPaciente.findUnique).toHaveBeenCalledWith(consultaVinculo);
       expect(prismaMock.medida.findMany).toHaveBeenCalledWith({
         where: { pacienteId, clinicaId },
-        include: { usuario: { select: { id: true, nome: true } } },
+        include: incluirResponsavelEOrigem,
         orderBy: { data: 'desc' },
       });
       expect(res).toHaveLength(1);
@@ -191,7 +237,7 @@ describe('Prontuario Service', () => {
 
       expect(prismaMock.medida.findMany).toHaveBeenCalledWith({
         where: { pacienteId, clinicaId },
-        include: { usuario: { select: { id: true, nome: true } } },
+        include: incluirResponsavelEOrigem,
         orderBy: { data: 'desc' },
       });
     });

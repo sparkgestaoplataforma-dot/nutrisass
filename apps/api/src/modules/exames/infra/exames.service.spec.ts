@@ -18,6 +18,7 @@ function vinculoPaciente(status: 'ATIVO' | 'INATIVO' | null) {
   prismaMock.clinicaPaciente.findUnique.mockResolvedValue(
     status ? ({ status } as never) : null,
   );
+  prismaMock.clinicaPaciente.findMany.mockResolvedValue([]); // paciente sem consentimento de compartilhamento
 }
 
 describe('Exames Service', () => {
@@ -109,7 +110,7 @@ describe('Exames Service', () => {
       expect(prismaMock.clinicaPaciente.findUnique).toHaveBeenCalledWith(consultaVinculo);
       expect(prismaMock.solicitacaoExame.findMany).toHaveBeenCalledWith({
         where: { pacienteId, clinicaId },
-        include: { usuario: { select: { id: true, nome: true } }, ...includeItens },
+        include: { usuario: { select: { id: true, nome: true } }, clinica: { select: { nome: true } }, ...includeItens },
         orderBy: { dataSolicitada: 'desc' },
       });
       expect(res).toEqual([{ id: 'sol-1' }]);

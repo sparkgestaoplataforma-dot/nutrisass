@@ -310,25 +310,12 @@ export async function encerrarVinculoPaciente(id: string, clinicaId: string) {
 }
 
 /**
- * Resposta pública de questionário. A clínica da avaliação é a do questionário;
- * o paciente precisa ter vínculo ATIVO com ela; perguntas e notas são validadas
- * contra o próprio questionário e a pontuação é calculada no servidor.
+ * O link público do questionário só vale para questionário existente e ativo, e para
+ * paciente com vínculo ATIVO com a clínica do questionário.
  */
-export async function criarAvaliacaoPaciente(
-  pacienteId: string,
-  questionarioId: string,
-  data: CreatePacienteQuestionarioAvaliacaoInput,
-) {
-  const questionario = await prisma.questionario.findUnique({
-    where: { id: questionarioId },
-    select: {
-      clinicaId: true,
-      ativo: true,
-      labelEscolha: { select: { nota: true } },
-      modulos: { select: { perguntas: { select: { id: true } } } },
-    },
-  });
-
+function garantirQuestionarioRespondivel<T extends { clinicaId: string; ativo: boolean }>(
+  questionario: T | null,
+): T {
   if (!questionario) {
     throw new AppError("Questionário não encontrado", 404);
   }
@@ -336,6 +323,67 @@ export async function criarAvaliacaoPaciente(
   if (!questionario.ativo) {
     throw new AppError("Questionário inativo. Utilize a versão ativa mais recente", 400);
   }
+
+  return questionario;
+}
+
+async function buscarTermoAssinado(pacienteId: string): Promise<boolean> {
+  const paciente = await prisma.paciente.findUnique({
+    where: { id: pacienteId },
+    select: { termoAssinado: true },
+  });
+  if (!paciente) throw new AppError("Paciente não encontrado", 404);
+  return paciente.termoAssinado;
+}
+
+/**
+ * Rota pública do questionário: informa se o paciente já assinou o termo de
+ * compartilhamento do histórico (para exibir ou não a seção de consentimento).
+ * Responde apenas ao mesmo par paciente + questionário que pode enviar respostas.
+ */
+export async function pegarConsentimentoParaQuestionario(
+  pacienteId: string,
+  questionarioId: string,
+): Promise<{ termoAssinado: boolean }> {
+  const questionario = garantirQuestionarioRespondivel(
+    await prisma.questionario.findUnique({
+      where: { id: questionarioId },
+      select: { clinicaId: true, ativo: true },
+    }),
+  );
+
+  await garantirPacienteVinculado(pacienteId, questionario.clinicaId);
+
+  return { termoAssinado: await buscarTermoAssinado(pacienteId) };
+}
+
+/**
+ * Resposta pública de questionário. A clínica da avaliação é a do questionário;
+ * o paciente precisa ter vínculo ATIVO com ela; perguntas e notas são validadas
+ * contra o próprio questionário e a pontuação é calculada no servidor.
+ *
+ * Termo de compartilhamento do histórico (consentimento GLOBAL do paciente):
+ * - enquanto `termoAssinado = false`, a resposta ao termo é obrigatória (Sim ou Não);
+ * - aceite grava `Paciente.termoAssinado = true` na mesma transação da avaliação;
+ * - recusa não impede a conclusão e não altera o consentimento;
+ * - com o termo já assinado, a resposta é ignorada (não há revogação neste fluxo).
+ */
+export async function criarAvaliacaoPaciente(
+  pacienteId: string,
+  questionarioId: string,
+  data: CreatePacienteQuestionarioAvaliacaoInput,
+) {
+  const questionario = garantirQuestionarioRespondivel(
+    await prisma.questionario.findUnique({
+      where: { id: questionarioId },
+      select: {
+        clinicaId: true,
+        ativo: true,
+        labelEscolha: { select: { nota: true } },
+        modulos: { select: { perguntas: { select: { id: true } } } },
+      },
+    }),
+  );
 
   await garantirPacienteVinculado(pacienteId, questionario.clinicaId);
 
@@ -358,22 +406,36 @@ export async function criarAvaliacaoPaciente(
     respondidas.add(resposta.perguntaId);
   }
 
+  const termoJaAssinado = await buscarTermoAssinado(pacienteId);
+  if (!termoJaAssinado && data.consentimentoCompartilhamento === undefined) {
+    throw new AppError("Responda se autoriza o compartilhamento do seu histórico clínico", 400);
+  }
+  const registrarAceite = !termoJaAssinado && data.consentimentoCompartilhamento === true;
+
   const scoreTotal = data.respostas.reduce((acc, r) => acc + r.nota, 0);
 
-  return prisma.avaliacao.create({
-    data: {
-      clinicaId: questionario.clinicaId,
-      pacienteId,
-      questionarioId,
-      scoreTotal,
-      respostas: {
-        create: data.respostas.map((resposta) => ({
-          pacienteId,
-          perguntaId: resposta.perguntaId,
-          nota: resposta.nota,
-        })),
+  return prisma.$transaction(async (tx) => {
+    const avaliacao = await tx.avaliacao.create({
+      data: {
+        clinicaId: questionario.clinicaId,
+        pacienteId,
+        questionarioId,
+        scoreTotal,
+        respostas: {
+          create: data.respostas.map((resposta) => ({
+            pacienteId,
+            perguntaId: resposta.perguntaId,
+            nota: resposta.nota,
+          })),
+        },
       },
-    },
+    });
+
+    if (registrarAceite) {
+      await tx.paciente.update({ where: { id: pacienteId }, data: { termoAssinado: true } });
+    }
+
+    return avaliacao;
   });
 }
 

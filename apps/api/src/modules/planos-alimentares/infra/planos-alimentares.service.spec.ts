@@ -20,6 +20,7 @@ const consultaVinculo = {
 
 function vinculoPaciente(status: "ATIVO" | "INATIVO" | null) {
   prismaMock.clinicaPaciente.findUnique.mockResolvedValue(status ? ({ status } as never) : null);
+  prismaMock.clinicaPaciente.findMany.mockResolvedValue([]); // paciente sem consentimento de compartilhamento
 }
 
 type ItemPlano = CreatePlanoAlimentarInput["refeicoes"][number]["opcoes"][number]["alimentos"][number];

@@ -8,11 +8,18 @@ export const loginSchema = z.object({
 
 export type LoginInput = z.infer<typeof loginSchema>;
 
+/** Seleção da clínica ativa da sessão (o vínculo é validado no servidor). */
+export const selecionarClinicaSchema = z.object({
+  clinicaId: z.string().uuid("Clínica inválida"),
+});
+
+export type SelecionarClinicaInput = z.infer<typeof selecionarClinicaSchema>;
+
 export const createUsuarioSchema = z.object({
   nome: z.string().min(2, "Nome deve ter no mínimo 2 caracteres"),
   email: z.string().email("E-mail inválido"),
-  /** Opcional: o cadastro atual não coleta CPF do usuário. Quando enviado, deve ser válido. */
-  cpf: cpfSchema.optional(),
+  /** Obrigatório e único entre usuários (independente do CPF de pacientes). */
+  cpf: cpfSchema,
   senha: z.string().min(6, "Senha deve ter no mínimo 6 caracteres"),
   perfil: z.enum(["ADMIN", "NUTRICIONISTA", "SECRETARIA"]),
   crn: z.string().trim().max(30, "CRN deve ter no máximo 30 caracteres").nullable().optional(),

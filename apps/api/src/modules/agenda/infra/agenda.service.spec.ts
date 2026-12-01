@@ -61,7 +61,7 @@ function consultaVinculoProfissional(usuarioId: string) {
       perfil: true,
       status: true,
       usuario: { select: { email: true } },
-      clinica: { select: { tipo: true } },
+      clinica: { select: { tipo: true, ativa: true } },
     },
   };
 }

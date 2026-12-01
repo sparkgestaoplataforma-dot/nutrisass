@@ -13,8 +13,8 @@ export const onboardingSchema = z.object({
   admin: z.object({
     nome: z.string().min(2, 'Nome deve ter no mínimo 2 caracteres'),
     email: z.string().email('E-mail inválido'),
-    /** Opcional: o onboarding atual não coleta CPF. Quando enviado, deve ser válido. */
-    cpf: cpfSchema.optional(),
+    /** Obrigatório e único entre usuários (independente do CPF de pacientes). */
+    cpf: cpfSchema,
     senha: z.string().min(6, 'Senha deve ter no mínimo 6 caracteres'),
   }),
 });

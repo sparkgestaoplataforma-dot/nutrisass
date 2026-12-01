@@ -118,7 +118,21 @@ beforeEach(() => {
     const status = pacienteId === PACIENTE_ID ? vinculosPacientes.get(clinicaId) : undefined;
     return status ? { status } : null;
   }) as never);
+  // Por padrão o paciente NÃO assinou o termo de compartilhamento: a consulta de
+  // vínculos com consentimento (`paciente.termoAssinado = true`) não devolve nada.
+  prismaMock.clinicaPaciente.findMany.mockResolvedValue([]);
 });
+
+/** Paciente assinou (ou não) o termo: simula a consulta filtrada por `termoAssinado`. */
+function consentimentoDoPaciente(assinado: boolean) {
+  prismaMock.clinicaPaciente.findMany.mockImplementation((async (args: {
+    where?: { pacienteId?: string; paciente?: { termoAssinado?: boolean } };
+  }) => {
+    const exigeConsentimento = args?.where?.paciente?.termoAssinado === true;
+    if (args?.where?.pacienteId !== PACIENTE_ID || (exigeConsentimento && !assinado)) return [];
+    return [...vinculosPacientes].map(([clinicaId, status]) => ({ clinicaId, status }));
+  }) as never);
+}
 
 function registrarVinculo(
   userId: string,
@@ -541,6 +555,15 @@ describe("autorização clínica (HTTP)", () => {
       endpoint.dbCalls().forEach((fn) => expect(fn).not.toHaveBeenCalled());
     });
 
+    it("retorna 403 CLINICA_NAO_SELECIONADA para sessão autenticada sem clínica e não toca o banco", async () => {
+      endpoint.arrange();
+      const semClinica = jwt.sign({ typ: "access", userId: USER_ID, clinicaId: null, sid: randomUUID() }, env.JWT_SECRET);
+      const res = await request(semClinica);
+      expect(res.status).toBe(403);
+      expect(res.body).toMatchObject({ success: false, codigo: "CLINICA_NAO_SELECIONADA" });
+      endpoint.dbCalls().forEach((fn) => expect(fn).not.toHaveBeenCalled());
+    });
+
     it("retorna 403 para SECRETARIA em clínica e não toca o banco", async () => {
       endpoint.arrange();
       const res = await request(tokenFor("SECRETARIA", "CLINICA"));
@@ -604,7 +627,7 @@ describe("autorização clínica (HTTP)", () => {
     );
   });
 
-  describe("paciente compartilhado entre clínicas: cada clínica vê somente o próprio histórico", () => {
+  describe("paciente compartilhado entre clínicas, SEM consentimento: cada clínica vê somente o próprio histórico", () => {
     const historico = [
       { id: "registro-da-a", clinicaId: CLINICA_A, pacienteId: PACIENTE_ID, questionario: { regras: [] }, scoreTotal: 0 },
       { id: "registro-da-b", clinicaId: CLINICA_B, pacienteId: PACIENTE_ID, questionario: { regras: [] }, scoreTotal: 0 },
@@ -641,6 +664,192 @@ describe("autorização clínica (HTTP)", () => {
       expect(naB.status).toBe(200);
       expect(listagem.ids(naA.body as never)).toEqual(["registro-da-a"]);
       expect(listagem.ids(naB.body as never)).toEqual(["registro-da-b"]);
+    });
+  });
+
+  describe("compartilhamento do histórico com consentimento do paciente (termoAssinado)", () => {
+    const OUTRO_PACIENTE_ID = "99999999-9999-4999-8999-999999999999";
+    const CLINICA_C = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+    const baseRegistro = { questionario: { regras: [] }, scoreTotal: 0 };
+    const historico = [
+      { id: "registro-da-a", clinicaId: CLINICA_A, pacienteId: PACIENTE_ID, ...baseRegistro },
+      { id: "registro-da-b", clinicaId: CLINICA_B, pacienteId: PACIENTE_ID, ...baseRegistro },
+      // Registro da clínica A de OUTRO paciente (não pode vazar por manipulação de ids).
+      { id: "registro-outro-paciente", clinicaId: CLINICA_A, pacienteId: OUTRO_PACIENTE_ID, ...baseRegistro },
+    ];
+
+    type FiltroClinica = string | { in?: string[] } | undefined;
+    type FiltroHistorico = { id?: string; pacienteId?: string; clinicaId?: FiltroClinica };
+
+    const casaClinica = (filtro: FiltroClinica, clinicaId: string) =>
+      filtro === undefined || (typeof filtro === "string" ? filtro === clinicaId : (filtro.in ?? []).includes(clinicaId));
+
+    // Simula o banco honrando id, pacienteId e clinicaId (valor exato ou `in`). Sem filtro
+    // de clínica devolve tudo — e os testes acusam o vazamento.
+    const filtrar = (where?: FiltroHistorico) =>
+      historico.filter(
+        (r) =>
+          casaClinica(where?.clinicaId, r.clinicaId) &&
+          (!where?.pacienteId || r.pacienteId === where.pacienteId) &&
+          (!where?.id || r.id === where.id),
+      );
+
+    function bancoDeHistorico(fn: MockFn) {
+      fn.mockImplementation(async (args: { where?: FiltroHistorico }) => filtrar(args?.where));
+    }
+    function bancoPorId(fn: MockFn) {
+      fn.mockImplementation(async (args: { where?: FiltroHistorico }) => filtrar(args?.where)[0] ?? null);
+    }
+
+    type Registro = { id: string };
+    const idsDaLista = (body: { data: Registro[] }) => body.data.map((r) => r.id);
+    const idsPaginados = (body: { data: { data: Registro[] } }) => body.data.data.map((r) => r.id);
+
+    const listagens = (pacienteId: string) => [
+      { nome: "evoluções", path: `/api/prontuario/${pacienteId}/evolucoes`, modelo: () => db.evolucaoClinica.findMany, ids: idsDaLista },
+      { nome: "medidas", path: `/api/prontuario/${pacienteId}/medidas`, modelo: () => db.medida.findMany, ids: idsDaLista },
+      { nome: "exames", path: `/api/exames/paciente/${pacienteId}`, modelo: () => db.solicitacaoExame.findMany, ids: idsDaLista },
+      { nome: "avaliações", path: `/api/pacientes/${pacienteId}/avaliacoes`, modelo: () => db.avaliacao.findMany, ids: idsPaginados },
+      { nome: "planos alimentares", path: `/api/planos-alimentares?pacienteId=${pacienteId}`, modelo: () => db.planoAlimentar.findMany, ids: idsDaLista },
+    ];
+
+    async function listarComo(clinicaId: string, listagem: ReturnType<typeof listagens>[number]) {
+      bancoDeHistorico(listagem.modelo());
+      mockValue(db.avaliacao.count, 1);
+      return call("GET", listagem.path, tokenFor("NUTRICIONISTA", "CLINICA", clinicaId));
+    }
+
+    // Cenário 1
+    it.each(listagens(PACIENTE_ID))("1. $nome: sem consentimento, B não consulta o histórico de A", async (listagem) => {
+      consentimentoDoPaciente(false);
+      const res = await listarComo(CLINICA_B, listagem);
+      expect(res.status).toBe(200);
+      expect(listagem.ids(res.body as never)).toEqual(["registro-da-b"]);
+    });
+
+    // Cenário 2 (o consentimento é global: vale para B ler A e para A ler B)
+    it.each(listagens(PACIENTE_ID))("2. $nome: com consentimento, B consulta o histórico de A (e A o de B)", async (listagem) => {
+      consentimentoDoPaciente(true);
+
+      const naB = await listarComo(CLINICA_B, listagem);
+      expect(naB.status).toBe(200);
+      expect(listagem.ids(naB.body as never)).toEqual(["registro-da-a", "registro-da-b"]);
+      // Cada registro mantém a clínica de origem (proprietária).
+      expect(listagem.modelo().mock.calls.at(-1)[0].where).toMatchObject({
+        pacienteId: PACIENTE_ID,
+        clinicaId: { in: [CLINICA_A, CLINICA_B] },
+      });
+
+      const naA = await listarComo(CLINICA_A, listagem);
+      expect(listagem.ids(naA.body as never)).toEqual(["registro-da-a", "registro-da-b"]);
+    });
+
+    const escritas = clinicalEndpoints.filter((e) => e.kind !== "list" && e.kind !== "create" && e.method !== "GET");
+
+    // Cenários 3 e 4
+    it.each(escritas.map((e) => [e.name, e] as const))(
+      "3/4. %s: com consentimento, B não edita nem exclui registro originado em A (404)",
+      async (_nome, endpoint) => {
+        endpoint.arrange();
+        consentimentoDoPaciente(true);
+
+        const res = await call(endpoint.method, endpoint.path, tokenFor("NUTRICIONISTA", "CLINICA", CLINICA_B), endpoint.body);
+
+        expect(res.status).toBe(404);
+        expect(endpoint.effect()).not.toHaveBeenCalled();
+      },
+    );
+
+    // Cenário 5
+    it.each(escritas.map((e) => [e.name, e] as const))(
+      "5. %s: com consentimento, A continua manipulando os próprios registros",
+      async (_nome, endpoint) => {
+        endpoint.arrange();
+        consentimentoDoPaciente(true);
+
+        const res = await call(endpoint.method, endpoint.path, tokenFor("NUTRICIONISTA", "CLINICA", CLINICA_A), endpoint.body);
+
+        expect(res.status).toBe(endpoint.expectedStatus);
+        expect(endpoint.effect()).toHaveBeenCalledOnce();
+      },
+    );
+
+    // Cenário 6
+    it.each(listagens(PACIENTE_ID))(
+      "6. $nome: com consentimento, clínica sem vínculo com o paciente não consulta nada (404)",
+      async (listagem) => {
+        consentimentoDoPaciente(true);
+        const res = await listarComo(CLINICA_C, listagem);
+        expect(res.status).toBe(404);
+        expect(listagem.modelo()).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each(listagens(PACIENTE_ID))(
+      "6. $nome: com consentimento, clínica com vínculo ENCERRADO lê apenas o próprio histórico",
+      async (listagem) => {
+        consentimentoDoPaciente(true);
+        vincularPaciente(CLINICA_B, "INATIVO");
+        const res = await listarComo(CLINICA_B, listagem);
+        expect(res.status).toBe(200);
+        expect(listagem.ids(res.body as never)).toEqual(["registro-da-b"]);
+      },
+    );
+
+    // Cenário 7: manipulação de identificadores
+    it.each(listagens(OUTRO_PACIENTE_ID))(
+      "7. $nome: pacienteId de paciente sem vínculo com a clínica responde 404",
+      async (listagem) => {
+        consentimentoDoPaciente(true);
+        const res = await listarComo(CLINICA_B, listagem);
+        expect(res.status).toBe(404);
+        expect(listagem.modelo()).not.toHaveBeenCalled();
+      },
+    );
+
+    const leiturasPorId = [
+      { nome: "GET /avaliacoes/:id", path: (id: string) => `/api/avaliacoes/${id}`, modelo: () => db.avaliacao.findFirst },
+      { nome: "GET /avaliacoes/:id/questionario", path: (id: string) => `/api/avaliacoes/${id}/questionario`, modelo: () => db.avaliacao.findFirst },
+      { nome: "GET /planos-alimentares/:id", path: (id: string) => `/api/planos-alimentares/${id}`, modelo: () => db.planoAlimentar.findFirst },
+    ];
+
+    describe.each(leiturasPorId)("leitura por id: $nome", (leitura) => {
+      const comoB = (recursoId: string, query: string) =>
+        call("GET", `${leitura.path(recursoId)}${query}`, tokenFor("NUTRICIONISTA", "CLINICA", CLINICA_B));
+
+      beforeEach(() => bancoPorId(leitura.modelo()));
+
+      it("2. com consentimento e o paciente informado, B lê o registro originado em A", async () => {
+        consentimentoDoPaciente(true);
+        const res = await comoB("registro-da-a", `?pacienteId=${PACIENTE_ID}`);
+        expect(res.status).toBe(200);
+        expect(res.body.data).toMatchObject({ id: "registro-da-a", clinicaId: CLINICA_A });
+      });
+
+      it("1. sem consentimento, o registro de A continua inacessível para B (404)", async () => {
+        consentimentoDoPaciente(false);
+        expect((await comoB("registro-da-a", `?pacienteId=${PACIENTE_ID}`)).status).toBe(404);
+      });
+
+      it("sem informar o paciente, a leitura por id fica restrita à própria clínica (404)", async () => {
+        consentimentoDoPaciente(true);
+        expect((await comoB("registro-da-a", "")).status).toBe(404);
+      });
+
+      it("7. registro de outro paciente com o pacienteId de um paciente que consentiu: 404", async () => {
+        consentimentoDoPaciente(true);
+        expect((await comoB("registro-outro-paciente", `?pacienteId=${PACIENTE_ID}`)).status).toBe(404);
+      });
+
+      it("7. pacienteId de paciente sem vínculo com a clínica: 404 sem consultar o registro", async () => {
+        consentimentoDoPaciente(true);
+        expect((await comoB("registro-outro-paciente", `?pacienteId=${OUTRO_PACIENTE_ID}`)).status).toBe(404);
+        expect(leitura.modelo()).not.toHaveBeenCalled();
+      });
+
+      it("pacienteId fora do formato responde 422", async () => {
+        expect((await comoB("registro-da-a", "?pacienteId=nao-e-uuid")).status).toBe(422);
+      });
     });
   });
 
@@ -835,13 +1044,24 @@ describe("autorização clínica (HTTP)", () => {
         mockValue(db.clinicaPaciente.findUnique, cadastroNaClinica);
         const res = await call("POST", "/api/pacientes", token(), {
           nome: "Maria Souza",
-          cpf: "123.456.789-01",
+          cpf: "123.456.789-09",
           whatsapp: "11999998888",
         });
         expect(res.status).toBe(201);
         const { data } = db.paciente.create.mock.calls[0][0];
-        expect(data.cpf).toBe("12345678901");
+        expect(data.cpf).toBe("12345678909");
         expect(data.vinculos.create).toEqual({ clinicaId: CLINICA_A, convenioId: null, status: "ATIVO" });
+      });
+
+      it("POST /pacientes com CPF de dígito verificador inválido retorna 422 sem gravar", async () => {
+        const res = await call("POST", "/api/pacientes", token(), {
+          nome: "Maria Souza",
+          cpf: "123.456.789-01",
+          whatsapp: "11999998888",
+        });
+        expect(res.status).toBe(422);
+        expect(db.paciente.create).not.toHaveBeenCalled();
+        expect(db.clinicaPaciente.create).not.toHaveBeenCalled();
       });
 
       it("POST /pacientes com CPF já cadastrado em outra clínica vincula sem duplicar a identidade (transparente para a tela)", async () => {
@@ -851,7 +1071,7 @@ describe("autorização clínica (HTTP)", () => {
           .mockResolvedValueOnce(cadastroNaClinica);
         const res = await call("POST", "/api/pacientes", token(), {
           nome: "Maria Souza",
-          cpf: "12345678901",
+          cpf: "12345678909",
           whatsapp: "11999998888",
         });
         expect(res.status).toBe(201);
@@ -964,17 +1184,25 @@ describe("autorização clínica (HTTP)", () => {
       labelEscolha: [{ nota: 0 }, { nota: 1 }, { nota: 2 }],
       modulos: [{ perguntas: [{ id: PERGUNTA_ID }] }],
     };
-    const responder = (respostas: unknown) =>
+    const responder = (respostas: unknown, consentimentoCompartilhamento?: boolean) =>
       call(
         "POST",
         `/api/pacientes/${PACIENTE_ID}/questionarios/${QUESTIONARIO_ID}/avaliacoes`,
         undefined,
-        { respostas },
+        { respostas, consentimentoCompartilhamento },
       );
+
+    beforeEach(() => {
+      db.$transaction.mockImplementation(async (fn: (tx: typeof prismaMock) => unknown) => fn(prismaMock));
+    });
+
+    /** Consentimento global do paciente (`Paciente.termoAssinado`). */
+    const termoAssinado = (assinado: boolean) => mockValue(db.paciente.findUnique, { termoAssinado: assinado });
 
     it("POST /pacientes/:id/questionarios/:qid/avaliacoes aceita resposta sem token na clínica do questionário", async () => {
       mockValue(db.questionario.findUnique, questionarioDaClinicaA);
       mockValue(db.avaliacao.create, { id: RECURSO_ID });
+      termoAssinado(true);
 
       const res = await responder([{ perguntaId: PERGUNTA_ID, nota: 2 }]);
 
@@ -1005,6 +1233,85 @@ describe("autorização clínica (HTTP)", () => {
 
       expect(res.status).toBe(400);
       expect(db.avaliacao.create).not.toHaveBeenCalled();
+    });
+
+    describe("termo de compartilhamento do histórico no questionário", () => {
+      const consultarTermo = () =>
+        call("GET", `/api/pacientes/${PACIENTE_ID}/questionarios/${QUESTIONARIO_ID}/consentimento`);
+
+      it("GET .../consentimento responde sem token e expõe somente termoAssinado", async () => {
+        mockValue(db.questionario.findUnique, questionarioDaClinicaA);
+        termoAssinado(false);
+
+        const res = await consultarTermo();
+
+        expect(res.status).toBe(200);
+        expect(res.body.data).toEqual({ termoAssinado: false });
+        expect(db.paciente.findUnique.mock.calls[0][0].select).toEqual({ termoAssinado: true });
+      });
+
+      it("GET .../consentimento: paciente sem vínculo com a clínica do questionário → 404", async () => {
+        vinculosPacientes.delete(CLINICA_A);
+        mockValue(db.questionario.findUnique, questionarioDaClinicaA);
+
+        const res = await consultarTermo();
+
+        expect(res.status).toBe(404);
+        expect(db.paciente.findUnique).not.toHaveBeenCalled();
+      });
+
+      it("sem termo assinado, concluir sem responder ao termo → 400 sem gravar", async () => {
+        mockValue(db.questionario.findUnique, questionarioDaClinicaA);
+        termoAssinado(false);
+
+        const res = await responder([{ perguntaId: PERGUNTA_ID, nota: 2 }]);
+
+        expect(res.status).toBe(400);
+        expect(db.avaliacao.create).not.toHaveBeenCalled();
+      });
+
+      it("recusa conclui o questionário (201) e mantém termoAssinado = false", async () => {
+        mockValue(db.questionario.findUnique, questionarioDaClinicaA);
+        mockValue(db.avaliacao.create, { id: RECURSO_ID });
+        termoAssinado(false);
+
+        const res = await responder([{ perguntaId: PERGUNTA_ID, nota: 2 }], false);
+
+        expect(res.status).toBe(201);
+        expect(db.paciente.update).not.toHaveBeenCalled();
+      });
+
+      it("aceite grava termoAssinado = true no Paciente global (vale para todas as clínicas vinculadas)", async () => {
+        mockValue(db.questionario.findUnique, questionarioDaClinicaA);
+        mockValue(db.avaliacao.create, { id: RECURSO_ID });
+        termoAssinado(false);
+
+        const res = await responder([{ perguntaId: PERGUNTA_ID, nota: 2 }], true);
+
+        expect(res.status).toBe(201);
+        expect(db.paciente.update).toHaveBeenCalledWith({
+          where: { id: PACIENTE_ID },
+          data: { termoAssinado: true },
+        });
+        // Nenhum consentimento por clínica: o vínculo ClinicaPaciente não é alterado.
+        expect(db.clinicaPaciente.update).not.toHaveBeenCalled();
+
+        // O questionário de OUTRA clínica vinculada já encontra o termo assinado.
+        mockValue(db.questionario.findUnique, { ...questionarioDaClinicaA, clinicaId: CLINICA_B });
+        termoAssinado(true);
+        const naClinicaB = await consultarTermo();
+        expect(naClinicaB.body.data).toEqual({ termoAssinado: true });
+      });
+
+      it("consentimentoCompartilhamento fora do formato booleano → 422", async () => {
+        const res = await call(
+          "POST",
+          `/api/pacientes/${PACIENTE_ID}/questionarios/${QUESTIONARIO_ID}/avaliacoes`,
+          undefined,
+          { respostas: [{ perguntaId: PERGUNTA_ID, nota: 2 }], consentimentoCompartilhamento: "sim" },
+        );
+        expect(res.status).toBe(422);
+      });
     });
 
     it("não concede acesso público a históricos ou resultados clínicos", async () => {
