@@ -112,7 +112,7 @@ As seguintes regras passam a ser obrigatórias para qualquer agente:
 flowchart TD
     IDEA["Ideia / Épico no Chat"] --> S1["Skill: especificar-task"]
     S1 --> APPROVE["Revisão e Aprovação do Humano"]
-    APPROVE --> S2["Skill: docknotes-board (Criar Card em Fluxo de Trabalho > Backlog)"]
+    APPROVE --> S2["Skill: docknotes-board (MCP: create_work_item no Backlog)"]
     S2 --> BOARD["Execução > Sprint Ativa (Card atribuído ao Jeffson)"]
     BOARD --> S3["Skill: executar-task (Move p/ Fazendo -> TDD Red/Green -> pre-pr-check -> PR)"]
     S3 --> HUMAN_DONE["Humano revisa PR e move card p/ Concluído"]
@@ -126,9 +126,9 @@ flowchart TD
      - Matriz de Segurança da Task (`Perfis permitidos`, `FKs validadas por clinicaId`, `featureGuard/assertQuota`)
      - Lista literal dos cenários `it('deve...')` para TDD (`200/201`, `400 Zod`, `402 Quota/Feature`, `403 Role`, `404 Cross-Tenant`)
 2. **`.agents/skills/docknotes-board/SKILL.md`**:
-   - Usa o subagente `browser` conectado ao Chrome do desenvolvedor:
-   - **Criar Card**: Navega em `Fluxo de trabalho > Backlog` → clica em `Nova Tarefa` (canto superior direito) → preenche no modal `Novo Item`: Título, Categoria (`Tarefa`, `Bug`, `Teste`, `Spike`, `Hotfix`, `Épico`, `História`, `Débito Técnico`), Descrição Markdown mastigada, Prioridade, Datas de Início/Entrega, Participantes e Responsáveis (Código: **Jeffson** / **Kevin**; Infra/Servidor/Gateway externo: **Talles**).
-   - **Ler e Iniciar Card**: Navega em `EXECUÇÃO > Sprint Ativa` → abre o card para ler o Drawer → **verifica obrigatoriamente se `Jeffson Luiz Oliveira de Lima Santos` está em `Responsáveis`** (recusando execução caso seja exclusivo de outro membro sem ordem explícita) → altera o `Status` para **`Fazendo`** ao iniciar. **Nunca** altera para `Concluído` (ação exclusiva do humano).
+   - Usa o servidor MCP oficial `docknotes` (pacote npm `docknotes-mcp`, token pessoal `dnt_live_...` configurado fora do repositório):
+   - **Criar Card**: `create_work_item` no projeto SAASN (Título, `type`, `priority`, descrição Markdown mastigada) + `update_work_item` para datas. Responsáveis/Participantes/Sprint ainda são ajustados pelo humano na UI (limitação do MCP `0.1.0`).
+   - **Ler e Iniciar Card**: `get_board` → `get_work_item` → **verifica obrigatoriamente se `Jeffson Luiz Oliveira de Lima Santos` está em `assignees`** (recusando execução caso seja exclusivo de outro membro sem ordem explícita) → `move_work_item` para **`Fazendo`** ao iniciar. **Nunca** move para `Concluído` (ação exclusiva do humano).
 3. **`.agents/skills/executar-task/SKILL.md`**:
    - Orquestra o ciclo ponta a ponta: lê a issue via `docknotes-board` (e move para `Fazendo`) → cria branch GitFlow a partir da `develop` → executa TDD (`Red → Green → Refactor`) → roda `pre-pr-check` → entrega a descrição do PR via `gerar-descricao-pr`.
 

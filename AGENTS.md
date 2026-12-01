@@ -94,10 +94,16 @@ Todo desenvolvimento de feature ou correção de bug segue o ciclo **Red → Gre
 ---
 
 ## 6. Regras e Skills Disponíveis no Repositório
+
+> [!IMPORTANT]
+> **Espelho obrigatório de skills**: `.agents/skills/` (Antigravity/Gemini) e `.claude/skills/` (Claude Code) devem ser **cópias exatas** um do outro.
+> - Toda criação, edição, renomeação ou exclusão de skill em um diretório **deve ser replicada no mesmo commit** no outro.
+> - Se os dois diretórios estiverem divergentes (`diff -rq .agents/skills .claude/skills` com saída), **não sincronize por conta própria**: mostre a diferença ao usuário e pergunte qual versão deve ser mantida.
+
 - Regras detalhadas: `.agents/rules/` (`01` a `05`) e plano mestre em `plan/ordem-de-guerra-nutrisaas.md`
 - Skills passo a passo (para Gemini/Antigravity e Claude Code):
   - `.agents/skills/especificar-task/SKILL.md` (Quebra ideias/épicos em tasks mastigadas para IA)
-  - `.agents/skills/docknotes-board/SKILL.md` (Criação e leitura remota de cards no DockNotes via Chrome)
+  - `.agents/skills/docknotes-board/SKILL.md` (Leitura, criação e movimentação de cards no DockNotes via MCP `docknotes`)
   - `.agents/skills/executar-task/SKILL.md` (Fluxo ponta a ponta para implementar uma issue `SAASN-XX`)
   - `.agents/skills/criar-modulo-api/SKILL.md`
   - `.agents/skills/criar-calculo-nutricional/SKILL.md`
