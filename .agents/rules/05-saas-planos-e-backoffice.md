@@ -23,6 +23,11 @@
     - `max_secretarias` → `count(ClinicaUsuario { clinicaId, status: ATIVO, perfil: SECRETARIA })`.
   - `assertQuota` é obrigatório (dentro de `$transaction`) em **toda transição que ocupa assento**: criar vínculo (usuário novo ou existente), **reativar** vínculo `INATIVO → ATIVO` (inclusive a reativação automática ao revincular) e **trocar de perfil entre categorias** (ex.: `SECRETARIA → NUTRICIONISTA`).
   - Pacientes (`ClinicaPaciente`) continuam ilimitados no Gratuito.
+- **Proprietário da Clínica (`Clinica.proprietarioUsuarioId`)**:
+  - Toda clínica tem exatamente um proprietário: FK `Clinica.proprietarioUsuarioId → Usuario`, gravada no onboarding (`realizarOnboardingClinica`) com o usuário que criou a clínica. Clínicas existentes recebem por *backfill* o `ADMIN` ATIVO mais antigo.
+  - O vínculo do proprietário é sempre `ADMIN` + `ATIVO`: **ninguém** (outro `ADMIN`, `SECRETARIA` ou o job de downgrade) pode inativar, excluir ou rebaixar o perfil dele → `403`.
+  - Transferência de propriedade: apenas o próprio proprietário (para outro `ADMIN` ATIVO da clínica, em `$transaction`) ou o Super Admin (com registro em `BackofficeAuditLog`).
+  - O proprietário é o responsável financeiro: destinatário das faturas, avisos de `EM_TOLERANCIA` e decisões de plano. Ele ocupa 1 assento de `max_profissionais_clinicos`.
 - **Psicologia de Vitrine (Ancoragem Reversa)**: A tela de planos destaca a economia mensal do plano Personalizável (*"Você economiza R$ X/mês"*) frente ao Plano Completo/VIP (âncora) e aplica *Teto Inteligente* caso a soma de *add-ons* alcance o Plano Completo.
 
 ## 3. Cobrança Consolidada, Tolerância e Downgrade sem Perda de Dados
@@ -34,7 +39,7 @@
    - Vencimento em atraso entra em `EM_TOLERANCIA` (padrão `3 dias`) com alerta visual ao `ADMIN`, sem cortar recursos imediatamente.
    - Expirada a tolerância, a assinatura cai para `GRATUITO` **sem jamais apagar registros**:
      - Vínculos excedentes recebem `ClinicaUsuario.status = INATIVO` com `motivoInativacao = DOWNGRADE_PLANO` (o `Usuario` global, seus outros vínculos e todo o histórico de consultas/planos permanecem intactos).
-     - O vínculo `ADMIN` mais antigo da clínica (proprietário do onboarding) **nunca** é inativado pelo downgrade; os demais são inativados do mais recente para o mais antigo até caber na cota.
+     - O vínculo do proprietário (`Clinica.proprietarioUsuarioId`) **nunca** é inativado pelo downgrade; os demais são inativados do mais recente para o mais antigo até caber na cota.
      - Ao voltar a pagar, apenas vínculos com `motivoInativacao = DOWNGRADE_PLANO` são reativados automaticamente (respeitando a nova cota); inativações manuais (`MANUAL`) nunca são revertidas pelo sistema.
      - Templates, questionários e alimentos antigos continuam visíveis/usáveis, bloqueando apenas **novas criações** acima da cota gratuita.
 

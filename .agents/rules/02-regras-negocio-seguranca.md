@@ -42,6 +42,7 @@
   2. **Gestão de Usuários (`roleGuard('ADMIN', 'SECRETARIA')` para criar/editar; `roleGuard('ADMIN')` para excluir)**:
      - `SECRETARIA` **pode** criar e editar usuários da clínica (vínculos `ClinicaUsuario`).
      - `SECRETARIA` **nunca** pode: conceder o perfil `ADMIN`, editar/alterar um usuário `ADMIN`, alterar o próprio perfil/vínculo (anti-autopromoção) nem excluir usuários. Violação → `403`.
+     - **Ninguém** (nem outro `ADMIN`) pode inativar, excluir ou rebaixar o proprietário da clínica (`Clinica.proprietarioUsuarioId`, ver regra 05) → `403`.
      - Essas travas vivem no Service (`garantirPermissaoSobrePerfil` em `usuarios.service.ts`), não apenas na rota.
   3. **Gestão Administrativa e Financeira (`roleGuard('ADMIN')` obrigatório)**:
      - Edição de dados organizacionais e transição de modo em `/api/clinica/*`.

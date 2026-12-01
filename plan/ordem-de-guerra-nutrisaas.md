@@ -70,12 +70,13 @@ stateDiagram-v2
 3. **Tolerância e Congelamento Suave (Sem Perda de Dados / Conformidade CFN)**:
    - Ao atrasar o pagamento, a assinatura entra em `EM_TOLERANCIA` por **3 dias** (configurável), exibindo banner de aviso ao `ADMIN` da clínica.
    - Esgotado o prazo sem pagamento, aplica-se o downgrade automático para o Gratuito:
-     - **Vínculos excedentes**: `ClinicaUsuario.status = INATIVO` (`motivoInativacao = DOWNGRADE_PLANO`) nos vínculos além de `1 clínico + 1 secretária`, do mais recente para o mais antigo, mantendo o `ADMIN` proprietário ativo. O `Usuario` global, seus vínculos em outras clínicas e 100% do histórico (`Agendamento`, `PlanoAlimentar`, etc.) ficam intactos. Ao regularizar o pagamento, só os vínculos `DOWNGRADE_PLANO` são reativados automaticamente.
+     - **Vínculos excedentes**: `ClinicaUsuario.status = INATIVO` (`motivoInativacao = DOWNGRADE_PLANO`) nos vínculos além de `1 clínico + 1 secretária`, do mais recente para o mais antigo, mantendo sempre ativo o proprietário (`Clinica.proprietarioUsuarioId`). O `Usuario` global, seus vínculos em outras clínicas e 100% do histórico (`Agendamento`, `PlanoAlimentar`, etc.) ficam intactos. Ao regularizar o pagamento, só os vínculos `DOWNGRADE_PLANO` são reativados automaticamente.
      - **Templates, Questionários e Alimentos já criados**: Permanecem disponíveis para leitura/uso, bloqueando apenas **novas criações** até caber na cota ou reativar o *add-on*.
 4. **Gateway Desacoplado (`PaymentProvider`)**: Porta agnóstica pronta para receber **Asaas** ou **Stripe** na Fase 4, permitindo operar desde a Fase 3 via ativação/cortesia no Super Admin.
 
 ### 2.3. Modelagem de Banco de Dados Prevista (`schema.prisma`)
 - ~~Alteração em `Usuario`: adicionar `ativo`~~ — **substituído** pelo modelo de identidades globais (PR #16): o status já vive em `ClinicaUsuario.status` (`ATIVO`/`INATIVO`).
+- Alteração em `Clinica`: adicionar `proprietarioUsuarioId String` (FK `Usuario`) — dono e responsável financeiro da clínica; definido no onboarding e preenchido por *backfill* com o `ADMIN` ATIVO mais antigo. O vínculo do proprietário nunca pode ser inativado, excluído ou rebaixado.
 - Alteração em `ClinicaUsuario`: adicionar `motivoInativacao MotivoInativacao?` (enum `MANUAL | DOWNGRADE_PLANO`) e `inativadoEm DateTime?`, para distinguir inativação manual de congelamento por plano.
 - Novas tabelas de Assinatura/Catálogo:
   - `Plano` (`id`, `codigo`, `nome`, `descricao`, `precoCentavos`, `ordemExibicao`, `destaqueAncora`, `quotasJson`, `featuresJson`, `ativo`)
@@ -145,8 +146,8 @@ flowchart TD
 2. **Passo 0.2**: Executar na esteira os cards de segurança/qualidade atribuídos ao Jeffson (`SAASN-171` a `SAASN-190` — autenticação de `Clinica.ativa`, refresh token, RBAC de `SECRETARIA`, IDORs em FKs, validação Zod em `PUT`, `errorHandler` Prisma e máscaras/forms do Web). Parte desses cards é resolvida pelo PR #16 (identidades globais); antes de executar, triar cada card contra o código pós-merge do PR #16.
 
 ### Fase 1 — Fundação do Motor de *Entitlements* (`SAASN-85` expandido)
-1. Migration Prisma com `Plano`, `Addon`, `AssinaturaClinica`, `AssinaturaAddon`, `ClinicaEntitlementOverride`, `Fatura`, `FaturaItem` e `ClinicaUsuario.motivoInativacao`/`inativadoEm` + *seed* dos 3 Planos (`Personalizável`, `Pro Completo`, `VIP Âncora`) e dos *Add-ons* iniciais.
-2. Backfill automático atribuindo assinatura `GRATUITO` a todas as clínicas existentes e integrando criação da assinatura padrão no `realizarOnboardingClinica`.
+1. Migration Prisma com `Plano`, `Addon`, `AssinaturaClinica`, `AssinaturaAddon`, `ClinicaEntitlementOverride`, `Fatura`, `FaturaItem` e `ClinicaUsuario.motivoInativacao`/`inativadoEm` e `Clinica.proprietarioUsuarioId` + *seed* dos 3 Planos (`Personalizável`, `Pro Completo`, `VIP Âncora`) e dos *Add-ons* iniciais.
+2. Backfill automático atribuindo assinatura `GRATUITO` e `proprietarioUsuarioId` (`ADMIN` ATIVO mais antigo) a todas as clínicas existentes, e integrando no `realizarOnboardingClinica` a criação da assinatura padrão e a gravação do proprietário.
 3. Implementação do `entitlements.service.ts` (cálculo Base + Add-ons + Overrides + cache Redis + máquina de estados com `EM_TOLERANCIA` de 3 dias e downgrade suave) + middlewares `featureGuard` e `assertQuota`.
 4. Endpoint `GET /api/assinaturas/meus-limites` + hook `useEntitlements()` no `apps/web`.
 
