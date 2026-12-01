@@ -1,5 +1,6 @@
 import { prisma } from "@/shared/providers/prisma";
 import { AppError } from "@/shared/middlewares/errorHandler.js";
+import { garantirPacienteVinculado } from "@/modules/vinculos/infra/vinculos.service";
 
 export async function pegarAvaliacaoPorId(id: string, clinicaId: string) {
   const avaliacao = await prisma.avaliacao.findFirst({
@@ -81,6 +82,9 @@ export async function pegarAvaliacoesPorPacienteId(
   page: number = 1,
   limit: number = 20,
 ) {
+  // Leitura do histórico da própria clínica (permitida mesmo com vínculo encerrado).
+  await garantirPacienteVinculado(pacienteId, clinicaId, { permitirEncerrado: true });
+
   const skip = (page - 1) * limit;
 
   const [avaliacoes, total] = await Promise.all([
@@ -134,6 +138,9 @@ export async function excluirAvaliacao(id: string, clinicaId: string) {
   if (!avaliacao) {
     throw new AppError("Avaliação não encontrada", 404);
   }
+
+  // Vínculo encerrado: histórico somente leitura.
+  await garantirPacienteVinculado(avaliacao.pacienteId, clinicaId);
 
   await prisma.avaliacao.delete({ where: { id } });
 }

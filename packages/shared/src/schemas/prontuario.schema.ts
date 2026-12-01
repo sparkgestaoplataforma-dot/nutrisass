@@ -11,6 +11,11 @@ export const createEvolucaoSchema = z.object({
 
 export type CreateEvolucaoInput = z.infer<typeof createEvolucaoSchema>;
 
+/** Edição de evolução: o paciente e a clínica do registro nunca são alterados pelo cliente. */
+export const updateEvolucaoSchema = createEvolucaoSchema.omit({ pacienteId: true }).partial();
+
+export type UpdateEvolucaoInput = z.infer<typeof updateEvolucaoSchema>;
+
 const positiveOptional = (label: string, max = 500) =>
   z
     .number({ invalid_type_error: `${label} deve ser um número válido` })

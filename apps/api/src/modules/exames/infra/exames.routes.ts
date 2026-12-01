@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import {
   createExameBaseSchema,
+  updateExameBaseSchema,
   solicitarExameSchema,
   registrarResultadoSchema,
   lancarExameExternoSchema,
@@ -18,7 +19,7 @@ router.use(authMiddleware);
 // Exames Base (config)
 router.get('/base', controller.listarExamesBase);
 router.post('/base', roleGuard('ADMIN', 'NUTRICIONISTA'), validate(createExameBaseSchema), controller.criarExameBase);
-router.put('/base/:id', roleGuard('ADMIN', 'NUTRICIONISTA'), controller.editarExameBase);
+router.put('/base/:id', roleGuard('ADMIN', 'NUTRICIONISTA'), validate(updateExameBaseSchema), controller.editarExameBase);
 router.delete('/base/:id', roleGuard('ADMIN'), controller.excluirExameBase);
 
 // Solicitações por paciente

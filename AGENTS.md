@@ -49,19 +49,30 @@ Cada módulo em `apps/api/src/modules/<modulo>/` deve respeitar estritamente a s
 
 ## 3. Regras de Negócio e Segurança Inegociáveis
 
-1. **Isolamento Multi-Tenant Obrigatório (`clinicaId` e FKs do Payload)**:
-   - Todo recurso pertence a uma clínica (`clinicaId`).
-   - Toda leitura, atualização ou exclusão no Prisma **DEVE** validar o `clinicaId` do token JWT (seja diretamente no `where: { id, clinicaId }` ou via relação `where: { id, paciente: { clinicaId } }`), além de comprovar que toda FK secundária enviada em `req.body` (`nutricionistaId`, `convenioId`, `alimentoId`, `medidaCaseiraId`, `perguntaId`, `exameBaseId`) pertence à mesma clínica (ou TACO global).
-   - Caso o recurso não exista ou pertença a outra clínica, lance `new AppError('... não encontrado', 404)`.
-2. **Proteção de Dados Clínicos (`clinicalGuard`), RBAC e Contas Ativas**:
+1. **Identidades Globais e Vínculos por Clínica**:
+   - `Usuario` e `Paciente` são **identidades globais**: não possuem `clinicaId` nem `perfil`.
+   - A participação em cada clínica é representada por `ClinicaUsuario` (com `perfil` e `status` ATIVO/INATIVO) e `ClinicaPaciente` (com o `convenioId` daquela clínica e `status`).
+   - **Perfil e tipo da clínica vêm sempre do vínculo ativo**, resolvidos pelo `authMiddleware` a cada requisição. Nunca confie em `clinicaId`, `perfil`, `usuarioId` ou permissões enviados pelo cliente.
+   - Use os helpers de `apps/api/src/modules/vinculos/infra/vinculos.service.ts` (`buscarVinculoUsuarioAtivo`, `garantirProfissionalVinculado`, `garantirPacienteVinculado`) em vez de reimplementar a checagem em cada módulo.
+2. **Isolamento Multi-Tenant Obrigatório (`clinicaId` e FKs do Payload)**:
+   - Todo registro histórico (`Agendamento`, `Avaliacao`, `PlanoAlimentar`, `EvolucaoClinica`, `Medida`, `SolicitacaoExame`) possui `clinicaId` próprio — a clínica em que foi criado — e referencia o paciente global por `pacienteId`.
+   - Toda criação grava o `clinicaId` do contexto autenticado (`getClinicaId(req)`).
+   - Toda leitura, atualização ou exclusão filtra pelo **`clinicaId` do próprio registro** (`where: { id, clinicaId }` ou `where: { pacienteId, clinicaId }`).
+   - **PROIBIDO** filtrar histórico via vínculo do paciente (`paciente: { vinculos: { some: { clinicaId } } }`) ou apenas por `pacienteId`: o compartilhamento da identidade do paciente NÃO compartilha o histórico clínico entre clínicas.
+   - Antes de usar um `pacienteId`, valide o vínculo com `garantirPacienteVinculado(pacienteId, clinicaId)`; antes de atribuir um profissional (`nutricionistaId`), use `garantirProfissionalVinculado`.
+   - Toda FK secundária enviada em `req.body` (`convenioId`, `alimentoId`, `medidaCaseiraId`, `perguntaId`, `exameBaseId`) deve ter pertença comprovada à mesma clínica (ou TACO global).
+   - Caso o recurso não exista, pertença a outra clínica ou o paciente não tenha vínculo, lance `new AppError('... não encontrado', 404)`.
+3. **Proteção de Dados Clínicos (`clinicalGuard` — LGPD e CFN), RBAC e Contas Ativas**:
    - Dados clínicos (Prontuário, Evolução Clínica, Medidas Antropométricas, Planos Alimentares, Exames e Avaliações/Questionários respondidos) são exclusivos de profissionais de saúde.
-   - Em clínicas (`TipoClinica.CLINICA`), usuários com perfil `SECRETARIA` **NÃO TÊM ACESSO** a rotas clínicas (`403 Forbidden`), não podem receber dados clínicos aninhados em rotas cadastrais (`/pacientes`, `/agendamentos`, `/relatorios`, `/dashboard`) e **não podem gerenciar** `usuarios`, `clinica`, `assinaturas`, `convenios` (escrita) ou `alimentos`/`exames`/`questionarios` (escrita).
-   - Toda rota `POST`/`PUT`/`PATCH` com payload exige `validate(schema)` do Zod. Clínicas ou usuários inativos (`ativa = false` / `ativo = false`) são bloqueados na autenticação/renovação.
+   - Em clínicas (`TipoClinica.CLINICA`), usuários com perfil `SECRETARIA` **NÃO TÊM ACESSO** a rotas clínicas (`403 Forbidden`), não podem receber dados clínicos aninhados em rotas cadastrais (`/pacientes`, `/agendamentos`, `/relatorios`, `/dashboard`) e **não podem gerenciar** `clinica`, `assinaturas`, `convenios` (escrita) ou `alimentos`/`exames`/`questionarios` (escrita).
+   - `SECRETARIA` **pode criar e editar usuários** da clínica, mas **nunca** pode conceder ou alterar o perfil `ADMIN`, editar um `ADMIN`, alterar o próprio perfil nem excluir usuários (exclusão é `roleGuard('ADMIN')`).
+   - Toda rota `POST`/`PUT`/`PATCH` com payload exige `validate(schema)` do Zod. Clínicas inativas (`Clinica.ativa = false`) e vínculos inativos (`ClinicaUsuario.status = INATIVO`) são bloqueados no login, no refresh e em toda requisição autenticada.
    - Em consultórios individuais (`TipoClinica.AUTONOMO`), o acesso é permitido conforme regra do `clinicalGuard`.
-3. **Motor de Planos (*Entitlements*) e Isolamento do `/backoffice`**:
+4. **Motor de Planos (*Entitlements*) e Isolamento do `/backoffice`**:
    - Proibido checar nomes de planos (`if (plano === 'PRO')`); utilize `featureGuard` nas rotas, `assertQuota` em `$transaction` nos services e `useEntitlements()` no frontend (ver `.agents/rules/05-saas-planos-e-backoffice.md`).
+   - Cotas de assentos contam **vínculos `ClinicaUsuario` ATIVOS da clínica** (nunca usuários globais).
    - O Super Admin (`/api/backoffice/*`) usa tabela `SuperAdmin` e JWT dedicados, com `BackofficeAuditLog` e zero exposição de prontuários nominais (LGPD/CFN).
-4. **Datas sem Deslocamento de Fuso Horário**:
+5. **Datas sem Deslocamento de Fuso Horário**:
    - Datas puras (como `dataNascimento`, `data` da medida ou `dataResultado` de exame) devem ser formatadas com `{ timeZone: 'UTC' }` ou ISO `YYYY-MM-DD` para evitar recuo de 1 dia no fuso `America/Sao_Paulo` (`-03:00`).
 
 ---

@@ -1,5 +1,5 @@
 import { Request, Response } from 'express';
-import { getClinicaId } from '@/shared/middlewares/auth';
+import { getClinicaId, getUsuarioId } from '@/shared/middlewares/auth';
 import * as prontuarioService from './prontuario.service';
 
 // Evolução Clínica
@@ -15,7 +15,12 @@ export async function criarEvolucao(req: Request<{ pacienteId: string }>, res: R
   const clinicaId = getClinicaId(req);
   const { pacienteId } = req.params;
 
-  const evolucao = await prontuarioService.criarEvolucaoPaciente(pacienteId, clinicaId, req.body);
+  const evolucao = await prontuarioService.criarEvolucaoPaciente(
+    pacienteId,
+    clinicaId,
+    req.body,
+    getUsuarioId(req),
+  );
   return res.status(201).json({ success: true, data: evolucao });
 }
 
@@ -48,7 +53,12 @@ export async function criarMedida(req: Request<{ pacienteId: string }>, res: Res
   const clinicaId = getClinicaId(req);
   const { pacienteId } = req.params;
 
-  const medida = await prontuarioService.criarMedidaPaciente(pacienteId, clinicaId, req.body);
+  const medida = await prontuarioService.criarMedidaPaciente(
+    pacienteId,
+    clinicaId,
+    req.body,
+    getUsuarioId(req),
+  );
   return res.status(201).json({ success: true, data: medida });
 }
 

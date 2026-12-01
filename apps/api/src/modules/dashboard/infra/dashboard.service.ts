@@ -51,9 +51,11 @@ export async function pegarDadosDashboard(
     naoCompareceuMes,
     proximosAgendamentos,
   ] = await Promise.all([
-    prisma.paciente.count({ where: { clinicaId: vClinicaId } }),
+    // Pacientes da clínica = vínculos ATIVOS (identidade global não pertence à clínica).
+    prisma.clinicaPaciente.count({ where: { clinicaId: vClinicaId, status: "ATIVO" } }),
 
-    prisma.paciente.count({
+    // Novos no mês = vinculados à clínica no mês (mesmo que a identidade seja antiga).
+    prisma.clinicaPaciente.count({
       where: {
         clinicaId: vClinicaId,
         criadoEm: { gte: inicioMes, lte: fimMes },

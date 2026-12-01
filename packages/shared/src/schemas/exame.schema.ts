@@ -39,3 +39,8 @@ export const createExameBaseSchema = z.object({
 });
 
 export type CreateExameBaseInput = z.infer<typeof createExameBaseSchema>;
+
+/** Edição de exame base: clínica e marcação `isBase` nunca são alteradas pelo cliente. */
+export const updateExameBaseSchema = createExameBaseSchema.partial();
+
+export type UpdateExameBaseInput = z.infer<typeof updateExameBaseSchema>;

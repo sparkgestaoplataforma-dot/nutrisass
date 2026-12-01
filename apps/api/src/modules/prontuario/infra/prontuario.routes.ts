@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { createEvolucaoSchema, createMedidaSchema, updateMedidaSchema } from '@nutricao/shared';
+import { createEvolucaoSchema, updateEvolucaoSchema, createMedidaSchema, updateMedidaSchema } from '@nutricao/shared';
 import { validate } from "@/shared/middlewares/validate";
 import { authMiddleware } from "@/shared/middlewares/auth";
 import { clinicalGuard } from "@/shared/middlewares/clinicalGuard";
@@ -13,7 +13,7 @@ router.use(clinicalGuard);
 // Evoluções
 router.get('/:pacienteId/evolucoes', controller.listarEvolucoes);
 router.post('/:pacienteId/evolucoes', validate(createEvolucaoSchema), controller.criarEvolucao);
-router.put('/evolucoes/:id', controller.editarEvolucao);
+router.put('/evolucoes/:id', validate(updateEvolucaoSchema), controller.editarEvolucao);
 router.delete('/evolucoes/:id', controller.excluirEvolucao);
 
 // Medidas

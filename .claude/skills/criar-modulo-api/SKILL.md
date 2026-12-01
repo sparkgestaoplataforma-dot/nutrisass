@@ -46,8 +46,8 @@ Responda explicitamente para o endpoint:
    import { AppError } from '@/shared/middlewares/errorHandler';
    ```
 3. **Regras Inegociáveis**:
-   - Nunca faça `update` ou `delete` direto por `id` sem antes verificar `findFirst({ where: { id, clinicaId } })` (ou `paciente: { clinicaId }`).
-   - Valide todas as FKs do `body` contra `clinicaId`.
+   - Nunca faça `update` ou `delete` direto por `id` sem antes verificar `findFirst({ where: { id, clinicaId } })` (registros históricos têm `clinicaId` próprio; **nunca** filtre via `paciente: { vinculos: ... }`).
+   - Valide todas as FKs do `body` contra `clinicaId`: `pacienteId` com `garantirPacienteVinculado`, profissionais com `garantirProfissionalVinculado` (`apps/api/src/modules/vinculos/infra/vinculos.service.ts`).
    - Envolva verificações de conflito de horário ou cota (`assertQuota`) + escrita em `prisma.$transaction`.
 
 ## Passo 5 — Expor no `<modulo>.controller.ts` e `<modulo>.routes.ts`
