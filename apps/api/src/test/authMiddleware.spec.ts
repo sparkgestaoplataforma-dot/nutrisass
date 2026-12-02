@@ -156,19 +156,56 @@ describe("authMiddleware", () => {
     expect(error?.codigo).toBe(CODIGOS_ERRO.VINCULO_INATIVO);
   });
 
-  it("401 após o logout, inclusive para o access token emitido ANTES de um refresh", async () => {
+  it("access token válido com sessão (sid) registrada no Redis é aceito", async () => {
+    const { accessToken } = await emitirSessao(USER, CLINICA_A);
+    const { req, next } = await autenticar(accessToken);
+    expect(next).toHaveBeenCalledOnce();
+    expect(req.user?.clinicaId).toBe(CLINICA_A);
+  });
+
+  it("401 para access token cuja sessão não existe (ou expirou) no Redis", async () => {
+    const { accessToken } = await emitirSessao(USER, CLINICA_A);
+    store.clear();
+    const { error, next } = await autenticar(accessToken);
+    expect(error?.statusCode).toBe(401);
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  it("401 para access token na blacklist (bl:), mesmo com a sessão ativa", async () => {
+    const { accessToken } = await emitirSessao(USER, CLINICA_A);
+    store.set(`bl:${accessToken}`, "1");
+    expect((await autenticar(accessToken)).error?.statusCode).toBe(401);
+  });
+
+  it("após refresh, o access token anterior deixa de autenticar e o novo continua válido", async () => {
+    const inicial = await emitirSessao(USER, CLINICA_A);
+    const renovado = await refreshUseCase(inicial.refreshToken);
+
+    expect((await autenticar(inicial.accessToken)).error?.statusCode).toBe(401);
+    expect((await autenticar(renovado.accessToken)).next).toHaveBeenCalledOnce();
+  });
+
+  it("401 após o logout para qualquer token da sessão (o apresentado vai para a blacklist)", async () => {
     const inicial = await emitirSessao(USER, CLINICA_A);
     const renovado = await refreshUseCase(inicial.refreshToken);
     const { sid } = jwt.decode(renovado.accessToken) as { sid: string };
 
-    // Antes do logout: o refresh mantém o contexto, os dois tokens ainda valem.
-    expect((await autenticar(inicial.accessToken)).next).toHaveBeenCalledOnce();
-    expect((await autenticar(renovado.accessToken)).next).toHaveBeenCalledOnce();
-
-    await logoutUseCase(USER, sid);
+    await logoutUseCase(USER, sid, renovado.accessToken);
 
     expect((await autenticar(inicial.accessToken)).error?.statusCode).toBe(401);
     expect((await autenticar(renovado.accessToken)).error?.statusCode).toBe(401);
+    expect(store.get(`bl:${renovado.accessToken}`)).toBe("1");
+  });
+
+  it("logout de uma sessão não derruba outra sessão do mesmo usuário", async () => {
+    const celular = await emitirSessao(USER, CLINICA_A);
+    const notebook = await emitirSessao(USER, CLINICA_B);
+    const { sid } = jwt.decode(celular.accessToken) as { sid: string };
+
+    await logoutUseCase(USER, sid, celular.accessToken);
+
+    expect((await autenticar(celular.accessToken)).error?.statusCode).toBe(401);
+    expect((await autenticar(notebook.accessToken)).next).toHaveBeenCalledOnce();
   });
 
   it("401 para tokens da clínica anterior após trocar de clínica (inclusive os anteriores ao refresh)", async () => {
@@ -233,7 +270,7 @@ describe("authSessaoMiddleware (rotas da própria sessão: listar/selecionar/sai
     expect((await autenticarSessao(refreshToken)).error?.statusCode).toBe(401);
     expect((await autenticarSessao()).error?.statusCode).toBe(401);
 
-    await logoutUseCase(USER, sid);
+    await logoutUseCase(USER, sid, accessToken);
     expect((await autenticarSessao(accessToken)).error?.statusCode).toBe(401);
   });
 });

@@ -100,7 +100,7 @@ describe("auth.controller", () => {
     it("deve encerrar somente a sessão atual", async () => {
       await logout(req(), res());
 
-      expect(logoutUseCase.logoutUseCase).toHaveBeenCalledWith("user-1", "sessao-1");
+      expect(logoutUseCase.logoutUseCase).toHaveBeenCalledWith("user-1", "sessao-1", "token123");
       expect(mockRes.json).toHaveBeenCalledWith(expect.objectContaining({ success: true }));
     });
   });

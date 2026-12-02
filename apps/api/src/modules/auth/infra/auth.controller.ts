@@ -1,6 +1,6 @@
 import { Request, Response } from 'express';
 import type { AuthUser, SelecionarClinicaInput } from '@nutricao/shared';
-import { getSessao, getUsuarioAutenticado } from '@/shared/middlewares/auth';
+import { extrairBearerToken, getSessao, getUsuarioAutenticado } from '@/shared/middlewares/auth';
 import { loginUseCase } from '../application/login.usecase.js';
 import { refreshUseCase } from '../application/refresh.usecase.js';
 import { logoutUseCase } from '../application/logout.usecase.js';
@@ -45,7 +45,7 @@ export async function refresh(req: Request, res: Response) {
 
 export async function logout(req: Request, res: Response) {
   const { userId, sid } = getSessao(req);
-  await logoutUseCase(userId, sid);
+  await logoutUseCase(userId, sid, extrairBearerToken(req));
 
   return res.json({
     success: true,

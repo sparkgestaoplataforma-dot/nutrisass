@@ -203,7 +203,7 @@ describe("selecionarClinicaUseCase", () => {
     arrange({ [CLINICA_A]: { perfil: "ADMIN", status: "ATIVO", nome: "A" } });
     const identidade = await loginUseCase(CREDENCIAIS);
     const ctx = contexto(identidade.accessToken);
-    await logoutUseCase(ctx.userId, ctx.sid);
+    await logoutUseCase(ctx.userId, ctx.sid, "token-apresentado");
 
     await expect(selecionarClinicaUseCase(ctx, CLINICA_A)).rejects.toMatchObject({ statusCode: 401 });
   });
@@ -227,24 +227,28 @@ describe("sairDaClinicaUseCase (voltar à seleção sem encerrar a autenticaçã
     arrange({ [CLINICA_A]: { perfil: "ADMIN", status: "ATIVO", nome: "A" } });
     const naClinica = await sessaoNaClinica(CLINICA_A);
     const ctx = contexto(naClinica.accessToken);
-    await logoutUseCase(ctx.userId, ctx.sid);
+    await logoutUseCase(ctx.userId, ctx.sid, "token-apresentado");
 
     await expect(sairDaClinicaUseCase(ctx)).rejects.toMatchObject({ statusCode: 401 });
   });
 });
 
 describe("refreshUseCase", () => {
-  it("renova a sessão (mesma clínica e sessão) e invalida o refresh token anterior", async () => {
+  it("renova a sessão (mesma clínica e sessão) e invalida o par anterior, inclusive o access token", async () => {
     arrange({ [CLINICA_A]: { perfil: "ADMIN", status: "ATIVO", nome: "A" } });
     const inicial = await sessaoNaClinica(CLINICA_A);
 
     const renovado = await refreshUseCase(inicial.refreshToken);
 
-    expect(verificarRefreshToken(renovado.refreshToken)).toEqual(
-      verificarRefreshToken(inicial.refreshToken),
-    );
+    const antes = verificarRefreshToken(inicial.refreshToken);
+    const depois = verificarRefreshToken(renovado.refreshToken);
+    expect(depois).toMatchObject({ userId: antes.userId, clinicaId: antes.clinicaId, sid: antes.sid });
+    expect(depois.ctx).not.toBe(antes.ctx);
     expect(renovado.refreshToken).not.toBe(inicial.refreshToken);
     await expect(refreshUseCase(inicial.refreshToken)).rejects.toMatchObject({ statusCode: 401 });
+    // O access token anterior ao refresh deixa de autenticar; o novo continua válido.
+    await expect(autenticarAccessToken(inicial.accessToken)).rejects.toMatchObject({ statusCode: 401 });
+    await expect(autenticarAccessToken(renovado.accessToken)).resolves.toMatchObject({ clinicaId: CLINICA_A });
   });
 
   it("renova a sessão de identidade sem atribuir clínica", async () => {
@@ -270,7 +274,7 @@ describe("refreshUseCase", () => {
     const tokens = await sessaoNaClinica(CLINICA_A);
     const { userId, sid } = verificarAccessToken(tokens.accessToken);
 
-    await logoutUseCase(userId, sid);
+    await logoutUseCase(userId, sid, tokens.accessToken);
 
     await expect(refreshUseCase(tokens.refreshToken)).rejects.toMatchObject({ statusCode: 401 });
   });
@@ -332,7 +336,7 @@ describe("refreshUseCase", () => {
     const notebook = await sessaoNaClinica(CLINICA_B);
     const sessaoCelular = verificarAccessToken(celular.accessToken);
 
-    await logoutUseCase(sessaoCelular.userId, sessaoCelular.sid);
+    await logoutUseCase(sessaoCelular.userId, sessaoCelular.sid, celular.accessToken);
 
     await expect(refreshUseCase(celular.refreshToken)).rejects.toMatchObject({ statusCode: 401 });
     const renovadoNotebook = await refreshUseCase(notebook.refreshToken);
@@ -347,9 +351,10 @@ describe("logoutUseCase", () => {
     const renovado = await refreshUseCase(tokens.refreshToken);
     const { userId, sid } = verificarAccessToken(tokens.accessToken);
 
-    await logoutUseCase(userId, sid);
+    await logoutUseCase(userId, sid, renovado.accessToken);
 
     expect(store.has(`refresh:${userId}:${sid}`)).toBe(false);
+    expect(store.get(`bl:${renovado.accessToken}`)).toBe("1");
     await expect(autenticarAccessToken(tokens.accessToken)).rejects.toMatchObject({ statusCode: 401 });
     await expect(autenticarAccessToken(renovado.accessToken)).rejects.toMatchObject({ statusCode: 401 });
   });
