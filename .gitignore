@@ -15,3 +15,6 @@ playwright-report/
 blob-report/
 # E-mails gravados localmente em desenvolvimento (contêm links de consentimento)
 .emails/
+
+# Configuração local do editor (não versionar)
+.vscode/settings.json

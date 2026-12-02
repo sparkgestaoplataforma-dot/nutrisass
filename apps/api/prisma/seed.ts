@@ -200,7 +200,8 @@ async function main() {
   // - "Clínica Parceira": segunda clínica do seed, com o questionário padrão.
   // - Usuário multi-clínica: NUTRICIONISTA na Clínica Demo e ADMIN na Clínica
   //   Parceira (o perfil pertence ao vínculo). Após o login ele escolhe em qual
-  //   clínica entrar. As credenciais de todos os usuários estão em `apps/api/logins`.
+  //   clínica entrar. As credenciais (exclusivas de desenvolvimento) são exibidas ao
+  //   final do seed.
   // - Isabela é paciente das duas clínicas e possui uma medida registrada na
   //   Parceira, onde tem a PRÓPRIA ficha cadastral. Sem aceite do termo de
   //   compartilhamento, cada clínica vê apenas o próprio histórico; a clínica que
@@ -1757,7 +1758,7 @@ async function main() {
   console.log(
     "Usuarios: admin@nutricao.com / nutri@nutricao.com / secretaria@nutricao.com / multi@nutricao.com (2 clínicas)",
   );
-  console.log("Senha padrão: 123456 (todos os logins em apps/api/logins)");
+  console.log("Senha padrão (SOMENTE desenvolvimento local): 123456");
   console.log("Questionário QRM criado com respostas para 3 pacientes");
 }
 

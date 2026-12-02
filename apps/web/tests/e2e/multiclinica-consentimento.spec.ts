@@ -7,7 +7,7 @@ import { entrarNaClinicaViaApi } from './utils/api-helpers';
 
 /**
  * Multi-clínica: seleção/troca de clínica, vinculação de paciente existente e termo
- * de compartilhamento do histórico, com os dados do seed (ver apps/api/logins):
+ * de compartilhamento do histórico, com os dados do seed de desenvolvimento (`prisma/seed.ts`):
  * - multi@nutricao.com: NUTRICIONISTA na Clínica Demo e ADMIN na Clínica Parceira.
  *
  * Cada execução cria um paciente NOVO (CPF único) na Clínica Demo, vinculado depois à
