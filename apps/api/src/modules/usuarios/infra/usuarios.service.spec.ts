@@ -226,6 +226,9 @@ describe("usuarios.service (contrato atual sobre vínculos ClinicaUsuario)", () 
       expect(prismaMock.clinicaUsuario.update).toHaveBeenCalledWith(
         expect.objectContaining({ where: chave, data: { status: "ATIVO", perfil: "NUTRICIONISTA" } }),
       );
+      // Somente o vínculo DESTA clínica é alterado: os demais vínculos do usuário ficam intactos.
+      expect(prismaMock.clinicaUsuario.update).toHaveBeenCalledOnce();
+      expect(prismaMock.clinicaUsuario.updateMany).not.toHaveBeenCalled();
       expect(prismaMock.usuario.create).not.toHaveBeenCalled();
       expect(result).toEqual(usuarioDaTela);
     });
