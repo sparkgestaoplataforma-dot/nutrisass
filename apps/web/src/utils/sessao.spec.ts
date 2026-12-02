@@ -93,6 +93,18 @@ describe('sessão e clínica ativa', () => {
       expect(resultado).toEqual({ ok: false, tokens: tokensB, erro });
     });
 
+    it('contexto de OUTRA clínica nunca é aceito (sem mistura de contexto entre clínicas)', async () => {
+      const usuarioA: AuthUser = { ...usuarioB, clinicaId: 'clinica-a' };
+
+      const resultado = await selecionarClinicaComContexto('clinica-b', {
+        selecionarClinica: async () => tokensB,
+        buscarContexto: contextoCom(usuarioA).buscarContexto,
+      });
+
+      expect(resultado.ok).toBe(false);
+      if (!resultado.ok) expect(resultado.tokens).toEqual(tokensB);
+    });
+
     it('seleção recusada pela API: nenhum token novo (a sessão anterior continua válida)', async () => {
       const erro = erroHttp(403, { message: 'Você não possui acesso a esta clínica' });
       const { buscarContexto, tokensUsados } = contextoCom(usuarioB);

@@ -52,7 +52,8 @@ api.interceptors.response.use(
 
       if (refreshToken) {
         try {
-          const { data } = await axios.post('/api/auth/refresh', { refreshToken });
+          // Mesma base do cliente `api` (com VITE_API_URL, a API fica em outro host).
+          const { data } = await axios.post(`${apiBaseUrl}/auth/refresh`, { refreshToken });
           const { accessToken, refreshToken: newRefresh } = data.data;
 
           useAuthStore.getState().setTokens(accessToken, newRefresh);

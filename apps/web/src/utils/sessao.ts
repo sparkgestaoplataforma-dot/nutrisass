@@ -50,9 +50,12 @@ interface DependenciasSelecao {
 }
 
 /**
- * Seleção de clínica sem estado intermediário inconsistente: os tokens da nova
- * clínica só são entregues junto com o contexto carregado com ESSES tokens. Nunca
- * resulta em tokens de uma clínica combinados com o usuário de outra.
+ * Seleção de clínica sem estado intermediário inconsistente:
+ * 1. pede a troca à API (os tokens recebidos NÃO são gravados);
+ * 2. carrega o contexto COM os novos tokens;
+ * 3. confere se o contexto é da clínica escolhida;
+ * só então entrega tokens + contexto para serem gravados juntos. Nunca resulta em
+ * tokens de uma clínica combinados com o usuário de outra.
  */
 export async function selecionarClinicaComContexto(
   clinicaId: string,
@@ -67,6 +70,9 @@ export async function selecionarClinicaComContexto(
 
   try {
     const contexto = await deps.buscarContexto(tokens.accessToken);
+    if (contexto.clinicaId !== clinicaId) {
+      return { ok: false, tokens, erro: new Error('O contexto recebido não corresponde à clínica selecionada') };
+    }
     return { ok: true, tokens, contexto };
   } catch (erro) {
     return { ok: false, tokens, erro };
