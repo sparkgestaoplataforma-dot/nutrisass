@@ -48,6 +48,21 @@ describe('authStore: autenticação x clínica ativa', () => {
     expect(estado().clinicaNome).toBeNull();
   });
 
+  it('troca de clínica atômica: tokens e contexto da nova clínica gravados juntos', () => {
+    estado().iniciarSessao({ accessToken: 'a1', refreshToken: 'r1' });
+    estado().entrarNaClinica(usuarioNaClinicaA, 'Clínica A');
+    const usuarioNaClinicaB: AuthUser = { ...usuarioNaClinicaA, clinicaId: 'clinica-b', perfil: 'SECRETARIA' };
+
+    estado().definirContextoDaClinica({ accessToken: 'b1', refreshToken: 'rb1' }, usuarioNaClinicaB, 'Clínica B');
+
+    expect(estado()).toMatchObject({
+      accessToken: 'b1',
+      refreshToken: 'rb1',
+      user: usuarioNaClinicaB,
+      clinicaNome: 'Clínica B',
+    });
+  });
+
   it('logout encerra a autenticação e o contexto', () => {
     estado().iniciarSessao({ accessToken: 'a1', refreshToken: 'r1' });
     estado().entrarNaClinica(usuarioNaClinicaA, 'Clínica A');

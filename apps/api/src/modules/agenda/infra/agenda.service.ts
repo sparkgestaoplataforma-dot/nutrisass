@@ -2,8 +2,10 @@ import { z } from "zod";
 import { prisma, type Prisma } from "@/shared/providers/prisma";
 import { AppError } from "@/shared/middlewares/errorHandler";
 import {
+  fichaDoPaciente,
   garantirPacienteVinculado,
   garantirProfissionalVinculado,
+  pacienteNaClinica,
 } from "@/modules/vinculos/infra/vinculos.service";
 import type {
   CreateAgendamentoInput,
@@ -14,6 +16,19 @@ import type {
 function parseLocalDate(date: string) {
   const [year, month, day] = date.split("-").map(Number);
   return new Date(year, month - 1, day);
+}
+
+/** Nome e contatos do paciente vêm da ficha DESTA clínica (`ClinicaPaciente`). */
+const FICHA_AGENDA = { nome: true, telefone: true, email: true } as const;
+const FICHA_RESUMO = { nome: true, telefone: true } as const;
+
+/** Substitui a relação `paciente` pelo formato achatado `{ id, ...ficha }`. */
+function comFichaDoPaciente<A extends { paciente: { id: string; vinculos: object[] } }>(
+  agendamento: A,
+): Omit<A, "paciente"> & {
+  paciente: Omit<A["paciente"], "vinculos"> & A["paciente"]["vinculos"][number];
+} {
+  return { ...agendamento, paciente: fichaDoPaciente<A["paciente"]>(agendamento.paciente) };
 }
 
 const STATUS_INATIVOS = ["CANCELADO", "NAO_COMPARECEU", "DESISTIU", "REMARCOU"] as const;
@@ -105,16 +120,14 @@ export async function pegarAgendamentosDia(
   const agendamentos = await prisma.agendamento.findMany({
     where,
     include: {
-      paciente: {
-        select: { id: true, nome: true, telefone: true, email: true },
-      },
+      paciente: pacienteNaClinica(vClinicaId, FICHA_AGENDA),
       nutricionista: { select: { nome: true } },
       convenio: { select: { id: true, nome: true } },
     },
     orderBy: { dataHora: "asc" },
   });
 
-  return agendamentos;
+  return agendamentos.map(comFichaDoPaciente);
 }
 
 export async function buscarAgendamentoPorId(id: string, clinicaId: string) {
@@ -143,7 +156,7 @@ export async function criarAgendamento(
 
   await verificarConflitoHorario(input.nutricionistaId, clinicaId, dataHora, encaixe);
 
-  return prisma.agendamento.create({
+  const criado = await prisma.agendamento.create({
     data: {
       clinicaId,
       pacienteId: input.pacienteId,
@@ -157,10 +170,12 @@ export async function criarAgendamento(
       observacao: input.observacao || null,
     },
     include: {
-      paciente: { select: { id: true, nome: true, telefone: true } },
+      paciente: pacienteNaClinica(clinicaId, FICHA_RESUMO),
       convenio: { select: { id: true, nome: true } },
     },
   });
+
+  return comFichaDoPaciente(criado);
 }
 
 export async function editarAgendamento(
@@ -207,14 +222,12 @@ export async function editarAgendamento(
       }),
     },
     include: {
-      paciente: {
-        select: { id: true, nome: true, telefone: true, email: true },
-      },
+      paciente: pacienteNaClinica(clinicaId, FICHA_AGENDA),
       convenio: { select: { id: true, nome: true } },
     },
   });
 
-  return agendamento;
+  return comFichaDoPaciente(agendamento);
 }
 
 export async function alterarStatusAgendamento(
@@ -224,7 +237,6 @@ export async function alterarStatusAgendamento(
 ) {
   const existente = await prisma.agendamento.findFirst({
     where: { id, clinicaId },
-    include: { paciente: true },
   });
 
   if (!existente) {
@@ -252,12 +264,12 @@ export async function alterarStatusAgendamento(
     where: { id },
     data: { status: novoStatus },
     include: {
-      paciente: { select: { id: true, nome: true, telefone: true } },
+      paciente: pacienteNaClinica(clinicaId, FICHA_RESUMO),
       convenio: { select: { id: true, nome: true } },
     },
   });
 
-  return agendamento;
+  return comFichaDoPaciente(agendamento);
 }
 
 export async function excluirAgendamento(id: string, clinicaId: string) {
@@ -271,16 +283,17 @@ export async function excluirAgendamento(id: string, clinicaId: string) {
 
   const deleted = await prisma.agendamento.delete({
     where: { id },
-    include: { paciente: { select: { nome: true } } },
+    include: { paciente: pacienteNaClinica(clinicaId, { nome: true }) },
   });
-  return deleted;
+  return comFichaDoPaciente(deleted);
 }
 
 export async function obterDadosGuiaTiss(id: string, clinicaId: string) {
   const agendamento = await prisma.agendamento.findFirst({
     where: { id, clinicaId },
     include: {
-      paciente: true,
+      // Identidade global (CPF, sexo, nascimento); os dados cadastrais vêm da ficha abaixo.
+      paciente: { select: { id: true, cpf: true, sexo: true, dataNascimento: true } },
       convenio: true,
       nutricionista: { select: { id: true, nome: true, crn: true } },
       criadoPor: { select: { id: true, nome: true, crn: true } },
@@ -300,11 +313,30 @@ export async function obterDadosGuiaTiss(id: string, clinicaId: string) {
 
   if (!agendamento) throw new AppError("Agendamento não encontrado", 404);
 
-  // Convênio do paciente e perfis vêm dos vínculos com ESTA clínica.
+  // Ficha cadastral e convênio do paciente e perfis vêm dos vínculos com ESTA clínica.
   const [vinculoPaciente, vinculosProfissionais] = await Promise.all([
     prisma.clinicaPaciente.findUnique({
       where: { clinicaId_pacienteId: { clinicaId, pacienteId: agendamento.pacienteId } },
-      select: { convenio: true },
+      select: {
+        nome: true,
+        email: true,
+        telefone: true,
+        whatsapp: true,
+        identidade: true,
+        ufIdentidade: true,
+        orgaoExpedidor: true,
+        endereco: true,
+        bairro: true,
+        municipio: true,
+        uf: true,
+        cep: true,
+        profissao: true,
+        escolaridade: true,
+        nomeMae: true,
+        numeroCarteira: true,
+        validadeCarteira: true,
+        convenio: true,
+      },
     }),
     prisma.clinicaUsuario.findMany({
       where: {
@@ -329,7 +361,7 @@ export async function obterDadosGuiaTiss(id: string, clinicaId: string) {
 
   return {
     ...agendamento,
-    paciente: { ...agendamento.paciente, convenio: vinculoPaciente?.convenio ?? null },
+    paciente: { ...vinculoPaciente, ...agendamento.paciente, convenio: vinculoPaciente?.convenio ?? null },
     nutricionista,
     criadoPor,
     usuario: nutricionista,

@@ -1,12 +1,21 @@
 import { Router } from "express";
-import { createUsuarioSchema, updateUsuarioSchema, updateMeuPerfilSchema } from "@nutricao/shared";
+import {
+  createUsuarioSchema,
+  redefinirSenhaSchema,
+  updateUsuarioSchema,
+  updateMeuPerfilSchema,
+  verifyEmailSchema,
+} from "@nutricao/shared";
 import { validate } from "@/shared/middlewares/validate";
 import { authMiddleware, roleGuard } from "@/shared/middlewares/auth";
+import { publicRateLimiter } from "@/shared/middlewares/rateLimiter";
 import * as controller from "./usuarios.controller.js";
 
 const router = Router();
-router.post("/esqueci-senha", controller.esqueciSenha);
-router.post("/redefinir-senha", controller.alterarSenha);
+
+// Recuperação de senha (públicas): link de uso único enviado ao e-mail do usuário.
+router.post("/esqueci-senha", publicRateLimiter, validate(verifyEmailSchema), controller.esqueciSenha);
+router.post("/redefinir-senha", publicRateLimiter, validate(redefinirSenhaSchema), controller.redefinirSenha);
 
 router.use(authMiddleware);
 

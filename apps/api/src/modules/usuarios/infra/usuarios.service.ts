@@ -6,9 +6,14 @@ import {
   type UpdateMeuPerfilInput,
   type UpdateUsuarioInput,
 } from "@nutricao/shared";
+import { env } from "@/config/env";
 import { prisma } from "@/shared/providers/prisma";
 import { AppError } from "@/shared/middlewares/errorHandler";
 import { isViolacaoUnicidade } from "@/shared/utils/prisma-errors";
+import { gerarToken, hashToken } from "@/shared/utils/token";
+import { redisDel, redisGet, redisGetDel, redisSetComValidade } from "@/shared/providers/redis";
+import { enviarEmail } from "@/shared/providers/email";
+import { emailRedefinicaoSenha } from "./usuarios.emails.js";
 
 /**
  * Gestão de usuários da clínica ativa — mesmo contrato e mesmas regras da tela atual,
@@ -138,8 +143,6 @@ export async function criarUsuario(
 
   garantirPermissaoSobrePerfil(ator, data.perfil);
 
-  const cpf = normalizarCpf(data.cpf);
-
   const existente = await prisma.usuario.findUnique({
     where: { email: data.email },
     select: { id: true },
@@ -148,7 +151,9 @@ export async function criarUsuario(
   if (existente) {
     // Mesmo comportamento de antes: e-mail em uso → 409. Única exceção: usuário que já
     // foi "excluído" desta clínica e não pertence a nenhuma outra — recadastrá-lo
-    // reativa o vínculo (equivale à recriação do cadastro na tela atual).
+    // reativa o VÍNCULO. A reativação altera somente o vínculo (situação e perfil
+    // permitido): nome, e-mail, CPF e senha da identidade global nunca são
+    // sobrescritos por esta operação.
     const vinculo = await prisma.clinicaUsuario.findUnique({
       where: chaveVinculo(existente.id, clinicaId),
       select: { status: true },
@@ -156,32 +161,25 @@ export async function criarUsuario(
     const podeReativar =
       vinculo?.status === "INATIVO" && !(await identidadeCompartilhada(existente.id, clinicaId));
     if (!podeReativar) throw new AppError("E-mail já cadastrado", 409);
+
+    const reativado = await prisma.clinicaUsuario.update({
+      where: chaveVinculo(existente.id, clinicaId),
+      data: { status: "ATIVO", perfil: data.perfil },
+      select: selectUsuarioDaClinica,
+    });
+    return paraUsuarioDaClinica(reativado);
   }
 
-  await garantirCpfDisponivelParaUsuario(cpf, existente?.id);
+  const cpf = normalizarCpf(data.cpf);
+  await garantirCpfDisponivelParaUsuario(cpf);
 
-  const senhaHash = await bcrypt.hash(data.senha, 10);
   const dadosIdentidade = {
     nome: data.nome,
     email: data.email,
     cpf,
-    senha: senhaHash,
+    senha: await bcrypt.hash(data.senha, 10),
     crn: data.crn?.trim() || null,
   };
-
-  if (existente) {
-    const reativado = await prisma
-      .$transaction(async (tx) => {
-        await tx.usuario.update({ where: { id: existente.id }, data: dadosIdentidade });
-        return tx.clinicaUsuario.update({
-          where: chaveVinculo(existente.id, clinicaId),
-          data: { status: "ATIVO", perfil: data.perfil },
-          select: selectUsuarioDaClinica,
-        });
-      })
-      .catch(conflitoDeIdentidade);
-    return paraUsuarioDaClinica(reativado);
-  }
 
   const vinculo = await prisma.clinicaUsuario
     .create({
@@ -305,22 +303,81 @@ export async function atualizarMeuPerfil(
   return obterMeuPerfil(usuarioId, clinicaId);
 }
 
-export async function esqueciSenha(email: string) {
-  const existente = await prisma.usuario.findUnique({
+// ---------------------------------------------------------------------------
+// Recuperação de senha por link enviado ao e-mail
+// ---------------------------------------------------------------------------
+//
+// - O token (256 bits) fica no Redis somente como hash, com validade
+//   (`VALIDADE_REDEFINICAO_MINUTOS`), e é consumido de forma atômica (GETDEL): uso único.
+// - Um novo link invalida o anterior do mesmo usuário; pedidos repetidos dentro de
+//   `INTERVALO_REENVIO_SEGUNDOS` não geram outro e-mail.
+// - A resposta da solicitação é sempre a mesma, exista ou não o e-mail (não revela
+//   quais e-mails estão cadastrados).
+
+export const VALIDADE_REDEFINICAO_MINUTOS = 30;
+export const INTERVALO_REENVIO_SEGUNDOS = 60;
+
+const chaveTokenSenha = (hash: string) => `redefinir-senha:token:${hash}`;
+const chaveTokenAtualDoUsuario = (usuarioId: string) => `redefinir-senha:usuario:${usuarioId}`;
+const chaveReenvio = (usuarioId: string) => `redefinir-senha:reenvio:${usuarioId}`;
+
+/**
+ * Solicitação de redefinição de senha. Se o e-mail pertencer a um usuário, gera um link
+ * de uso único e o envia. Não lança nem informa ao chamador se o e-mail existe.
+ */
+export async function solicitarRedefinicaoSenha(email: string): Promise<void> {
+  const usuario = await prisma.usuario.findUnique({
     where: { email },
+    select: { id: true, nome: true, email: true },
   });
+  if (!usuario) return;
 
-  if (!existente) throw new AppError("Email não encontrado", 404);
+  // Cliques repetidos: no máximo um e-mail por intervalo.
+  const segundos = VALIDADE_REDEFINICAO_MINUTOS * 60;
+  if (!(await redisSetComValidade(chaveReenvio(usuario.id), "1", INTERVALO_REENVIO_SEGUNDOS, true))) return;
 
-  return { email, found: !!existente };
+  // Um novo link invalida o anterior.
+  const hashAnterior = await redisGet(chaveTokenAtualDoUsuario(usuario.id));
+  if (hashAnterior) await redisDel(chaveTokenSenha(hashAnterior));
+
+  const { token, hash } = gerarToken();
+  const registrado =
+    (await redisSetComValidade(chaveTokenSenha(hash), usuario.id, segundos)) &&
+    (await redisSetComValidade(chaveTokenAtualDoUsuario(usuario.id), hash, segundos));
+
+  // Só envia um link que de fato pode ser usado.
+  const enviado =
+    registrado &&
+    (await enviarEmail(
+      emailRedefinicaoSenha({
+        para: usuario.email,
+        nome: usuario.nome,
+        link: `${env.APP_WEB_URL}/redefinir-senha/${token}`,
+        validadeMinutos: VALIDADE_REDEFINICAO_MINUTOS,
+        chaveIdempotencia: `redefinir-senha/${hash}`,
+      }),
+    ));
+
+  if (!enviado) {
+    // Falha no registro ou no envio: nenhum link fica válido e o usuário pode tentar de novo.
+    console.error("[Senha] Não foi possível enviar o link de redefinição de senha");
+    await redisDel(chaveTokenSenha(hash));
+    await redisDel(chaveTokenAtualDoUsuario(usuario.id));
+    await redisDel(chaveReenvio(usuario.id));
+  }
 }
 
-export async function alterarSenha(email: string, novaSenha: string) {
-  const senhaHash = await bcrypt.hash(novaSenha, 10);
-  const atualizarSenha = await prisma.usuario.update({
-    where: { email },
-    data: { senha: senhaHash },
-  });
+/** Redefine a senha com o token recebido por e-mail (consumido na primeira utilização). */
+export async function redefinirSenhaComToken(token: string, novaSenha: string): Promise<void> {
+  const linkInvalido = () =>
+    new AppError("Este link é inválido ou expirou. Solicite uma nova redefinição de senha.", 400);
 
-  return { email, senhaAtualizada: !!atualizarSenha };
+  const usuarioId = await redisGetDel(chaveTokenSenha(hashToken(token)));
+  if (!usuarioId) throw linkInvalido();
+  await redisDel(chaveTokenAtualDoUsuario(usuarioId));
+
+  const senha = await bcrypt.hash(novaSenha, 10);
+  await prisma.usuario.update({ where: { id: usuarioId }, data: { senha } }).catch(() => {
+    throw linkInvalido();
+  });
 }

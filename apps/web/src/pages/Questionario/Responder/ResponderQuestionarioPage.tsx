@@ -7,7 +7,6 @@ import { HugeiconsIcon } from "@hugeicons/react";
 import { UserGroupIcon, Tick01Icon } from "@hugeicons/core-free-icons";
 import type { CreatePacienteQuestionarioAvaliacaoInput } from "@nutricao/shared";
 import {
-  buscarConsentimentoPublico,
   buscarQuestionario,
   enviarRespostasQuestionario,
   type RespostaPayload,
@@ -15,10 +14,8 @@ import {
 import { buscarNomePacientePublico } from "@/services/pacientes";
 import { useDebounce } from "@/hooks/useDebounce";
 import { DraftConfirmationModal } from "./components/DraftConfirmationModal";
-import { exibirTermoCompartilhamento, montarEnvioQuestionario } from "./envioQuestionario";
+import { montarEnvioQuestionario } from "./envioQuestionario";
 import styles from "./ResponderQuestionarioPage.module.scss";
-
-const ID_TERMO = "termo-compartilhamento";
 
 const OPCOES_NOTA: Record<number, string> = {
   0: "Nunca ou quase nunca teve esse sintoma",
@@ -39,8 +36,6 @@ export function ResponderQuestionarioPage() {
   const [tentouEnviar, setTentouEnviar] = useState(false);
   const [exibirLegendaFlutuante, setExibirLegendaFlutuante] = useState(false);
   const [mensagemSucesso, setMensagemSucesso] = useState<string | null>(null);
-  // Resposta ao termo de compartilhamento: nenhuma opção vem pré-selecionada.
-  const [consentimento, setConsentimento] = useState<boolean | null>(null);
 
   // Estados para o Rascunho (Draft)
   const draftKey = `draft_questionario_${questionarioId}_${pacienteId}`;
@@ -66,14 +61,6 @@ export function ResponderQuestionarioPage() {
     queryFn: () => buscarNomePacientePublico(pacienteId as string),
     enabled: !!pacienteId,
   });
-
-  const situacaoTermo = useQuery({
-    queryKey: ["questionario-consentimento-publico", questionarioId, pacienteId],
-    queryFn: () => buscarConsentimentoPublico(pacienteId as string, questionarioId as string),
-    enabled: !!pacienteId && !!questionarioId,
-    retry: false,
-  });
-  const exibirTermo = exibirTermoCompartilhamento(situacaoTermo.data, situacaoTermo.isError);
 
   const perguntas = useMemo(() => {
     if (!questionario) return [];
@@ -204,11 +191,6 @@ export function ResponderQuestionarioPage() {
     setRespostas((prev) => ({ ...prev, [perguntaId]: nota }));
   }
 
-  function handleEscolherConsentimento(autoriza: boolean) {
-    setErroFormulario(null);
-    setConsentimento(autoriza);
-  }
-
   function handleSubmit() {
     setTentouEnviar(true);
 
@@ -219,9 +201,11 @@ export function ResponderQuestionarioPage() {
     const envio = montarEnvioQuestionario({
       respostas: respondidas,
       totalPerguntas,
-      exibirTermo,
-      consentimento,
+      carregando: isLoading || !questionario,
     });
+
+    // Questionário ainda carregando: nada é enviado com dados incompletos.
+    if (!envio.ok && envio.pendencia === "carregando") return;
 
     if (!envio.ok && envio.pendencia === "perguntas") {
       setErroFormulario(
@@ -242,15 +226,7 @@ export function ResponderQuestionarioPage() {
       return;
     }
 
-    if (!envio.ok) {
-      setErroFormulario(
-        "Por favor, informe se autoriza ou não o compartilhamento do seu histórico clínico.",
-      );
-      document
-        .getElementById(ID_TERMO)
-        ?.scrollIntoView({ behavior: "smooth", block: "center" });
-      return;
-    }
+    if (!envio.ok) return;
 
     mutation.mutate(envio.payload);
   }
@@ -459,65 +435,6 @@ export function ResponderQuestionarioPage() {
             </section>
           ))}
 
-        {exibirTermo && (
-          <section
-            id={ID_TERMO}
-            className={`${styles.termoCard} ${tentouEnviar && consentimento === null ? styles.termoPendente : ""}`}
-            aria-labelledby={`${ID_TERMO}-titulo`}
-          >
-            <h2 id={`${ID_TERMO}-titulo`}>
-              Compartilhamento do histórico clínico
-            </h2>
-            <p>
-              Você pode ser atendido(a) em mais de uma clínica que utiliza o
-              NutriSaaS. Se autorizar, os profissionais de saúde das clínicas em
-              que você é paciente poderão <strong>consultar</strong> o histórico
-              clínico registrado nas outras clínicas (avaliações, evoluções,
-              medidas, planos alimentares e exames), para acompanhar seu
-              tratamento com mais informações.
-            </p>
-            <p>
-              Cada clínica continua responsável pelos próprios registros: uma
-              clínica <strong>não pode alterar nem excluir</strong> registros
-              feitos por outra. Se não autorizar, cada clínica verá apenas o que
-              foi registrado nela, e você pode concluir o questionário
-              normalmente.
-            </p>
-
-            {tentouEnviar && consentimento === null && (
-              <div className={styles.avisoErro}>
-                <span className={styles.exclamacao}>!</span>
-                Escolha uma das opções abaixo
-              </div>
-            )}
-
-            <div
-              className={styles.termoOpcoes}
-              role="radiogroup"
-              aria-labelledby={`${ID_TERMO}-titulo`}
-            >
-              <label className={styles.termoOpcao}>
-                <input
-                  type="radio"
-                  name="consentimento-compartilhamento"
-                  checked={consentimento === true}
-                  onChange={() => handleEscolherConsentimento(true)}
-                />
-                <span>Sim, autorizo o compartilhamento do meu histórico clínico.</span>
-              </label>
-              <label className={styles.termoOpcao}>
-                <input
-                  type="radio"
-                  name="consentimento-compartilhamento"
-                  checked={consentimento === false}
-                  onChange={() => handleEscolherConsentimento(false)}
-                />
-                <span>Não autorizo o compartilhamento do meu histórico clínico.</span>
-              </label>
-            </div>
-          </section>
-        )}
-
         <footer className={styles.footer}>
           {erroFormulario && (
             <div className={styles.apiError}>{erroFormulario}</div>
@@ -527,7 +444,7 @@ export function ResponderQuestionarioPage() {
             type="button"
             className={styles.submitBtn}
             onClick={handleSubmit}
-            disabled={mutation.isPending}
+            disabled={mutation.isPending || isLoading || totalPerguntas === 0}
           >
             {mutation.isPending ? "Enviando..." : "Finalizar Questionário"}
           </button>

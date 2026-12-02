@@ -76,15 +76,6 @@ export async function enviarRespostasQuestionario(
   return data;
 }
 
-/** Situação do termo de compartilhamento do histórico (rota pública do questionário). */
-export async function buscarConsentimentoPublico(pacienteId: string, questionarioId: string) {
-  const { data } = await publicApi.get<ApiResponse<{ termoAssinado: boolean }>>(
-    `/pacientes/${pacienteId}/questionarios/${questionarioId}/consentimento`,
-  );
-
-  return data.data!;
-}
-
 export async function listarQuestionarios() {
   const { data } =
     await api.get<ApiResponse<PaginatedResponse<QuestionarioListItem>>>(

@@ -1,10 +1,12 @@
+import axios from 'axios';
 import type {
   ApiResponse,
   AuthTokens,
+  AuthUser,
   ClinicasDisponiveis,
   LoginInput,
 } from '@nutricao/shared';
-import { api } from './api';
+import { api, apiBaseUrl } from './api';
 
 /** Autentica a identidade (e-mail + senha). A sessão começa sem clínica ativa. */
 export async function login(input: LoginInput): Promise<AuthTokens> {
@@ -31,5 +33,17 @@ export async function selecionarClinica(clinicaId: string): Promise<AuthTokens> 
 /** Encerra o contexto da clínica atual mantendo a autenticação. */
 export async function sairDaClinica(): Promise<AuthTokens> {
   const { data } = await api.post<ApiResponse<AuthTokens>>('/auth/sair-clinica');
+  return data.data!;
+}
+
+/**
+ * Contexto da clínica (`GET /auth/me`) para um access token ESPECÍFICO, sem usar o
+ * token salvo nem os interceptors (sem refresh automático): usado para validar os
+ * tokens de uma nova clínica antes de gravá-los.
+ */
+export async function buscarContextoComToken(accessToken: string): Promise<AuthUser> {
+  const { data } = await axios.get<ApiResponse<AuthUser>>(`${apiBaseUrl}/auth/me`, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
   return data.data!;
 }

@@ -100,8 +100,8 @@ export async function excluirExameBase(id: string, clinicaId: string) {
 // Solicitações e Resultados de Exame (Paciente)
 // ==========================================
 // Isolamento: solicitações são alteradas/excluídas somente pela clínica do PRÓPRIO
-// registro; a leitura inclui as de outras clínicas vinculadas apenas com o consentimento
-// do paciente (`escopoLeituraHistorico`). Criação grava o `clinicaId` da sessão e exige
+// registro; a leitura inclui as de outras clínicas apenas com aceite vigente do termo
+// de compartilhamento solicitado por esta clínica (`escopoLeituraHistorico`). Criação grava o `clinicaId` da sessão e exige
 // vínculo ATIVO do paciente; vínculo encerrado deixa o histórico da clínica somente
 // leitura. O profissional responsável (`usuarioId`) vem sempre da sessão.
 

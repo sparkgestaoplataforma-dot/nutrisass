@@ -8,10 +8,11 @@ import {
 } from "@/modules/vinculos/infra/vinculos.service";
 
 /**
- * Avaliações (questionários respondidos). Leitura: própria clínica e, com o
- * consentimento do paciente, também as das outras clínicas vinculadas. Leitura por
- * id de registro de outra clínica exige informar o paciente (`pacienteId`), cujo
- * vínculo e consentimento são validados. Exclusão: somente a clínica de origem.
+ * Avaliações (questionários respondidos). Leitura: própria clínica e, com aceite
+ * vigente do termo de compartilhamento solicitado por esta clínica, todas as do
+ * paciente. Leitura por id de registro de outra clínica exige informar o paciente
+ * (`pacienteId`), cujo vínculo e autorização são validados. Exclusão: somente a
+ * clínica de origem.
  */
 
 export async function pegarAvaliacaoPorId(id: string, clinicaId: string, pacienteId?: string) {
@@ -100,8 +101,8 @@ export async function pegarAvaliacoesPorPacienteId(
   page: number = 1,
   limit: number = 20,
 ) {
-  // Histórico da própria clínica (inclusive com vínculo encerrado) e, com consentimento,
-  // o das outras clínicas vinculadas.
+  // Histórico da própria clínica (inclusive com vínculo encerrado) e, com aceite vigente
+  // do termo de compartilhamento, todo o histórico do paciente.
   const escopo = await escopoLeituraHistorico(pacienteId, clinicaId);
 
   const skip = (page - 1) * limit;

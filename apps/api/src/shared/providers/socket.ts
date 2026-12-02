@@ -1,20 +1,18 @@
 import { Server as HttpServer } from 'http';
 import { Server } from 'socket.io';
 import { env } from '../../config/env.js';
-import { redisGet } from '@/shared/providers/redis';
-import { verificarAccessToken } from '@/modules/auth/application/sessao';
+import { autenticarAccessToken } from '@/modules/auth/application/sessao';
 import { buscarVinculoUsuarioAtivo } from '@/modules/vinculos/infra/vinculos.service';
 import { caixaNotificacoes } from '@/modules/notificacoes/infra/notificacoes.service';
 
 let io: Server;
 
 /**
- * Mesmas regras do `authMiddleware`: token de acesso válido, não revogado, com
- * clínica selecionada e vínculo ATIVO (as salas do socket são por clínica).
+ * Mesmas regras do `authMiddleware`: token de acesso válido, do contexto vigente da
+ * sessão, com clínica selecionada e vínculo ATIVO (as salas do socket são por clínica).
  */
 async function autenticarSocket(token: string) {
-  if (await redisGet(`bl:${token}`)) throw new Error('Token revogado');
-  const { userId, clinicaId } = verificarAccessToken(token);
+  const { userId, clinicaId } = await autenticarAccessToken(token);
   if (!clinicaId) throw new Error('Nenhuma clínica selecionada');
   if (!(await buscarVinculoUsuarioAtivo(userId, clinicaId))) {
     throw new Error('Vínculo inativo ou inexistente');

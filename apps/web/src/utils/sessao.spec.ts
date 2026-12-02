@@ -1,7 +1,12 @@
 import { AxiosError, AxiosHeaders } from 'axios';
 import { QueryClient } from '@tanstack/react-query';
-import { CODIGOS_ERRO } from '@nutricao/shared';
-import { descartarDadosDaClinica, ehClinicaNaoSelecionada } from './sessao';
+import { CODIGOS_ERRO, type AuthUser } from '@nutricao/shared';
+import {
+  descartarDadosDaClinica,
+  ehClinicaNaoSelecionada,
+  ehContextoDeClinicaIndisponivel,
+  selecionarClinicaComContexto,
+} from './sessao';
 
 function erroHttp(status: number, data: unknown) {
   const headers = new AxiosHeaders();
@@ -29,6 +34,78 @@ describe('sessão e clínica ativa', () => {
       expect(ehClinicaNaoSelecionada(erroHttp(401, { codigo: CODIGOS_ERRO.CLINICA_NAO_SELECIONADA }))).toBe(false);
       expect(ehClinicaNaoSelecionada(new Error('falha'))).toBe(false);
       expect(ehClinicaNaoSelecionada(undefined)).toBe(false);
+    });
+  });
+
+  describe('ehContextoDeClinicaIndisponivel (volta à seleção sem logout)', () => {
+    it('reconhece o vínculo inativado (403 VINCULO_INATIVO) e a sessão sem clínica', () => {
+      expect(ehContextoDeClinicaIndisponivel(erroHttp(403, { codigo: CODIGOS_ERRO.VINCULO_INATIVO }))).toBe(true);
+      expect(ehContextoDeClinicaIndisponivel(erroHttp(403, { codigo: CODIGOS_ERRO.CLINICA_NAO_SELECIONADA }))).toBe(true);
+    });
+
+    it('não trata 401 (sessão inválida) nem 403 de permissão como troca de contexto', () => {
+      expect(ehContextoDeClinicaIndisponivel(erroHttp(401, { codigo: CODIGOS_ERRO.VINCULO_INATIVO }))).toBe(false);
+      expect(ehContextoDeClinicaIndisponivel(erroHttp(403, { message: 'Sem permissão' }))).toBe(false);
+    });
+  });
+
+  describe('selecionarClinicaComContexto (troca de clínica atômica)', () => {
+    const tokensB = { accessToken: 'access-b', refreshToken: 'refresh-b' };
+    const usuarioB: AuthUser = {
+      userId: 'user-1',
+      clinicaId: 'clinica-b',
+      email: 'u@nutri.com',
+      perfil: 'NUTRICIONISTA',
+      tipoClinica: 'CLINICA',
+    };
+
+    /** Registra com qual access token o contexto foi consultado. */
+    function contextoCom(resultado: AuthUser | Error) {
+      const tokensUsados: string[] = [];
+      const buscarContexto = async (accessToken: string) => {
+        tokensUsados.push(accessToken);
+        if (resultado instanceof Error) throw resultado;
+        return resultado;
+      };
+      return { buscarContexto, tokensUsados };
+    }
+
+    it('entrega os tokens da nova clínica junto com o contexto carregado COM esses tokens', async () => {
+      const { buscarContexto, tokensUsados } = contextoCom(usuarioB);
+
+      const resultado = await selecionarClinicaComContexto('clinica-b', {
+        selecionarClinica: async () => tokensB,
+        buscarContexto,
+      });
+
+      expect(tokensUsados).toEqual(['access-b']);
+      expect(resultado).toEqual({ ok: true, tokens: tokensB, contexto: usuarioB });
+    });
+
+    it('falha no getMe após a troca: devolve os novos tokens SEM contexto (sessão sem clínica)', async () => {
+      const erro = new Error('falha de rede');
+
+      const resultado = await selecionarClinicaComContexto('clinica-b', {
+        selecionarClinica: async () => tokensB,
+        buscarContexto: contextoCom(erro).buscarContexto,
+      });
+
+      expect(resultado).toEqual({ ok: false, tokens: tokensB, erro });
+    });
+
+    it('seleção recusada pela API: nenhum token novo (a sessão anterior continua válida)', async () => {
+      const erro = erroHttp(403, { message: 'Você não possui acesso a esta clínica' });
+      const { buscarContexto, tokensUsados } = contextoCom(usuarioB);
+
+      const resultado = await selecionarClinicaComContexto('clinica-x', {
+        selecionarClinica: async () => {
+          throw erro;
+        },
+        buscarContexto,
+      });
+
+      expect(resultado).toEqual({ ok: false, tokens: null, erro });
+      expect(tokensUsados).toEqual([]);
     });
   });
 

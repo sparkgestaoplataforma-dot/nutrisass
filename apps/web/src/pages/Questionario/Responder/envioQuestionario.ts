@@ -2,45 +2,24 @@ import type { CreatePacienteQuestionarioAvaliacaoInput } from '@nutricao/shared'
 
 type Resposta = CreatePacienteQuestionarioAvaliacaoInput['respostas'][number];
 
-/**
- * O termo de compartilhamento do histórico é exibido enquanto o paciente não o
- * aceitou. Sem conseguir consultar a situação, ele também é exibido: a API exige a
- * resposta apenas de quem ainda não aceitou.
- */
-export function exibirTermoCompartilhamento(
-  situacao: { termoAssinado: boolean } | undefined,
-  erroAoConsultar: boolean,
-): boolean {
-  if (situacao) return !situacao.termoAssinado;
-  return erroAoConsultar;
-}
-
 interface EstadoEnvio {
   respostas: Resposta[];
   totalPerguntas: number;
-  exibirTermo: boolean;
-  /** `null` = nenhuma opção escolhida (nenhuma vem pré-selecionada). */
-  consentimento: boolean | null;
+  /** Questionário ainda carregando (ou sem perguntas carregadas): nada pode ser enviado. */
+  carregando: boolean;
 }
 
 export type ResultadoEnvio =
   | { ok: true; payload: CreatePacienteQuestionarioAvaliacaoInput }
-  | { ok: false; pendencia: 'perguntas' | 'termo' };
+  | { ok: false; pendencia: 'carregando' | 'perguntas' };
 
 /**
- * Valida o que falta antes de enviar e monta o payload. A resposta ao termo é
- * obrigatória quando ele está visível; "Não autorizo" é uma resposta válida e não
- * impede a conclusão.
+ * Valida o que falta antes de enviar e monta o payload. O questionário não coleta
+ * consentimento de compartilhamento: o termo tem fluxo próprio, com verificação de
+ * identidade do paciente.
  */
 export function montarEnvioQuestionario(estado: EstadoEnvio): ResultadoEnvio {
+  if (estado.carregando || estado.totalPerguntas === 0) return { ok: false, pendencia: 'carregando' };
   if (estado.respostas.length < estado.totalPerguntas) return { ok: false, pendencia: 'perguntas' };
-
-  if (!estado.exibirTermo) return { ok: true, payload: { respostas: estado.respostas } };
-
-  if (estado.consentimento === null) return { ok: false, pendencia: 'termo' };
-
-  return {
-    ok: true,
-    payload: { respostas: estado.respostas, consentimentoCompartilhamento: estado.consentimento },
-  };
+  return { ok: true, payload: { respostas: estado.respostas } };
 }

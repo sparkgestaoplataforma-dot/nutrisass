@@ -3,73 +3,105 @@ import { AppError } from "@/shared/middlewares/errorHandler";
 import { isViolacaoUnicidade } from "@/shared/utils/prisma-errors";
 import { garantirPacienteVinculado } from "@/modules/vinculos/infra/vinculos.service";
 import {
+  criarSolicitacaoCompartilhamento,
+  enviarSolicitacaoPorEmail,
+  type ResultadoSolicitacao,
+} from "@/modules/consentimentos/infra/consentimentos.service";
+import {
+  CAMPOS_TEXTO_CADASTRO_PACIENTE,
+  CODIGOS_ERRO,
   normalizarCpf,
   type CreatePacienteInput,
   type CreatePacienteQuestionarioAvaliacaoInput,
+  type SituacaoCpfPaciente,
+  type SolicitacaoConsentimentoResponse,
+  type UpdateIdentidadePacienteInput,
   type UpdatePacienteInput,
+  type VincularPacienteInput,
 } from "@nutricao/shared";
 import { pegarAvaliacoesPorPacienteId as buscarAvaliacoesService } from "../../avaliacoes/infra/avaliacoes.service";
 
 /**
- * Pacientes da clínica ativa — mesmo contrato e mesmo comportamento da tela atual,
- * traduzidos para a nova estrutura:
- * - `Paciente` é identidade global (única por CPF); a clínica enxerga o paciente
- *   pelo vínculo `ClinicaPaciente`, que guarda o convênio daquele contexto.
- * - Cadastrar um CPF já existente vincula a identidade existente à clínica (sem
- *   duplicar e sem sobrescrever os dados globais), de forma transparente para a tela.
+ * Pacientes da clínica ativa.
+ * - `Paciente` é a identidade global (única por CPF). Dados GLOBAIS: CPF, sexo, data
+ *   de nascimento (e o e-mail de identidade). Operações cadastrais comuns de uma
+ *   clínica nunca os alteram.
+ * - `ClinicaPaciente` é o vínculo com a ficha cadastral DESTA clínica (nome, contato,
+ *   endereço, documentos, convênio e carteira). Toda leitura e escrita no contexto da
+ *   clínica usa a ficha do vínculo; nenhuma ficha sobrescreve a de outra clínica.
+ * - Cadastro novo com CPF existente → 409 `PACIENTE_CPF_CADASTRADO`: a tela oferece a
+ *   vinculação (`vincularPacienteExistente`), que cria a ficha desta clínica e a
+ *   solicitação de consentimento — sem revelar dados cadastrais de outras clínicas.
  * - "Excluir" encerra o vínculo; a identidade e o histórico permanecem.
  */
 
-const CAMPOS_TEXTO = [
-  "email",
-  "telefone",
-  "whatsapp",
-  "identidade",
-  "ufIdentidade",
-  "orgaoExpedidor",
-  "endereco",
-  "bairro",
-  "municipio",
-  "uf",
-  "cep",
-  "profissao",
-  "escolaridade",
-  "nomeMae",
-  "numeroCarteira",
-] as const;
+type CampoTextoFicha = (typeof CAMPOS_TEXTO_CADASTRO_PACIENTE)[number];
+type CampoTextoOpcional = Exclude<CampoTextoFicha, "nome">;
 
-const CAMPOS_DATA = ["dataNascimento", "validadeCarteira"] as const;
+const CAMPOS_TEXTO_OPCIONAIS = CAMPOS_TEXTO_CADASTRO_PACIENTE.filter(
+  (campo): campo is CampoTextoOpcional => campo !== "nome",
+);
 
-type DadosIdentidade = Omit<UpdatePacienteInput, "convenioId">;
+/** Campos da ficha cadastral do vínculo devolvidos nas leituras da clínica. */
+const selectFicha = {
+  nome: true,
+  email: true,
+  telefone: true,
+  whatsapp: true,
+  identidade: true,
+  ufIdentidade: true,
+  orgaoExpedidor: true,
+  endereco: true,
+  bairro: true,
+  municipio: true,
+  uf: true,
+  cep: true,
+  profissao: true,
+  escolaridade: true,
+  nomeMae: true,
+  numeroCarteira: true,
+  validadeCarteira: true,
+} as const satisfies Prisma.ClinicaPacienteSelect;
 
-/** Campos que a edição da tela atual sempre redefine (ausente/vazio → limpa). */
-const CAMPOS_LIMPOS_NA_EDICAO = ["sexo", "dataNascimento", "validadeCarteira"] as const;
-
-function textoOuNull(valor: unknown): string | null {
+function textoOuNull(valor: string | null | undefined): string | null {
   return typeof valor === "string" && valor.trim() !== "" ? valor : null;
 }
 
-/**
- * Monta os dados da identidade global somente com os campos presentes no payload:
- * campos ausentes não são alterados (atualização parcial não apaga dados).
- */
-function montarDadosIdentidade(input: DadosIdentidade): Prisma.PacienteUpdateInput {
-  const data: Prisma.PacienteUpdateInput = {};
+function dataOuNull(valor: string | null | undefined): Date | null {
+  return valor ? new Date(valor) : null;
+}
 
-  if (input.nome !== undefined) data.nome = input.nome;
-  if (input.cpf !== undefined) data.cpf = normalizarCpf(input.cpf);
-  if (input.sexo !== undefined) {
-    data.sexo = input.sexo === "MASCULINO" || input.sexo === "FEMININO" ? input.sexo : null;
-  }
-  for (const campo of CAMPOS_TEXTO) {
+type DadosFichaCompleta = Pick<
+  CreatePacienteInput,
+  CampoTextoFicha | "validadeCarteira"
+>;
+
+/** Ficha completa (cadastro e vinculação): campos não informados ficam vazios. */
+function montarFichaCompleta(input: DadosFichaCompleta) {
+  const ficha = {
+    nome: input.nome.trim(),
+    validadeCarteira: dataOuNull(input.validadeCarteira),
+  } satisfies Prisma.ClinicaPacienteUncheckedUpdateInput;
+
+  const textos: Partial<Record<CampoTextoOpcional, string | null>> = {};
+  for (const campo of CAMPOS_TEXTO_OPCIONAIS) textos[campo] = textoOuNull(input[campo]);
+
+  return { ...textos, ...ficha };
+}
+
+/**
+ * Edição PARCIAL da ficha: somente os campos presentes no payload são alterados
+ * (`undefined` = não enviado = mantém; `null` = limpar).
+ */
+function montarFichaParcial(input: UpdatePacienteInput): Prisma.ClinicaPacienteUncheckedUpdateInput {
+  const data: Prisma.ClinicaPacienteUncheckedUpdateInput = {};
+
+  if (input.nome !== undefined) data.nome = input.nome.trim();
+  for (const campo of CAMPOS_TEXTO_OPCIONAIS) {
     if (input[campo] !== undefined) data[campo] = textoOuNull(input[campo]);
   }
-  for (const campo of CAMPOS_DATA) {
-    if (input[campo] !== undefined) {
-      const valor = textoOuNull(input[campo]);
-      data[campo] = valor ? new Date(valor) : null;
-    }
-  }
+  if (input.validadeCarteira !== undefined) data.validadeCarteira = dataOuNull(input.validadeCarteira);
+  if (input.convenioId !== undefined) data.convenioId = input.convenioId ?? null;
 
   return data;
 }
@@ -83,15 +115,24 @@ async function garantirConvenioDaClinica(convenioId: string | null | undefined, 
   if (!convenio) throw new AppError("Convênio não encontrado", 404);
 }
 
-function conflitoDeCpf(err: unknown): never {
-  if (isViolacaoUnicidade(err)) {
-    throw new AppError("Já existe um paciente cadastrado com este CPF", 409);
-  }
-  throw err;
+function cpfJaCadastrado(): AppError {
+  return new AppError(
+    "Este CPF já está cadastrado no NutriSaaS. Vincule o paciente existente à sua clínica.",
+    409,
+    CODIGOS_ERRO.PACIENTE_CPF_CADASTRADO,
+  );
 }
 
 function chaveVinculo(pacienteId: string, clinicaId: string) {
   return { clinicaId_pacienteId: { clinicaId, pacienteId } };
+}
+
+/**
+ * Bloqueia a linha da identidade até o fim da transação. Serializa operações que
+ * decidem com base nos vínculos do paciente (vinculação × correção de identidade).
+ */
+async function bloquearIdentidade(tx: Prisma.TransactionClient, pacienteId: string): Promise<void> {
+  await tx.$queryRaw`SELECT "id" FROM "pacientes" WHERE "id" = ${pacienteId} FOR UPDATE`;
 }
 
 export async function listarPacientesClinica(
@@ -100,32 +141,27 @@ export async function listarPacientesClinica(
 ) {
   const { busca, page = 1, limit = 20 } = params;
 
-  const filtroPaciente: Prisma.PacienteWhereInput = {};
+  // Somente pacientes com vínculo ATIVO com a clínica ativa; a busca usa a ficha DESTA
+  // clínica (e o CPF global), nunca dados cadastrados por outra clínica.
+  const where: Prisma.ClinicaPacienteWhereInput = { clinicaId, status: "ATIVO" };
   if (busca) {
     const cleanDigits = busca.replace(/\D/g, "");
-    const condicoes: Prisma.PacienteWhereInput[] = [
+    const condicoes: Prisma.ClinicaPacienteWhereInput[] = [
       { nome: { contains: busca, mode: "insensitive" } },
       { email: { contains: busca, mode: "insensitive" } },
       { telefone: { contains: busca } },
       { whatsapp: { contains: busca } },
-      { cpf: { contains: busca } },
+      { paciente: { cpf: { contains: busca } } },
     ];
     if (cleanDigits && cleanDigits !== busca) {
       condicoes.push(
         { telefone: { contains: cleanDigits } },
         { whatsapp: { contains: cleanDigits } },
-        { cpf: { contains: cleanDigits } },
+        { paciente: { cpf: { contains: cleanDigits } } },
       );
     }
-    filtroPaciente.OR = condicoes;
+    where.OR = condicoes;
   }
-
-  // Somente pacientes com vínculo ATIVO com a clínica ativa.
-  const where: Prisma.ClinicaPacienteWhereInput = {
-    clinicaId,
-    status: "ATIVO",
-    paciente: filtroPaciente,
-  };
 
   const pageNum = Number(page);
   const limitNum = Number(limit);
@@ -134,12 +170,15 @@ export async function listarPacientesClinica(
     prisma.clinicaPaciente.findMany({
       where,
       select: {
+        pacienteId: true,
+        nome: true,
+        email: true,
+        telefone: true,
+        whatsapp: true,
         convenio: { select: { id: true, nome: true } },
-        paciente: {
-          select: { id: true, nome: true, email: true, telefone: true, whatsapp: true, cpf: true },
-        },
+        paciente: { select: { cpf: true } },
       },
-      orderBy: { paciente: { nome: "asc" } },
+      orderBy: { nome: "asc" },
       skip: (pageNum - 1) * limitNum,
       take: limitNum,
     }),
@@ -147,7 +186,15 @@ export async function listarPacientesClinica(
   ]);
 
   return {
-    data: vinculos.map((v) => ({ ...v.paciente, convenio: v.convenio })),
+    data: vinculos.map((v) => ({
+      id: v.pacienteId,
+      nome: v.nome,
+      email: v.email,
+      telefone: v.telefone,
+      whatsapp: v.whatsapp,
+      cpf: v.paciente.cpf,
+      convenio: v.convenio,
+    })),
     total,
     page: pageNum,
     limit: limitNum,
@@ -156,18 +203,26 @@ export async function listarPacientesClinica(
 }
 
 /**
- * Cadastro do paciente no contexto da clínica ativa: identidade global + convênio do
- * vínculo. Somente agendamentos da própria clínica são incluídos.
+ * Cadastro do paciente no contexto da clínica ativa: dados globais da identidade
+ * (CPF, sexo, nascimento) + ficha e convênio DESTA clínica. Somente agendamentos da
+ * própria clínica são incluídos.
  */
 export async function buscarPacientePorId(id: string, clinicaId: string) {
   const vinculo = await prisma.clinicaPaciente.findUnique({
     where: chaveVinculo(id, clinicaId),
     select: {
+      ...selectFicha,
       status: true,
       convenioId: true,
+      criadoEm: true,
+      atualizadoEm: true,
       convenio: { select: { id: true, nome: true } },
       paciente: {
-        include: {
+        select: {
+          id: true,
+          cpf: true,
+          sexo: true,
+          dataNascimento: true,
           agendamentos: {
             where: { clinicaId },
             orderBy: { dataHora: "desc" },
@@ -182,92 +237,157 @@ export async function buscarPacientePorId(id: string, clinicaId: string) {
   // Paciente "excluído" (vínculo encerrado) deixa de aparecer, como antes.
   if (!vinculo || vinculo.status !== "ATIVO") throw new AppError("Paciente não encontrado", 404);
 
+  const { paciente, status: _status, ...ficha } = vinculo;
   return {
-    ...vinculo.paciente,
-    convenioId: vinculo.convenioId,
-    convenio: vinculo.convenio,
+    ...ficha,
+    id: paciente.id,
+    cpf: paciente.cpf,
+    sexo: paciente.sexo,
+    dataNascimento: paciente.dataNascimento,
+    agendamentos: paciente.agendamentos,
   };
 }
 
 /**
- * Cadastro com CPF de identidade já existente:
- * - paciente "excluído" desta clínica e que não pertence a nenhuma outra: o cadastro
- *   é reativado com os dados digitados (equivale à recriação feita pela tela atual);
- * - identidade vinculada a outra clínica: apenas vincula, sem sobrescrever os dados
- *   cadastrados por outra clínica.
+ * Consulta de CPF no cadastro de paciente: responde SOMENTE a situação, sem nenhum
+ * dado da identidade ou de fichas de outras clínicas.
  */
-async function vincularPacienteExistente(
-  pacienteId: string,
-  clinicaId: string,
-  convenioId: string | null,
-  dadosInformados: Prisma.PacienteUpdateInput,
-) {
-  const existente = await prisma.clinicaPaciente.findUnique({
-    where: chaveVinculo(pacienteId, clinicaId),
+export async function verificarSituacaoCpf(clinicaId: string, cpfInformado: string): Promise<SituacaoCpfPaciente> {
+  const identidade = await prisma.paciente.findUnique({
+    where: { cpf: normalizarCpf(cpfInformado) },
+    select: { id: true },
+  });
+  if (!identidade) return "DISPONIVEL";
+
+  const vinculo = await prisma.clinicaPaciente.findUnique({
+    where: chaveVinculo(identidade.id, clinicaId),
     select: { status: true },
   });
-
-  if (existente?.status === "ATIVO") {
-    throw new AppError("Paciente já cadastrado nesta clínica", 409);
-  }
-
-  if (existente) {
-    const vinculosEmOutrasClinicas = await prisma.clinicaPaciente.count({
-      where: { pacienteId, clinicaId: { not: clinicaId } },
-    });
-    await prisma.$transaction(async (tx) => {
-      if (vinculosEmOutrasClinicas === 0) {
-        await tx.paciente.update({ where: { id: pacienteId }, data: dadosInformados });
-      }
-      await tx.clinicaPaciente.update({
-        where: chaveVinculo(pacienteId, clinicaId),
-        data: { status: "ATIVO", convenioId },
-      });
-    });
-  } else {
-    await prisma.clinicaPaciente.create({
-      data: { clinicaId, pacienteId, convenioId, status: "ATIVO" },
-    });
-  }
+  return vinculo?.status === "ATIVO" ? "JA_VINCULADO" : "CADASTRADO";
 }
 
+/**
+ * Cadastro de paciente NOVO: cria a identidade global e o vínculo com a ficha desta
+ * clínica. CPF já existente → 409 `PACIENTE_CPF_CADASTRADO` (inclusive em corrida,
+ * pela unicidade do CPF): a identidade existente nunca é duplicada nem alterada.
+ */
 export async function criarPacienteClinica(clinicaId: string, input: CreatePacienteInput) {
-  const { convenioId: convenioInformado, ...dadosIdentidade } = input;
-  const convenioId = textoOuNull(convenioInformado);
+  const convenioId = textoOuNull(input.convenioId);
   await garantirConvenioDaClinica(convenioId, clinicaId);
 
   const cpf = normalizarCpf(input.cpf);
-  const identidadeExistente = await prisma.paciente.findUnique({
-    where: { cpf },
-    select: { id: true },
-  });
+  const existente = await prisma.paciente.findUnique({ where: { cpf }, select: { id: true } });
+  if (existente) throw cpfJaCadastrado();
 
-  if (identidadeExistente) {
-    // Mesmo CPF = mesma pessoa: nunca duplica a identidade.
-    await vincularPacienteExistente(
-      identidadeExistente.id,
-      clinicaId,
-      convenioId,
-      montarDadosIdentidade(dadosIdentidade),
-    );
-    return buscarPacientePorId(identidadeExistente.id, clinicaId);
-  }
+  const ficha = montarFichaCompleta(input);
 
   const criado = await prisma.paciente
     .create({
       data: {
-        ...(montarDadosIdentidade(dadosIdentidade) as Prisma.PacienteCreateInput),
-        nome: input.nome,
+        // Identidade global + cópia inicial dos dados cadastrais (compatibilidade).
+        ...ficha,
         cpf,
-        vinculos: { create: { clinicaId, convenioId, status: "ATIVO" } },
+        sexo: input.sexo ?? null,
+        dataNascimento: dataOuNull(input.dataNascimento),
+        vinculos: { create: { ...ficha, clinicaId, convenioId, status: "ATIVO" } },
       },
       select: { id: true },
     })
-    .catch(conflitoDeCpf);
+    .catch((err: unknown) => {
+      if (isViolacaoUnicidade(err)) throw cpfJaCadastrado();
+      throw err;
+    });
 
   return buscarPacientePorId(criado.id, clinicaId);
 }
 
+/**
+ * Vincula uma identidade JÁ EXISTENTE (localizada pelo CPF) à clínica da sessão, com a
+ * ficha informada por esta clínica. Na mesma transação (com a identidade bloqueada):
+ * - vínculo ATIVO existente → 409; vínculo encerrado desta clínica → reativado com a
+ *   nova ficha; senão o vínculo é criado (unicidade clínica+paciente → 409 em corrida);
+ * - cria a solicitação de consentimento, se o paciente tiver vínculo com outra clínica.
+ * Nunca altera `Paciente` nem fichas de outras clínicas; sexo e nascimento enviados
+ * no payload são descartados pelo schema. O e-mail é enviado após o commit.
+ */
+export async function vincularPacienteExistente(
+  clinicaId: string,
+  usuarioId: string,
+  input: VincularPacienteInput,
+): Promise<{
+  paciente: Awaited<ReturnType<typeof buscarPacientePorId>>;
+  consentimento: SolicitacaoConsentimentoResponse;
+}> {
+  const convenioId = textoOuNull(input.convenioId);
+  await garantirConvenioDaClinica(convenioId, clinicaId);
+
+  const identidade = await prisma.paciente.findUnique({
+    where: { cpf: normalizarCpf(input.cpf) },
+    select: { id: true },
+  });
+  if (!identidade) throw new AppError("Paciente não encontrado", 404);
+  const pacienteId = identidade.id;
+
+  const ficha = { ...montarFichaCompleta(input), convenioId, status: "ATIVO" as const };
+
+  const solicitacao: ResultadoSolicitacao | null = await prisma
+    .$transaction(async (tx) => {
+      await bloquearIdentidade(tx, pacienteId);
+
+      const existente = await tx.clinicaPaciente.findUnique({
+        where: chaveVinculo(pacienteId, clinicaId),
+        select: { status: true },
+      });
+      if (existente?.status === "ATIVO") {
+        throw new AppError("Paciente já cadastrado nesta clínica", 409);
+      }
+
+      if (existente) {
+        await tx.clinicaPaciente.update({ where: chaveVinculo(pacienteId, clinicaId), data: ficha });
+      } else {
+        await tx.clinicaPaciente.create({ data: { ...ficha, clinicaId, pacienteId } });
+      }
+
+      const vinculosEmOutrasClinicas = await tx.clinicaPaciente.count({
+        where: { pacienteId, clinicaId: { not: clinicaId } },
+      });
+      if (vinculosEmOutrasClinicas === 0) return null;
+
+      return criarSolicitacaoCompartilhamento(tx, {
+        pacienteId,
+        clinicaSolicitanteId: clinicaId,
+        solicitadoPorUsuarioId: usuarioId,
+      });
+    })
+    .catch((err: unknown) => {
+      if (isViolacaoUnicidade(err)) throw new AppError("Paciente já cadastrado nesta clínica", 409);
+      throw err;
+    });
+
+  let consentimento: SolicitacaoConsentimentoResponse;
+  if (!solicitacao) {
+    consentimento = { situacao: "NAO_NECESSARIO", emailEnviado: false };
+  } else if (solicitacao.situacao === "JA_AUTORIZADO") {
+    consentimento = { situacao: "JA_AUTORIZADO", emailEnviado: false };
+  } else {
+    const emailEnviado = await enviarSolicitacaoPorEmail({
+      assinaturaId: solicitacao.assinaturaId,
+      pacienteId,
+      clinicaSolicitanteId: clinicaId,
+      token: solicitacao.token,
+      expiraEm: solicitacao.expiraEm,
+    });
+    consentimento = { situacao: "SOLICITADO", emailEnviado };
+  }
+
+  return { paciente: await buscarPacientePorId(pacienteId, clinicaId), consentimento };
+}
+
+/**
+ * Edição da ficha do paciente NESTA clínica: atualização parcial do vínculo (dados
+ * cadastrais e convênio). Nunca altera a identidade global nem fichas de outras
+ * clínicas — por isso clínicas diferentes editam simultaneamente sem conflito.
+ */
 export async function editarPacienteClinica(
   id: string,
   clinicaId: string,
@@ -275,26 +395,57 @@ export async function editarPacienteClinica(
 ) {
   // Edição exige vínculo ATIVO: vínculo encerrado é somente leitura.
   await garantirPacienteVinculado(id, clinicaId);
+  await garantirConvenioDaClinica(input.convenioId, clinicaId);
 
-  const { convenioId: convenioInformado, ...dadosIdentidade } = input;
-  const convenioId = textoOuNull(convenioInformado);
-  await garantirConvenioDaClinica(convenioId, clinicaId);
-
-  // Mesma semântica da edição atual: sexo, datas e convênio são sempre redefinidos.
-  const dados = montarDadosIdentidade(dadosIdentidade);
-  for (const campo of CAMPOS_LIMPOS_NA_EDICAO) {
-    if (dados[campo] === undefined) dados[campo] = null;
+  const data = montarFichaParcial(input);
+  if (Object.keys(data).length > 0) {
+    await prisma.clinicaPaciente.update({ where: chaveVinculo(id, clinicaId), data });
   }
+
+  return buscarPacientePorId(id, clinicaId);
+}
+
+/**
+ * Correção CONTROLADA da identidade global (CPF, sexo, nascimento, e-mail de
+ * identidade). Permitida somente quando o paciente não possui vínculo (de qualquer
+ * situação) com outra clínica: dados globais de um paciente compartilhado não podem
+ * ser alterados por uma clínica (409 `IDENTIDADE_COMPARTILHADA`). A identidade fica
+ * bloqueada durante a verificação, impedindo uma vinculação simultânea.
+ */
+export async function corrigirIdentidadePaciente(
+  id: string,
+  clinicaId: string,
+  input: UpdateIdentidadePacienteInput,
+) {
+  await garantirPacienteVinculado(id, clinicaId);
+
+  const data: Prisma.PacienteUpdateInput = {};
+  if (input.cpf !== undefined) data.cpf = normalizarCpf(input.cpf);
+  if (input.sexo !== undefined) data.sexo = input.sexo;
+  if (input.dataNascimento !== undefined) data.dataNascimento = dataOuNull(input.dataNascimento);
+  if (input.email !== undefined) data.email = input.email;
 
   await prisma
     .$transaction(async (tx) => {
-      await tx.paciente.update({ where: { id }, data: dados });
-      await tx.clinicaPaciente.update({
-        where: chaveVinculo(id, clinicaId),
-        data: { convenioId },
+      await bloquearIdentidade(tx, id);
+
+      const outrasClinicas = await tx.clinicaPaciente.count({
+        where: { pacienteId: id, clinicaId: { not: clinicaId } },
       });
+      if (outrasClinicas > 0) {
+        throw new AppError(
+          "Este paciente também é atendido em outra clínica: os dados de identidade não podem ser alterados por aqui.",
+          409,
+          CODIGOS_ERRO.IDENTIDADE_COMPARTILHADA,
+        );
+      }
+
+      await tx.paciente.update({ where: { id }, data });
     })
-    .catch(conflitoDeCpf);
+    .catch((err: unknown) => {
+      if (isViolacaoUnicidade(err)) throw new AppError("Já existe um paciente cadastrado com este CPF", 409);
+      throw err;
+    });
 
   return buscarPacientePorId(id, clinicaId);
 }
@@ -327,46 +478,13 @@ function garantirQuestionarioRespondivel<T extends { clinicaId: string; ativo: b
   return questionario;
 }
 
-async function buscarTermoAssinado(pacienteId: string): Promise<boolean> {
-  const paciente = await prisma.paciente.findUnique({
-    where: { id: pacienteId },
-    select: { termoAssinado: true },
-  });
-  if (!paciente) throw new AppError("Paciente não encontrado", 404);
-  return paciente.termoAssinado;
-}
-
-/**
- * Rota pública do questionário: informa se o paciente já assinou o termo de
- * compartilhamento do histórico (para exibir ou não a seção de consentimento).
- * Responde apenas ao mesmo par paciente + questionário que pode enviar respostas.
- */
-export async function pegarConsentimentoParaQuestionario(
-  pacienteId: string,
-  questionarioId: string,
-): Promise<{ termoAssinado: boolean }> {
-  const questionario = garantirQuestionarioRespondivel(
-    await prisma.questionario.findUnique({
-      where: { id: questionarioId },
-      select: { clinicaId: true, ativo: true },
-    }),
-  );
-
-  await garantirPacienteVinculado(pacienteId, questionario.clinicaId);
-
-  return { termoAssinado: await buscarTermoAssinado(pacienteId) };
-}
-
 /**
  * Resposta pública de questionário. A clínica da avaliação é a do questionário;
  * o paciente precisa ter vínculo ATIVO com ela; perguntas e notas são validadas
  * contra o próprio questionário e a pontuação é calculada no servidor.
  *
- * Termo de compartilhamento do histórico (consentimento GLOBAL do paciente):
- * - enquanto `termoAssinado = false`, a resposta ao termo é obrigatória (Sim ou Não);
- * - aceite grava `Paciente.termoAssinado = true` na mesma transação da avaliação;
- * - recusa não impede a conclusão e não altera o consentimento;
- * - com o termo já assinado, a resposta é ignorada (não há revogação neste fluxo).
+ * Esta rota NÃO registra nem altera consentimento de compartilhamento: o termo tem
+ * fluxo próprio (`/consentimentos`), com verificação de identidade do paciente.
  */
 export async function criarAvaliacaoPaciente(
   pacienteId: string,
@@ -406,36 +524,22 @@ export async function criarAvaliacaoPaciente(
     respondidas.add(resposta.perguntaId);
   }
 
-  const termoJaAssinado = await buscarTermoAssinado(pacienteId);
-  if (!termoJaAssinado && data.consentimentoCompartilhamento === undefined) {
-    throw new AppError("Responda se autoriza o compartilhamento do seu histórico clínico", 400);
-  }
-  const registrarAceite = !termoJaAssinado && data.consentimentoCompartilhamento === true;
-
   const scoreTotal = data.respostas.reduce((acc, r) => acc + r.nota, 0);
 
-  return prisma.$transaction(async (tx) => {
-    const avaliacao = await tx.avaliacao.create({
-      data: {
-        clinicaId: questionario.clinicaId,
-        pacienteId,
-        questionarioId,
-        scoreTotal,
-        respostas: {
-          create: data.respostas.map((resposta) => ({
-            pacienteId,
-            perguntaId: resposta.perguntaId,
-            nota: resposta.nota,
-          })),
-        },
+  return prisma.avaliacao.create({
+    data: {
+      clinicaId: questionario.clinicaId,
+      pacienteId,
+      questionarioId,
+      scoreTotal,
+      respostas: {
+        create: data.respostas.map((resposta) => ({
+          pacienteId,
+          perguntaId: resposta.perguntaId,
+          nota: resposta.nota,
+        })),
       },
-    });
-
-    if (registrarAceite) {
-      await tx.paciente.update({ where: { id: pacienteId }, data: { termoAssinado: true } });
-    }
-
-    return avaliacao;
+    },
   });
 }
 

@@ -326,22 +326,10 @@ test.describe.serial("Jornada Completa do Usuário (Macro E2E)", () => {
       }
     }
 
-    // Termo de compartilhamento: paciente novo (termoAssinado = false) vê a seção,
-    // sem nenhuma opção pré-selecionada, e precisa responder para finalizar.
-    const termo = page.locator("#termo-compartilhamento");
-    const aceitar = termo.getByLabel("Sim, autorizo o compartilhamento do meu histórico clínico.");
-    const recusar = termo.getByLabel("Não autorizo o compartilhamento do meu histórico clínico.");
-    await expect(termo).toBeVisible();
-    await expect(aceitar).not.toBeChecked();
-    await expect(recusar).not.toBeChecked();
-
-    await page.getByRole("button", { name: "Finalizar Questionário" }).click();
-    await expect(
-      page.getByText("Por favor, informe se autoriza ou não o compartilhamento do seu histórico clínico."),
-    ).toBeVisible();
-
-    // A recusa é uma resposta válida e não bloqueia a conclusão.
-    await recusar.check();
+    // O questionário não coleta consentimento de compartilhamento (fluxo próprio, com
+    // verificação de identidade do paciente).
+    await expect(page.locator("#termo-compartilhamento")).toHaveCount(0);
+    await expect(page.getByText("compartilhamento do seu histórico", { exact: false })).toHaveCount(0);
 
     await page.getByRole("button", { name: "Finalizar Questionário" }).click();
 

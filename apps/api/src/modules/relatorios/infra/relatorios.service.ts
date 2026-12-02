@@ -1,4 +1,5 @@
 import { prisma } from '@/shared/providers/prisma';
+import { fichaDoPaciente, pacienteNaClinica } from '@/modules/vinculos/infra/vinculos.service';
 
 export async function gerarRelatorioAgendamentos(
   clinicaId: string,
@@ -27,14 +28,16 @@ export async function gerarRelatorioAgendamentos(
   if (status) where.status = status;
   if (convenioId) where.convenioId = convenioId;
 
-  const agendamentos = await prisma.agendamento.findMany({
+  const registros = await prisma.agendamento.findMany({
     where,
     include: {
-      paciente: { select: { id: true, nome: true, telefone: true } },
+      paciente: pacienteNaClinica(clinicaId, { nome: true, telefone: true }),
       convenio: { select: { id: true, nome: true } },
     },
     orderBy: { dataHora: 'asc' },
   });
+  // Nome e telefone do paciente vêm da ficha DESTA clínica.
+  const agendamentos = registros.map((a) => ({ ...a, paciente: fichaDoPaciente(a.paciente) }));
 
   const totalRealizados = agendamentos.filter((a) => a.status === 'REALIZADO').length;
   const totalCancelados = agendamentos.filter(

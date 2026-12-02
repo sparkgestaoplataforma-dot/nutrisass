@@ -2,9 +2,8 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import type { AuthTokens, ClinicaDisponivel, LoginInput } from '@nutricao/shared';
 import * as authService from '@/services/auth';
-import { getMe } from '@/services/clinica';
 import { useAuthStore } from '@/stores/authStore';
-import { descartarDadosDaClinica } from '@/utils/sessao';
+import { descartarDadosDaClinica, selecionarClinicaComContexto } from '@/utils/sessao';
 
 /** Login → sempre segue para a seleção de clínica, mesmo com uma única clínica. */
 export function useLogin() {
@@ -23,24 +22,37 @@ export function useLogin() {
   });
 }
 
-/** Entra na clínica escolhida: tokens da clínica + contexto devolvido pela API. */
+/**
+ * Entra na clínica escolhida de forma ATÔMICA: os tokens da nova clínica só são
+ * gravados junto com o contexto carregado com eles. Se o contexto não puder ser
+ * carregado depois que a API já trocou a sessão, a sessão continua autenticada SEM
+ * clínica (tela de seleção) — nunca com tokens de uma clínica e usuário de outra.
+ */
 export function useSelecionarClinica() {
-  const setTokens = useAuthStore((s) => s.setTokens);
-  const entrarNaClinica = useAuthStore((s) => s.entrarNaClinica);
+  const definirContextoDaClinica = useAuthStore((s) => s.definirContextoDaClinica);
+  const voltarParaSelecao = useAuthStore((s) => s.voltarParaSelecao);
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
   return useMutation({
     mutationFn: async (clinica: ClinicaDisponivel) => {
-      const tokens = await authService.selecionarClinica(clinica.clinicaId);
-      setTokens(tokens.accessToken, tokens.refreshToken);
-      const contexto = await getMe();
-      return { contexto, clinica };
+      const resultado = await selecionarClinicaComContexto(clinica.clinicaId, {
+        selecionarClinica: authService.selecionarClinica,
+        buscarContexto: authService.buscarContextoComToken,
+      });
+      if (!resultado.ok) {
+        if (resultado.tokens) {
+          voltarParaSelecao(resultado.tokens);
+          descartarDadosDaClinica(queryClient);
+        }
+        throw resultado.erro;
+      }
+      return { ...resultado, clinica };
     },
-    onSuccess: ({ contexto, clinica }) => {
+    onSuccess: ({ tokens, contexto, clinica }) => {
       // Dados de outra clínica (inclusive a seleção anterior) nunca são reaproveitados.
       descartarDadosDaClinica(queryClient);
-      entrarNaClinica(contexto, clinica.nome);
+      definirContextoDaClinica(tokens, contexto, clinica.nome);
       navigate('/dashboard', { replace: true });
     },
   });

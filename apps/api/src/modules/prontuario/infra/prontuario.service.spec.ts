@@ -14,21 +14,18 @@ const consultaVinculo = {
 
 /**
  * Simula o vínculo `ClinicaPaciente` do paciente com a clínica da sessão (null = sem
- * vínculo). Por padrão o paciente não consentiu o compartilhamento do histórico.
+ * vínculo). Por padrão o paciente não aceitou o termo de compartilhamento.
  */
 function vinculoPaciente(status: 'ATIVO' | 'INATIVO' | null) {
   prismaMock.clinicaPaciente.findUnique.mockResolvedValue(
     status ? ({ status } as never) : null,
   );
-  prismaMock.clinicaPaciente.findMany.mockResolvedValue([]);
+  prismaMock.assinaturaTermo.findFirst.mockResolvedValue(null);
 }
 
-/** Paciente consentiu: vínculos ATIVOS com a clínica da sessão e com outra clínica. */
+/** O paciente aceitou o termo de compartilhamento solicitado pela clínica da sessão. */
 function pacienteComConsentimento() {
-  prismaMock.clinicaPaciente.findMany.mockResolvedValue([
-    { clinicaId, status: 'ATIVO' },
-    { clinicaId: 'outra-clinica', status: 'ATIVO' },
-  ] as never);
+  prismaMock.assinaturaTermo.findFirst.mockResolvedValue({ id: 'aceite' } as never);
 }
 
 const incluirResponsavelEOrigem = {
@@ -68,7 +65,7 @@ describe('Prontuario Service', () => {
       });
     });
 
-    it('listarEvolucoesPaciente com consentimento do paciente inclui as evoluções das outras clínicas vinculadas', async () => {
+    it('listarEvolucoesPaciente com aceite do termo inclui TODO o histórico do paciente (qualquer clínica de origem)', async () => {
       vinculoPaciente('ATIVO');
       pacienteComConsentimento();
       prismaMock.evolucaoClinica.findMany.mockResolvedValue([]);
@@ -76,7 +73,7 @@ describe('Prontuario Service', () => {
       await prontuarioService.listarEvolucoesPaciente(pacienteId, clinicaId);
 
       expect(prismaMock.evolucaoClinica.findMany).toHaveBeenCalledWith({
-        where: { pacienteId, clinicaId: { in: [clinicaId, 'outra-clinica'] } },
+        where: { pacienteId },
         include: incluirResponsavelEOrigem,
         orderBy: { criadoEm: 'desc' },
       });

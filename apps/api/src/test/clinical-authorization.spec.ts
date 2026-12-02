@@ -17,10 +17,12 @@ import { agendaRoutes } from "@/modules/agenda/infra/agenda.routes";
 import { relatoriosRoutes } from "@/modules/relatorios/infra/relatorios.routes";
 import { dashboardRoutes } from "@/modules/dashboard/infra/dashboard.routes";
 
-// Evita conexão real com o Redis: nenhum token está na blacklist.
+// Evita conexão real com o Redis. `sessoes` simula o refresh token VIGENTE de cada
+// sessão: o authMiddleware só aceita access tokens do contexto (`ctx`) registrado.
+const { sessoes } = vi.hoisted(() => ({ sessoes: new Map<string, string>() }));
 vi.mock("@/shared/providers/redis", () => ({
   redis: null,
-  redisGet: vi.fn().mockResolvedValue(null),
+  redisGet: vi.fn(async (key: string) => sessoes.get(key) ?? null),
   redisSet: vi.fn(),
   redisDel: vi.fn(),
   redisLPush: vi.fn(),
@@ -81,6 +83,7 @@ const vinculosUsuarios = new Map<
 >();
 
 beforeEach(() => {
+  sessoes.clear();
   vinculosUsuarios.clear();
   prismaMock.clinicaUsuario.findUnique.mockImplementation((async (args: {
     where: { clinicaId_usuarioId: { clinicaId: string; usuarioId: string } };
@@ -118,20 +121,37 @@ beforeEach(() => {
     const status = pacienteId === PACIENTE_ID ? vinculosPacientes.get(clinicaId) : undefined;
     return status ? { status } : null;
   }) as never);
-  // Por padrão o paciente NÃO assinou o termo de compartilhamento: a consulta de
-  // vínculos com consentimento (`paciente.termoAssinado = true`) não devolve nada.
-  prismaMock.clinicaPaciente.findMany.mockResolvedValue([]);
+  // Por padrão NENHUMA clínica tem aceite do termo de compartilhamento.
+  aceitesCompartilhamento.clear();
+  prismaMock.assinaturaTermo.findFirst.mockImplementation(buscarAceite as never);
 });
 
-/** Paciente assinou (ou não) o termo: simula a consulta filtrada por `termoAssinado`. */
-function consentimentoDoPaciente(assinado: boolean) {
-  prismaMock.clinicaPaciente.findMany.mockImplementation((async (args: {
-    where?: { pacienteId?: string; paciente?: { termoAssinado?: boolean } };
-  }) => {
-    const exigeConsentimento = args?.where?.paciente?.termoAssinado === true;
-    if (args?.where?.pacienteId !== PACIENTE_ID || (exigeConsentimento && !assinado)) return [];
-    return [...vinculosPacientes].map(([clinicaId, status]) => ({ clinicaId, status }));
-  }) as never);
+/**
+ * Aceites do termo de compartilhamento do PACIENTE_ID, por clínica solicitante.
+ * A simulação honra os filtros da consulta (paciente, clínica solicitante, status e
+ * `revogadoEm`): um aceite revogado não autoriza mais nada.
+ */
+const aceitesCompartilhamento = new Map<string, { status: "ACEITO" | "REVOGADO"; revogadoEm: Date | null }>();
+
+async function buscarAceite(args: {
+  where?: { pacienteId?: string; clinicaSolicitanteId?: string; status?: string; revogadoEm?: null };
+}) {
+  const where = args?.where;
+  const aceite = where?.clinicaSolicitanteId ? aceitesCompartilhamento.get(where.clinicaSolicitanteId) : undefined;
+  if (where?.pacienteId !== PACIENTE_ID || !aceite) return null;
+  if (where.status !== undefined && where.status !== aceite.status) return null;
+  if (where.revogadoEm === null && aceite.revogadoEm !== null) return null;
+  return { id: "aceite" };
+}
+
+/** O paciente aceitou o termo solicitado por cada clínica informada. */
+function autorizarCompartilhamento(...clinicas: string[]) {
+  for (const clinicaId of clinicas) aceitesCompartilhamento.set(clinicaId, { status: "ACEITO", revogadoEm: null });
+}
+
+/** O paciente revogou o aceite concedido à clínica (o registro do aceite é preservado). */
+function revogarCompartilhamento(clinicaId: string) {
+  aceitesCompartilhamento.set(clinicaId, { status: "REVOGADO", revogadoEm: new Date() });
 }
 
 function registrarVinculo(
@@ -144,11 +164,15 @@ function registrarVinculo(
   vinculosUsuarios.set(`${userId}:${clinicaId}`, { perfil, tipoClinica, status });
 }
 
-function accessTokenPara(userId: string, clinicaId: string, extras: Record<string, unknown> = {}) {
-  return jwt.sign(
-    { ...extras, typ: "access", userId, clinicaId, sid: randomUUID() },
-    env.JWT_SECRET,
+/** Access token de uma sessão ABERTA: registra o refresh vigente com o mesmo `ctx`. */
+function accessTokenPara(userId: string, clinicaId: string | null, extras: Record<string, unknown> = {}) {
+  const sid = randomUUID();
+  const ctx = randomUUID();
+  sessoes.set(
+    `refresh:${userId}:${sid}`,
+    jwt.sign({ typ: "refresh", userId, clinicaId, sid, ctx }, env.JWT_SECRET),
   );
+  return jwt.sign({ ...extras, typ: "access", userId, clinicaId, sid, ctx }, env.JWT_SECRET);
 }
 
 /** Token de sessão na clínica informada para um usuário com vínculo ATIVO e o perfil dado. */
@@ -557,7 +581,7 @@ describe("autorização clínica (HTTP)", () => {
 
     it("retorna 403 CLINICA_NAO_SELECIONADA para sessão autenticada sem clínica e não toca o banco", async () => {
       endpoint.arrange();
-      const semClinica = jwt.sign({ typ: "access", userId: USER_ID, clinicaId: null, sid: randomUUID() }, env.JWT_SECRET);
+      const semClinica = accessTokenPara(USER_ID, null);
       const res = await request(semClinica);
       expect(res.status).toBe(403);
       expect(res.body).toMatchObject({ success: false, codigo: "CLINICA_NAO_SELECIONADA" });
@@ -667,7 +691,7 @@ describe("autorização clínica (HTTP)", () => {
     });
   });
 
-  describe("compartilhamento do histórico com consentimento do paciente (termoAssinado)", () => {
+  describe("compartilhamento do histórico: aceite do termo solicitado por cada clínica", () => {
     const OUTRO_PACIENTE_ID = "99999999-9999-4999-8999-999999999999";
     const CLINICA_C = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
     const baseRegistro = { questionario: { regras: [] }, scoreTotal: 0 };
@@ -720,38 +744,67 @@ describe("autorização clínica (HTTP)", () => {
     }
 
     // Cenário 1
-    it.each(listagens(PACIENTE_ID))("1. $nome: sem consentimento, B não consulta o histórico de A", async (listagem) => {
-      consentimentoDoPaciente(false);
+    it.each(listagens(PACIENTE_ID))("1. $nome: sem aceite, B não consulta o histórico de A (o vínculo sozinho não basta)", async (listagem) => {
       const res = await listarComo(CLINICA_B, listagem);
       expect(res.status).toBe(200);
       expect(listagem.ids(res.body as never)).toEqual(["registro-da-b"]);
     });
 
-    // Cenário 2 (o consentimento é global: vale para B ler A e para A ler B)
-    it.each(listagens(PACIENTE_ID))("2. $nome: com consentimento, B consulta o histórico de A (e A o de B)", async (listagem) => {
-      consentimentoDoPaciente(true);
+    // Cenário 2: o aceite autoriza SOMENTE a clínica solicitante, e para TODO o histórico.
+    it.each(listagens(PACIENTE_ID))(
+      "2. $nome: com aceite do termo solicitado por B, B consulta todo o histórico (inclusive o de A)",
+      async (listagem) => {
+        autorizarCompartilhamento(CLINICA_B);
 
-      const naB = await listarComo(CLINICA_B, listagem);
-      expect(naB.status).toBe(200);
-      expect(listagem.ids(naB.body as never)).toEqual(["registro-da-a", "registro-da-b"]);
-      // Cada registro mantém a clínica de origem (proprietária).
-      expect(listagem.modelo().mock.calls.at(-1)[0].where).toMatchObject({
-        pacienteId: PACIENTE_ID,
-        clinicaId: { in: [CLINICA_A, CLINICA_B] },
-      });
+        const naB = await listarComo(CLINICA_B, listagem);
+        expect(naB.status).toBe(200);
+        expect(listagem.ids(naB.body as never)).toEqual(["registro-da-a", "registro-da-b"]);
+        // Filtro só pelo paciente: cada registro mantém a clínica de origem (proprietária).
+        const filtro = listagem.modelo().mock.calls.at(-1)[0].where;
+        expect(filtro).toMatchObject({ pacienteId: PACIENTE_ID });
+        expect(filtro).not.toHaveProperty("clinicaId");
+        // A autorização consultada é a do paciente para a clínica da SESSÃO.
+        expect(db.assinaturaTermo.findFirst.mock.calls.at(-1)[0].where).toMatchObject({
+          pacienteId: PACIENTE_ID,
+          clinicaSolicitanteId: CLINICA_B,
+          status: "ACEITO",
+          revogadoEm: null,
+        });
+      },
+    );
 
-      const naA = await listarComo(CLINICA_A, listagem);
-      expect(listagem.ids(naA.body as never)).toEqual(["registro-da-a", "registro-da-b"]);
-    });
+    it.each(listagens(PACIENTE_ID))(
+      "2. $nome: o aceite concedido a B não autoriza A (A continua vendo só o próprio histórico)",
+      async (listagem) => {
+        autorizarCompartilhamento(CLINICA_B);
+        const naA = await listarComo(CLINICA_A, listagem);
+        expect(naA.status).toBe(200);
+        expect(listagem.ids(naA.body as never)).toEqual(["registro-da-a"]);
+      },
+    );
+
+    it.each(listagens(PACIENTE_ID))(
+      "revogação: depois que o paciente revoga, B deixa de consultar o histórico de A imediatamente",
+      async (listagem) => {
+        autorizarCompartilhamento(CLINICA_B);
+        const antes = await listarComo(CLINICA_B, listagem);
+        expect(listagem.ids(antes.body as never)).toEqual(["registro-da-a", "registro-da-b"]);
+
+        revogarCompartilhamento(CLINICA_B);
+        const depois = await listarComo(CLINICA_B, listagem);
+        expect(depois.status).toBe(200);
+        expect(listagem.ids(depois.body as never)).toEqual(["registro-da-b"]);
+      },
+    );
 
     const escritas = clinicalEndpoints.filter((e) => e.kind !== "list" && e.kind !== "create" && e.method !== "GET");
 
     // Cenários 3 e 4
     it.each(escritas.map((e) => [e.name, e] as const))(
-      "3/4. %s: com consentimento, B não edita nem exclui registro originado em A (404)",
+      "3/4. %s: com aceite, B não edita nem exclui registro originado em A (404)",
       async (_nome, endpoint) => {
         endpoint.arrange();
-        consentimentoDoPaciente(true);
+        autorizarCompartilhamento(CLINICA_B);
 
         const res = await call(endpoint.method, endpoint.path, tokenFor("NUTRICIONISTA", "CLINICA", CLINICA_B), endpoint.body);
 
@@ -762,10 +815,10 @@ describe("autorização clínica (HTTP)", () => {
 
     // Cenário 5
     it.each(escritas.map((e) => [e.name, e] as const))(
-      "5. %s: com consentimento, A continua manipulando os próprios registros",
+      "5. %s: com aceite, A continua manipulando os próprios registros",
       async (_nome, endpoint) => {
         endpoint.arrange();
-        consentimentoDoPaciente(true);
+        autorizarCompartilhamento(CLINICA_A, CLINICA_B);
 
         const res = await call(endpoint.method, endpoint.path, tokenFor("NUTRICIONISTA", "CLINICA", CLINICA_A), endpoint.body);
 
@@ -776,9 +829,9 @@ describe("autorização clínica (HTTP)", () => {
 
     // Cenário 6
     it.each(listagens(PACIENTE_ID))(
-      "6. $nome: com consentimento, clínica sem vínculo com o paciente não consulta nada (404)",
+      "6. $nome: com aceite, clínica sem vínculo com o paciente não consulta nada (404)",
       async (listagem) => {
-        consentimentoDoPaciente(true);
+        autorizarCompartilhamento(CLINICA_C);
         const res = await listarComo(CLINICA_C, listagem);
         expect(res.status).toBe(404);
         expect(listagem.modelo()).not.toHaveBeenCalled();
@@ -786,9 +839,9 @@ describe("autorização clínica (HTTP)", () => {
     );
 
     it.each(listagens(PACIENTE_ID))(
-      "6. $nome: com consentimento, clínica com vínculo ENCERRADO lê apenas o próprio histórico",
+      "6. $nome: com aceite, clínica com vínculo ENCERRADO lê apenas o próprio histórico",
       async (listagem) => {
-        consentimentoDoPaciente(true);
+        autorizarCompartilhamento(CLINICA_B);
         vincularPaciente(CLINICA_B, "INATIVO");
         const res = await listarComo(CLINICA_B, listagem);
         expect(res.status).toBe(200);
@@ -800,7 +853,7 @@ describe("autorização clínica (HTTP)", () => {
     it.each(listagens(OUTRO_PACIENTE_ID))(
       "7. $nome: pacienteId de paciente sem vínculo com a clínica responde 404",
       async (listagem) => {
-        consentimentoDoPaciente(true);
+        autorizarCompartilhamento(CLINICA_B);
         const res = await listarComo(CLINICA_B, listagem);
         expect(res.status).toBe(404);
         expect(listagem.modelo()).not.toHaveBeenCalled();
@@ -819,30 +872,39 @@ describe("autorização clínica (HTTP)", () => {
 
       beforeEach(() => bancoPorId(leitura.modelo()));
 
-      it("2. com consentimento e o paciente informado, B lê o registro originado em A", async () => {
-        consentimentoDoPaciente(true);
+      it("2. com aceite e o paciente informado, B lê o registro originado em A", async () => {
+        autorizarCompartilhamento(CLINICA_B);
         const res = await comoB("registro-da-a", `?pacienteId=${PACIENTE_ID}`);
         expect(res.status).toBe(200);
         expect(res.body.data).toMatchObject({ id: "registro-da-a", clinicaId: CLINICA_A });
       });
 
-      it("1. sem consentimento, o registro de A continua inacessível para B (404)", async () => {
-        consentimentoDoPaciente(false);
+      it("1. sem aceite, o registro de A continua inacessível para B (404)", async () => {
+        expect((await comoB("registro-da-a", `?pacienteId=${PACIENTE_ID}`)).status).toBe(404);
+      });
+
+      it("revogado o aceite, o registro de A volta a ser inacessível para B (404)", async () => {
+        revogarCompartilhamento(CLINICA_B);
+        expect((await comoB("registro-da-a", `?pacienteId=${PACIENTE_ID}`)).status).toBe(404);
+      });
+
+      it("o aceite concedido a A não permite que B leia o registro de A (404)", async () => {
+        autorizarCompartilhamento(CLINICA_A);
         expect((await comoB("registro-da-a", `?pacienteId=${PACIENTE_ID}`)).status).toBe(404);
       });
 
       it("sem informar o paciente, a leitura por id fica restrita à própria clínica (404)", async () => {
-        consentimentoDoPaciente(true);
+        autorizarCompartilhamento(CLINICA_B);
         expect((await comoB("registro-da-a", "")).status).toBe(404);
       });
 
-      it("7. registro de outro paciente com o pacienteId de um paciente que consentiu: 404", async () => {
-        consentimentoDoPaciente(true);
+      it("7. registro de outro paciente com o pacienteId de um paciente que autorizou: 404", async () => {
+        autorizarCompartilhamento(CLINICA_B);
         expect((await comoB("registro-outro-paciente", `?pacienteId=${PACIENTE_ID}`)).status).toBe(404);
       });
 
       it("7. pacienteId de paciente sem vínculo com a clínica: 404 sem consultar o registro", async () => {
-        consentimentoDoPaciente(true);
+        autorizarCompartilhamento(CLINICA_B);
         expect((await comoB("registro-outro-paciente", `?pacienteId=${OUTRO_PACIENTE_ID}`)).status).toBe(404);
         expect(leitura.modelo()).not.toHaveBeenCalled();
       });
@@ -912,20 +974,23 @@ describe("autorização clínica (HTTP)", () => {
       expect(negado.status).toBe(403);
     });
 
-    it("vínculo INATIVO não autoriza, mesmo com token válido (401, sem tocar os dados)", async () => {
+    it("vínculo INATIVO não autoriza, mesmo com token válido (403 VINCULO_INATIVO, sem tocar os dados)", async () => {
       endpoint.arrange();
       registrarVinculo(USER_ID, CLINICA_A, "ADMIN", "CLINICA", "INATIVO");
 
       const res = await request(accessTokenPara(USER_ID, CLINICA_A));
 
-      expect(res.status).toBe(401);
+      // A sessão continua autenticada (não é 401): o cliente volta à seleção de clínica.
+      expect(res.status).toBe(403);
+      expect(res.body).toMatchObject({ success: false, codigo: "VINCULO_INATIVO" });
       endpoint.dbCalls().forEach((fn) => expect(fn).not.toHaveBeenCalled());
     });
 
-    it("usuário sem vínculo com a clínica do token recebe 401", async () => {
+    it("usuário sem vínculo com a clínica do token recebe 403 VINCULO_INATIVO", async () => {
       endpoint.arrange();
       const res = await request(accessTokenPara(USER_ID, CLINICA_B));
-      expect(res.status).toBe(401);
+      expect(res.status).toBe(403);
+      expect(res.body.codigo).toBe("VINCULO_INATIVO");
       endpoint.dbCalls().forEach((fn) => expect(fn).not.toHaveBeenCalled());
     });
 
@@ -938,6 +1003,26 @@ describe("autorização clínica (HTTP)", () => {
       );
 
       expect(res.status).toBe(403);
+      endpoint.dbCalls().forEach((fn) => expect(fn).not.toHaveBeenCalled());
+    });
+
+    it("token de sessão encerrada (logout) é recusado com 401", async () => {
+      endpoint.arrange();
+      const token = tokenFor("ADMIN");
+      sessoes.clear();
+
+      expect((await request(token)).status).toBe(401);
+      endpoint.dbCalls().forEach((fn) => expect(fn).not.toHaveBeenCalled());
+    });
+
+    it("token de contexto anterior (troca de clínica na mesma sessão) é recusado com 401", async () => {
+      endpoint.arrange();
+      const token = tokenFor("ADMIN");
+      const [chave] = [...sessoes.keys()];
+      // Troca de clínica: novo refresh registrado na mesma sessão, com outro `ctx`.
+      sessoes.set(chave, jwt.sign({ typ: "refresh", userId: USER_ID, clinicaId: CLINICA_B, sid: "x", ctx: randomUUID() }, env.JWT_SECRET));
+
+      expect((await request(token)).status).toBe(401);
       endpoint.dbCalls().forEach((fn) => expect(fn).not.toHaveBeenCalled());
     });
 
@@ -999,12 +1084,16 @@ describe("autorização clínica (HTTP)", () => {
     describe.each<Perfil>(["ADMIN", "SECRETARIA"])("%s", (perfil) => {
       const token = () => tokenFor(perfil, "CLINICA");
 
+      // Vínculo com a ficha DESTA clínica + identidade global (CPF, sexo, nascimento).
       const cadastroNaClinica = {
         status: "ATIVO",
+        nome: "Ana",
         convenioId: null,
         convenio: null,
-        paciente: { id: PACIENTE_ID, nome: "Ana", agendamentos: [] },
+        paciente: { id: PACIENTE_ID, cpf: "12345678909", sexo: null, dataNascimento: null, agendamentos: [] },
       };
+      const comTransacao = () =>
+        db.$transaction.mockImplementation(async (callback: (tx: typeof prismaMock) => unknown) => callback(prismaMock));
 
       it("GET /pacientes lista somente pacientes com vínculo ATIVO na clínica do token", async () => {
         mockValue(db.clinicaPaciente.findMany, []);
@@ -1024,8 +1113,10 @@ describe("autorização clínica (HTTP)", () => {
         expect(res.status).toBe(200);
         const { where, select } = db.clinicaPaciente.findUnique.mock.calls[0][0];
         expect(where).toEqual({ clinicaId_pacienteId: { clinicaId: CLINICA_A, pacienteId: PACIENTE_ID } });
-        expect(Object.keys(select.paciente.include)).toEqual(["agendamentos"]);
-        expect(select.paciente.include.agendamentos.where).toEqual({ clinicaId: CLINICA_A });
+        // Da identidade global vêm apenas CPF, sexo e nascimento; o resto é a ficha da clínica.
+        expect(Object.keys(select.paciente.select).sort()).toEqual(["agendamentos", "cpf", "dataNascimento", "id", "sexo"]);
+        expect(select.paciente.select.agendamentos.where).toEqual({ clinicaId: CLINICA_A });
+        expect(res.body.data).toMatchObject({ id: PACIENTE_ID, nome: "Ana", cpf: "12345678909" });
         for (const relacaoClinica of [
           "evolucoes",
           "medidas",
@@ -1050,7 +1141,14 @@ describe("autorização clínica (HTTP)", () => {
         expect(res.status).toBe(201);
         const { data } = db.paciente.create.mock.calls[0][0];
         expect(data.cpf).toBe("12345678909");
-        expect(data.vinculos.create).toEqual({ clinicaId: CLINICA_A, convenioId: null, status: "ATIVO" });
+        // A ficha cadastral desta clínica nasce no vínculo.
+        expect(data.vinculos.create).toMatchObject({
+          clinicaId: CLINICA_A,
+          convenioId: null,
+          status: "ATIVO",
+          nome: "Maria Souza",
+          whatsapp: "11999998888",
+        });
       });
 
       it("POST /pacientes com CPF de dígito verificador inválido retorna 422 sem gravar", async () => {
@@ -1064,39 +1162,81 @@ describe("autorização clínica (HTTP)", () => {
         expect(db.clinicaPaciente.create).not.toHaveBeenCalled();
       });
 
-      it("POST /pacientes com CPF já cadastrado em outra clínica vincula sem duplicar a identidade (transparente para a tela)", async () => {
+      it("POST /pacientes com CPF já cadastrado responde 409 PACIENTE_CPF_CADASTRADO sem vincular nem alterar nada", async () => {
         mockValue(db.paciente.findUnique, { id: PACIENTE_ID });
-        db.clinicaPaciente.findUnique
-          .mockResolvedValueOnce(null)
-          .mockResolvedValueOnce(cadastroNaClinica);
         const res = await call("POST", "/api/pacientes", token(), {
           nome: "Maria Souza",
           cpf: "12345678909",
           whatsapp: "11999998888",
         });
-        expect(res.status).toBe(201);
-        expect(res.body.data.id).toBe(PACIENTE_ID);
+        expect(res.status).toBe(409);
+        expect(res.body.codigo).toBe("PACIENTE_CPF_CADASTRADO");
         expect(db.paciente.create).not.toHaveBeenCalled();
         expect(db.paciente.update).not.toHaveBeenCalled();
-        expect(db.clinicaPaciente.create).toHaveBeenCalledWith({
-          data: { clinicaId: CLINICA_A, pacienteId: PACIENTE_ID, convenioId: null, status: "ATIVO" },
+        expect(db.clinicaPaciente.create).not.toHaveBeenCalled();
+      });
+
+      it("POST /pacientes/verificar-cpf devolve SOMENTE a situação, sem dados da identidade", async () => {
+        mockValue(db.paciente.findUnique, { id: PACIENTE_ID });
+        db.clinicaPaciente.findUnique.mockResolvedValueOnce(null);
+        const res = await call("POST", "/api/pacientes/verificar-cpf", token(), { cpf: "123.456.789-09" });
+        expect(res.status).toBe(200);
+        expect(res.body.data).toEqual({ situacao: "CADASTRADO" });
+        expect(db.paciente.findUnique.mock.calls[0][0]).toEqual({ where: { cpf: "12345678909" }, select: { id: true } });
+      });
+
+      it("POST /pacientes/verificar-cpf com CPF inválido responde 422 sem consultar", async () => {
+        const res = await call("POST", "/api/pacientes/verificar-cpf", token(), { cpf: "123.456.789-01" });
+        expect(res.status).toBe(422);
+        expect(db.paciente.findUnique).not.toHaveBeenCalled();
+      });
+
+      it("POST /pacientes/vincular cria a ficha DESTA clínica e a solicitação de consentimento, sem tocar a identidade", async () => {
+        comTransacao();
+        mockValue(db.paciente.findUnique, { id: PACIENTE_ID, email: null });
+        db.clinicaPaciente.findUnique.mockResolvedValueOnce(null).mockResolvedValueOnce(cadastroNaClinica);
+        mockValue(db.clinicaPaciente.count, 1);
+        mockValue(db.termo.findFirst, { id: "termo-v1", versao: 1, conteudo: "Texto do termo" });
+        mockValue(db.assinaturaTermo.create, { id: "assinatura-1" });
+        mockValue(db.clinica.findUnique, { nome: "Clínica A" });
+
+        const res = await call("POST", "/api/pacientes/vincular", token(), {
+          cpf: "123.456.789-09",
+          nome: "Maria (ficha A)",
+          whatsapp: "11999998888",
+          // Campos globais manipulados no payload: descartados.
+          sexo: "MASCULINO",
+          dataNascimento: "2000-01-01",
+        });
+
+        expect(res.status).toBe(201);
+        expect(res.body.data.consentimento).toEqual({ situacao: "SOLICITADO", emailEnviado: false });
+        const { data } = db.clinicaPaciente.create.mock.calls[0][0];
+        expect(data).toMatchObject({ clinicaId: CLINICA_A, pacienteId: PACIENTE_ID, nome: "Maria (ficha A)", status: "ATIVO" });
+        expect(data).not.toHaveProperty("sexo");
+        expect(data).not.toHaveProperty("dataNascimento");
+        expect(db.paciente.update).not.toHaveBeenCalled();
+        expect(db.assinaturaTermo.create.mock.calls[0][0].data).toMatchObject({
+          pacienteId: PACIENTE_ID,
+          clinicaSolicitanteId: CLINICA_A,
+          status: "PENDENTE",
+          versaoTermo: 1,
         });
       });
 
-      it("PUT /pacientes/:id retorna 200", async () => {
+      it("PUT /pacientes/:id altera SOMENTE a ficha desta clínica, parcialmente, e ignora CPF/sexo/nascimento", async () => {
         mockValue(db.clinicaPaciente.findUnique, cadastroNaClinica);
-        db.$transaction.mockImplementation(async (callback: (tx: typeof prismaMock) => unknown) => callback(prismaMock));
-        mockValue(db.paciente.update, { id: PACIENTE_ID });
-        const res = await call("PUT", `/api/pacientes/${PACIENTE_ID}`, token(), { nome: "Maria S." });
-        expect(res.status).toBe(200);
-        // Mesma semântica da edição atual (sexo/datas ausentes são limpos); convênio no vínculo.
-        expect(db.paciente.update).toHaveBeenCalledWith({
-          where: { id: PACIENTE_ID },
-          data: { nome: "Maria S.", sexo: null, dataNascimento: null, validadeCarteira: null },
+        const res = await call("PUT", `/api/pacientes/${PACIENTE_ID}`, token(), {
+          nome: "Maria S.",
+          cpf: "111.111.111-11",
+          sexo: "MASCULINO",
+          dataNascimento: "2000-01-01",
         });
+        expect(res.status).toBe(200);
+        expect(db.paciente.update).not.toHaveBeenCalled();
         expect(db.clinicaPaciente.update).toHaveBeenCalledWith({
           where: { clinicaId_pacienteId: { clinicaId: CLINICA_A, pacienteId: PACIENTE_ID } },
-          data: { convenioId: null },
+          data: { nome: "Maria S." },
         });
       });
 
@@ -1122,7 +1262,10 @@ describe("autorização clínica (HTTP)", () => {
         expect(res.status).toBe(200);
         const { include } = db.agendamento.findMany.mock.calls[0][0];
         expect(Object.keys(include).sort()).toEqual(["convenio", "nutricionista", "paciente"]);
-        expect(Object.keys(include.paciente.select).sort()).toEqual(["email", "id", "nome", "telefone"]);
+        // Dados cadastrais vêm da ficha desta clínica (vínculo), nunca de Paciente.
+        expect(Object.keys(include.paciente.select).sort()).toEqual(["id", "vinculos"]);
+        expect(include.paciente.select.vinculos.where).toEqual({ clinicaId: CLINICA_A });
+        expect(Object.keys(include.paciente.select.vinculos.select).sort()).toEqual(["email", "nome", "telefone"]);
       });
 
       it("GET /agendamentos/:id/guia-tiss retorna 200 sem relações clínicas", async () => {
@@ -1140,8 +1283,9 @@ describe("autorização clínica (HTTP)", () => {
         expect(res.status).toBe(200);
         const { include } = db.agendamento.findFirst.mock.calls[0][0];
         expect(Object.keys(include).sort()).toEqual(["clinica", "convenio", "criadoPor", "nutricionista", "paciente"]);
-        // Paciente sem relações clínicas; o convênio do paciente vem do vínculo com ESTA clínica.
-        expect(include.paciente).toBe(true);
+        // Paciente sem relações clínicas: da identidade só CPF, sexo e nascimento; ficha e
+        // convênio vêm do vínculo com ESTA clínica.
+        expect(include.paciente).toEqual({ select: { id: true, cpf: true, sexo: true, dataNascimento: true } });
         expect(db.clinicaPaciente.findUnique.mock.calls[0][0].where).toEqual({
           clinicaId_pacienteId: { clinicaId: CLINICA_A, pacienteId: PACIENTE_ID },
         });
@@ -1154,7 +1298,8 @@ describe("autorização clínica (HTTP)", () => {
         expect(res.status).toBe(200);
         const { include } = db.agendamento.findMany.mock.calls[0][0];
         expect(Object.keys(include).sort()).toEqual(["convenio", "paciente"]);
-        expect(Object.keys(include.paciente.select).sort()).toEqual(["id", "nome", "telefone"]);
+        expect(Object.keys(include.paciente.select).sort()).toEqual(["id", "vinculos"]);
+        expect(include.paciente.select.vinculos.where).toEqual({ clinicaId: CLINICA_A });
       });
 
       it("GET /dashboard retorna 200", async () => {
@@ -1184,25 +1329,17 @@ describe("autorização clínica (HTTP)", () => {
       labelEscolha: [{ nota: 0 }, { nota: 1 }, { nota: 2 }],
       modulos: [{ perguntas: [{ id: PERGUNTA_ID }] }],
     };
-    const responder = (respostas: unknown, consentimentoCompartilhamento?: boolean) =>
+    const responder = (respostas: unknown, extras: Record<string, unknown> = {}) =>
       call(
         "POST",
         `/api/pacientes/${PACIENTE_ID}/questionarios/${QUESTIONARIO_ID}/avaliacoes`,
         undefined,
-        { respostas, consentimentoCompartilhamento },
+        { respostas, ...extras },
       );
-
-    beforeEach(() => {
-      db.$transaction.mockImplementation(async (fn: (tx: typeof prismaMock) => unknown) => fn(prismaMock));
-    });
-
-    /** Consentimento global do paciente (`Paciente.termoAssinado`). */
-    const termoAssinado = (assinado: boolean) => mockValue(db.paciente.findUnique, { termoAssinado: assinado });
 
     it("POST /pacientes/:id/questionarios/:qid/avaliacoes aceita resposta sem token na clínica do questionário", async () => {
       mockValue(db.questionario.findUnique, questionarioDaClinicaA);
       mockValue(db.avaliacao.create, { id: RECURSO_ID });
-      termoAssinado(true);
 
       const res = await responder([{ perguntaId: PERGUNTA_ID, nota: 2 }]);
 
@@ -1235,83 +1372,37 @@ describe("autorização clínica (HTTP)", () => {
       expect(db.avaliacao.create).not.toHaveBeenCalled();
     });
 
-    describe("termo de compartilhamento do histórico no questionário", () => {
-      const consultarTermo = () =>
-        call("GET", `/api/pacientes/${PACIENTE_ID}/questionarios/${QUESTIONARIO_ID}/consentimento`);
-
-      it("GET .../consentimento responde sem token e expõe somente termoAssinado", async () => {
-        mockValue(db.questionario.findUnique, questionarioDaClinicaA);
-        termoAssinado(false);
-
-        const res = await consultarTermo();
-
-        expect(res.status).toBe(200);
-        expect(res.body.data).toEqual({ termoAssinado: false });
-        expect(db.paciente.findUnique.mock.calls[0][0].select).toEqual({ termoAssinado: true });
-      });
-
-      it("GET .../consentimento: paciente sem vínculo com a clínica do questionário → 404", async () => {
-        vinculosPacientes.delete(CLINICA_A);
-        mockValue(db.questionario.findUnique, questionarioDaClinicaA);
-
-        const res = await consultarTermo();
-
-        expect(res.status).toBe(404);
+    describe("o questionário NÃO registra consentimento de compartilhamento", () => {
+      it("a antiga rota pública GET .../consentimento deixou de existir (sem token: 401) e não consulta o paciente", async () => {
+        const res = await call("GET", `/api/pacientes/${PACIENTE_ID}/questionarios/${QUESTIONARIO_ID}/consentimento`);
+        expect(res.status).toBe(401);
         expect(db.paciente.findUnique).not.toHaveBeenCalled();
       });
 
-      it("sem termo assinado, concluir sem responder ao termo → 400 sem gravar", async () => {
+      it("concluir não exige nenhuma resposta sobre compartilhamento (201)", async () => {
         mockValue(db.questionario.findUnique, questionarioDaClinicaA);
-        termoAssinado(false);
+        mockValue(db.avaliacao.create, { id: RECURSO_ID });
 
         const res = await responder([{ perguntaId: PERGUNTA_ID, nota: 2 }]);
 
-        expect(res.status).toBe(400);
-        expect(db.avaliacao.create).not.toHaveBeenCalled();
-      });
-
-      it("recusa conclui o questionário (201) e mantém termoAssinado = false", async () => {
-        mockValue(db.questionario.findUnique, questionarioDaClinicaA);
-        mockValue(db.avaliacao.create, { id: RECURSO_ID });
-        termoAssinado(false);
-
-        const res = await responder([{ perguntaId: PERGUNTA_ID, nota: 2 }], false);
-
         expect(res.status).toBe(201);
-        expect(db.paciente.update).not.toHaveBeenCalled();
       });
 
-      it("aceite grava termoAssinado = true no Paciente global (vale para todas as clínicas vinculadas)", async () => {
-        mockValue(db.questionario.findUnique, questionarioDaClinicaA);
-        mockValue(db.avaliacao.create, { id: RECURSO_ID });
-        termoAssinado(false);
+      it.each([true, false, "sim"])(
+        "consentimentoCompartilhamento = %s no payload é descartado: nada de consentimento é gravado",
+        async (valor) => {
+          mockValue(db.questionario.findUnique, questionarioDaClinicaA);
+          mockValue(db.avaliacao.create, { id: RECURSO_ID });
 
-        const res = await responder([{ perguntaId: PERGUNTA_ID, nota: 2 }], true);
+          const res = await responder([{ perguntaId: PERGUNTA_ID, nota: 2 }], { consentimentoCompartilhamento: valor });
 
-        expect(res.status).toBe(201);
-        expect(db.paciente.update).toHaveBeenCalledWith({
-          where: { id: PACIENTE_ID },
-          data: { termoAssinado: true },
-        });
-        // Nenhum consentimento por clínica: o vínculo ClinicaPaciente não é alterado.
-        expect(db.clinicaPaciente.update).not.toHaveBeenCalled();
-
-        // O questionário de OUTRA clínica vinculada já encontra o termo assinado.
-        mockValue(db.questionario.findUnique, { ...questionarioDaClinicaA, clinicaId: CLINICA_B });
-        termoAssinado(true);
-        const naClinicaB = await consultarTermo();
-        expect(naClinicaB.body.data).toEqual({ termoAssinado: true });
-      });
-
-      it("consentimentoCompartilhamento fora do formato booleano → 422", async () => {
-        const res = await call(
-          "POST",
-          `/api/pacientes/${PACIENTE_ID}/questionarios/${QUESTIONARIO_ID}/avaliacoes`,
-          undefined,
-          { respostas: [{ perguntaId: PERGUNTA_ID, nota: 2 }], consentimentoCompartilhamento: "sim" },
-        );
-        expect(res.status).toBe(422);
-      });
+          expect(res.status).toBe(201);
+          expect(db.avaliacao.create.mock.calls[0][0].data).not.toHaveProperty("consentimentoCompartilhamento");
+          expect(db.paciente.update).not.toHaveBeenCalled();
+          expect(db.assinaturaTermo.create).not.toHaveBeenCalled();
+          expect(db.assinaturaTermo.updateMany).not.toHaveBeenCalled();
+        },
+      );
     });
 
     it("não concede acesso público a históricos ou resultados clínicos", async () => {

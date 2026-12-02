@@ -1,4 +1,5 @@
 import { Request, Response } from "express";
+import type { RedefinirSenhaInput, VerifyEmailInput } from "@nutricao/shared";
 import { getClinicaId, getUsuarioAutenticado, getUsuarioId } from "@/shared/middlewares/auth";
 import * as service from "./usuarios.service.js";
 
@@ -51,15 +52,19 @@ export async function excluir(req: Request<{ id: string }>, res: Response) {
   return res.json({ success: true, ...resultado });
 }
 
+/** Resposta idêntica exista ou não o e-mail: não revela quais e-mails estão cadastrados. */
 export async function esqueciSenha(req: Request, res: Response) {
-  const { email } = req.body;
-  const resultado = await service.esqueciSenha(email);
-  return res.json({ success: true, data: resultado });
+  const { email } = req.body as VerifyEmailInput;
+  await service.solicitarRedefinicaoSenha(email);
+  return res.json({
+    success: true,
+    message: "Se houver uma conta com este e-mail, enviaremos um link para redefinir a senha.",
+  });
 }
 
-export async function alterarSenha(req: Request, res: Response) {
-  const { email, novaSenha } = req.body;
-  const resultado = await service.alterarSenha(email, novaSenha);
-  return res.json({ success: true, data: resultado });
+export async function redefinirSenha(req: Request, res: Response) {
+  const { token, novaSenha } = req.body as RedefinirSenhaInput;
+  await service.redefinirSenhaComToken(token, novaSenha);
+  return res.json({ success: true, message: "Senha alterada com sucesso." });
 }
 

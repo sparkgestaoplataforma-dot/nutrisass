@@ -172,11 +172,14 @@ async function main() {
       create: { ...pData },
     });
 
-    // Criar ou atualizar vínculo ClinicaPaciente
+    // Criar ou atualizar vínculo ClinicaPaciente, com a ficha cadastral desta clínica
+    // (identidade global: CPF, sexo e nascimento ficam em `Paciente`).
+    const { cpf: _cpf, sexo: _sexo, dataNascimento: _nascimento, ...ficha } = pData;
     await prisma.clinicaPaciente.upsert({
       where: { clinicaId_pacienteId: { clinicaId: clinica.id, pacienteId: paciente.id } },
       update: {},
       create: {
+        ...ficha,
         clinicaId: clinica.id,
         pacienteId: paciente.id,
         convenioId: convenio.id,
@@ -199,9 +202,10 @@ async function main() {
   //   Parceira (o perfil pertence ao vínculo). Após o login ele escolhe em qual
   //   clínica entrar. As credenciais de todos os usuários estão em `apps/api/logins`.
   // - Isabela é paciente das duas clínicas e possui uma medida registrada na
-  //   Parceira. Sem consentimento (`termoAssinado = false`), cada clínica vê
-  //   apenas o próprio histórico; com consentimento, ambas consultam tudo, mas
-  //   só a clínica de origem altera os próprios registros.
+  //   Parceira, onde tem a PRÓPRIA ficha cadastral. Sem aceite do termo de
+  //   compartilhamento, cada clínica vê apenas o próprio histórico; a clínica que
+  //   solicitar e tiver o termo aceito pela paciente consulta tudo, mas só a clínica
+  //   de origem altera os próprios registros.
   const CPF_MULTI = "85214796382";
 
   const clinicaParceira = await prisma.clinica.upsert({
@@ -244,7 +248,14 @@ async function main() {
     await prisma.clinicaPaciente.upsert({
       where: { clinicaId_pacienteId: { clinicaId: clinicaParceira.id, pacienteId: isabela.id } },
       update: {},
-      create: { clinicaId: clinicaParceira.id, pacienteId: isabela.id, status: "ATIVO" },
+      create: {
+        clinicaId: clinicaParceira.id,
+        pacienteId: isabela.id,
+        status: "ATIVO",
+        nome: isabela.nome,
+        email: isabela.email,
+        whatsapp: isabela.whatsapp,
+      },
     });
 
     const medidaParceira = await prisma.medida.findFirst({

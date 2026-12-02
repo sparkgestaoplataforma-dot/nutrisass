@@ -4,8 +4,10 @@ import { CreatePlanoAlimentarInput, UpdatePlanoAlimentarInput } from "@nutricao/
 import {
   escopoLeituraHistorico,
   escopoLeituraRegistro,
+  fichaDoPaciente,
   garantirPacienteVinculado,
   incluirClinicaDeOrigem,
+  pacienteNaClinica,
 } from "@/modules/vinculos/infra/vinculos.service";
 
 type RefeicoesPlano = CreatePlanoAlimentarInput["refeicoes"];
@@ -154,18 +156,18 @@ export async function pegarPlanosAlimentares(
   }
 
   // Modelos de cardápio são sempre da própria clínica. Planos de um paciente: histórico
-  // da própria clínica (inclusive com vínculo encerrado) e, com o consentimento do
-  // paciente, também os das outras clínicas vinculadas (somente leitura).
+  // da própria clínica (inclusive com vínculo encerrado) e, com aceite vigente do termo
+  // de compartilhamento, todos os do paciente (somente leitura).
   const where: Prisma.PlanoAlimentarWhereInput = pacienteId
     ? { ...(await escopoLeituraHistorico(pacienteId, clinicaId)), isTemplate }
     : { clinicaId, isTemplate };
 
-  return prisma.planoAlimentar.findMany({
+  const planos = await prisma.planoAlimentar.findMany({
     where,
     orderBy: { criadoEm: "desc" },
     include: {
       ...incluirClinicaDeOrigem,
-      paciente: { select: { nome: true } },
+      paciente: pacienteNaClinica(clinicaId, { nome: true }),
       refeicoes: {
         orderBy: { ordem: "asc" },
         include: {
@@ -185,12 +187,18 @@ export async function pegarPlanosAlimentares(
       },
     },
   });
+
+  // Nome do paciente: ficha da clínica da SESSÃO (também em planos de outras clínicas).
+  return planos.map((plano) => ({
+    ...plano,
+    paciente: plano.paciente ? fichaDoPaciente(plano.paciente) : null,
+  }));
 }
 
 /**
  * Plano por id. Sem `pacienteId`, somente planos/modelos da própria clínica (edição).
  * Com `pacienteId`, também planos desse paciente criados em outras clínicas, se ele
- * consentiu o compartilhamento (visualização/PDF, somente leitura).
+ * autorizou esta clínica (termo de compartilhamento — visualização/PDF, somente leitura).
  */
 export async function pegarPlanoAlimentarPorId(id: string, clinicaId: string, pacienteId?: string) {
   const escopo = await escopoLeituraRegistro(clinicaId, pacienteId);
@@ -200,7 +208,13 @@ export async function pegarPlanoAlimentarPorId(id: string, clinicaId: string, pa
     include: {
       clinica: { select: { nome: true, logomarca: true } },
       usuario: { select: { nome: true, email: true, crn: true } },
-      paciente: { select: { id: true, nome: true, dataNascimento: true } },
+      paciente: {
+        select: {
+          id: true,
+          dataNascimento: true,
+          vinculos: { where: { clinicaId }, select: { nome: true }, take: 1 },
+        },
+      },
       refeicoes: {
         orderBy: { ordem: "asc" },
         include: {
@@ -225,7 +239,7 @@ export async function pegarPlanoAlimentarPorId(id: string, clinicaId: string, pa
     throw new AppError("Plano alimentar não encontrado", 404);
   }
 
-  return plano;
+  return { ...plano, paciente: plano.paciente ? fichaDoPaciente(plano.paciente) : null };
 }
 
 export async function editarPlanoAlimentar(

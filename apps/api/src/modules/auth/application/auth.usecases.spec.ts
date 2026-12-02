@@ -11,7 +11,7 @@ import {
   sairDaClinicaUseCase,
   selecionarClinicaUseCase,
 } from "./clinica-sessao.usecase";
-import { verificarAccessToken, verificarRefreshToken } from "./sessao";
+import { autenticarAccessToken, verificarAccessToken, verificarRefreshToken } from "./sessao";
 
 // Redis em memória: exercita as regras reais de sessão (registro, rotação, revogação).
 const { store } = vi.hoisted(() => ({ store: new Map<string, string>() }));
@@ -73,7 +73,7 @@ function arrange(vinculos: Vinculos) {
 /** Contexto da sessão a partir do access token (como o middleware entrega ao controller). */
 function contexto(accessToken: string) {
   const { userId, sid } = verificarAccessToken(accessToken);
-  return { userId, sid, accessToken };
+  return { userId, sid };
 }
 
 async function sessaoNaClinica(clinicaId: string) {
@@ -172,9 +172,13 @@ describe("selecionarClinicaUseCase", () => {
 
     const tokens = await selecionarClinicaUseCase(contexto(identidade.accessToken), CLINICA_A);
 
-    expect(verificarAccessToken(tokens.accessToken)).toEqual({ userId: USER, clinicaId: CLINICA_A, sid });
-    expect(verificarRefreshToken(tokens.refreshToken)).toEqual({ userId: USER, clinicaId: CLINICA_A, sid });
-    expect(store.get(`bl:${identidade.accessToken}`)).toBe("1");
+    const novo = verificarAccessToken(tokens.accessToken);
+    expect(novo).toMatchObject({ userId: USER, clinicaId: CLINICA_A, sid });
+    // Novo contexto: o token da fase sem clínica deixa de valer.
+    expect(novo.ctx).not.toBe(verificarAccessToken(identidade.accessToken).ctx);
+    expect(verificarRefreshToken(tokens.refreshToken)).toEqual(novo);
+    await expect(autenticarAccessToken(identidade.accessToken)).rejects.toMatchObject({ statusCode: 401 });
+    await expect(autenticarAccessToken(tokens.accessToken)).resolves.toEqual(novo);
     await expect(refreshUseCase(identidade.refreshToken)).rejects.toMatchObject({ statusCode: 401 });
     await expect(refreshUseCase(tokens.refreshToken)).resolves.toHaveProperty("accessToken");
   });
@@ -191,7 +195,7 @@ describe("selecionarClinicaUseCase", () => {
       selecionarClinicaUseCase(contexto(identidade.accessToken), CLINICA_A),
     ).rejects.toMatchObject({ statusCode: 403 });
 
-    expect(store.has(`bl:${identidade.accessToken}`)).toBe(false);
+    await expect(autenticarAccessToken(identidade.accessToken)).resolves.toMatchObject({ clinicaId: null });
     await expect(refreshUseCase(identidade.refreshToken)).resolves.toHaveProperty("accessToken");
   });
 
@@ -199,7 +203,7 @@ describe("selecionarClinicaUseCase", () => {
     arrange({ [CLINICA_A]: { perfil: "ADMIN", status: "ATIVO", nome: "A" } });
     const identidade = await loginUseCase(CREDENCIAIS);
     const ctx = contexto(identidade.accessToken);
-    await logoutUseCase(ctx.userId, ctx.sid, identidade.accessToken);
+    await logoutUseCase(ctx.userId, ctx.sid);
 
     await expect(selecionarClinicaUseCase(ctx, CLINICA_A)).rejects.toMatchObject({ statusCode: 401 });
   });
@@ -213,8 +217,8 @@ describe("sairDaClinicaUseCase (voltar à seleção sem encerrar a autenticaçã
 
     const tokens = await sairDaClinicaUseCase(contexto(naClinica.accessToken));
 
-    expect(verificarAccessToken(tokens.accessToken)).toEqual({ userId: USER, clinicaId: null, sid });
-    expect(store.get(`bl:${naClinica.accessToken}`)).toBe("1");
+    expect(verificarAccessToken(tokens.accessToken)).toMatchObject({ userId: USER, clinicaId: null, sid });
+    await expect(autenticarAccessToken(naClinica.accessToken)).rejects.toMatchObject({ statusCode: 401 });
     await expect(refreshUseCase(naClinica.refreshToken)).rejects.toMatchObject({ statusCode: 401 });
     await expect(refreshUseCase(tokens.refreshToken)).resolves.toHaveProperty("accessToken");
   });
@@ -223,7 +227,7 @@ describe("sairDaClinicaUseCase (voltar à seleção sem encerrar a autenticaçã
     arrange({ [CLINICA_A]: { perfil: "ADMIN", status: "ATIVO", nome: "A" } });
     const naClinica = await sessaoNaClinica(CLINICA_A);
     const ctx = contexto(naClinica.accessToken);
-    await logoutUseCase(ctx.userId, ctx.sid, naClinica.accessToken);
+    await logoutUseCase(ctx.userId, ctx.sid);
 
     await expect(sairDaClinicaUseCase(ctx)).rejects.toMatchObject({ statusCode: 401 });
   });
@@ -266,30 +270,42 @@ describe("refreshUseCase", () => {
     const tokens = await sessaoNaClinica(CLINICA_A);
     const { userId, sid } = verificarAccessToken(tokens.accessToken);
 
-    await logoutUseCase(userId, sid, tokens.accessToken);
+    await logoutUseCase(userId, sid);
 
     await expect(refreshUseCase(tokens.refreshToken)).rejects.toMatchObject({ statusCode: 401 });
   });
 
-  it("recusa e encerra a sessão quando o vínculo foi inativado", async () => {
-    const vinculos: Vinculos = { [CLINICA_A]: { perfil: "ADMIN", status: "ATIVO", nome: "A" } };
+  it("vínculo inativado: a sessão continua autenticada, mas SEM a clínica (novo contexto)", async () => {
+    const vinculos: Vinculos = {
+      [CLINICA_A]: { perfil: "ADMIN", status: "ATIVO", nome: "A" },
+      [CLINICA_B]: { perfil: "NUTRICIONISTA", status: "ATIVO", nome: "B" },
+    };
     arrange(vinculos);
     const tokens = await sessaoNaClinica(CLINICA_A);
+    const { sid } = verificarAccessToken(tokens.accessToken);
 
     vinculos[CLINICA_A].status = "INATIVO";
 
-    await expect(refreshUseCase(tokens.refreshToken)).rejects.toMatchObject({ statusCode: 401 });
-    expect([...store.keys()].some((k) => k.startsWith("refresh:"))).toBe(false);
+    const renovado = await refreshUseCase(tokens.refreshToken);
+    const claims = verificarAccessToken(renovado.accessToken);
+    expect(claims).toMatchObject({ userId: USER, clinicaId: null, sid });
+    // Os tokens da clínica inativada deixam de valer; a sessão segue para a seleção.
+    await expect(autenticarAccessToken(tokens.accessToken)).rejects.toMatchObject({ statusCode: 401 });
+    await expect(autenticarAccessToken(renovado.accessToken)).resolves.toEqual(claims);
+    // O usuário com vários vínculos escolhe outra clínica autorizada sem novo login.
+    const emB = await selecionarClinicaUseCase({ userId: USER, sid }, CLINICA_B);
+    expect(verificarAccessToken(emB.accessToken).clinicaId).toBe(CLINICA_B);
   });
 
-  it("recusa e encerra a sessão quando a clínica foi desativada", async () => {
+  it("clínica desativada: a sessão continua autenticada, mas SEM a clínica", async () => {
     const vinculos: Vinculos = { [CLINICA_A]: { perfil: "ADMIN", status: "ATIVO", nome: "A" } };
     arrange(vinculos);
     const tokens = await sessaoNaClinica(CLINICA_A);
 
     vinculos[CLINICA_A].clinicaAtiva = false;
 
-    await expect(refreshUseCase(tokens.refreshToken)).rejects.toMatchObject({ statusCode: 401 });
+    const renovado = await refreshUseCase(tokens.refreshToken);
+    expect(verificarAccessToken(renovado.accessToken).clinicaId).toBeNull();
   });
 
   it("recusa access token usado como refresh token", async () => {
@@ -316,7 +332,7 @@ describe("refreshUseCase", () => {
     const notebook = await sessaoNaClinica(CLINICA_B);
     const sessaoCelular = verificarAccessToken(celular.accessToken);
 
-    await logoutUseCase(sessaoCelular.userId, sessaoCelular.sid, celular.accessToken);
+    await logoutUseCase(sessaoCelular.userId, sessaoCelular.sid);
 
     await expect(refreshUseCase(celular.refreshToken)).rejects.toMatchObject({ statusCode: 401 });
     const renovadoNotebook = await refreshUseCase(notebook.refreshToken);
@@ -325,14 +341,16 @@ describe("refreshUseCase", () => {
 });
 
 describe("logoutUseCase", () => {
-  it("revoga o access token pelo tempo restante de validade", async () => {
+  it("encerra a sessão: nenhum access token dela (nem os anteriores ao refresh) continua válido", async () => {
     arrange({ [CLINICA_A]: { perfil: "ADMIN", status: "ATIVO", nome: "A" } });
-    const tokens = await loginUseCase(CREDENCIAIS);
+    const tokens = await sessaoNaClinica(CLINICA_A);
+    const renovado = await refreshUseCase(tokens.refreshToken);
     const { userId, sid } = verificarAccessToken(tokens.accessToken);
 
-    await logoutUseCase(userId, sid, tokens.accessToken);
+    await logoutUseCase(userId, sid);
 
-    expect(store.get(`bl:${tokens.accessToken}`)).toBe("1");
     expect(store.has(`refresh:${userId}:${sid}`)).toBe(false);
+    await expect(autenticarAccessToken(tokens.accessToken)).rejects.toMatchObject({ statusCode: 401 });
+    await expect(autenticarAccessToken(renovado.accessToken)).rejects.toMatchObject({ statusCode: 401 });
   });
 });

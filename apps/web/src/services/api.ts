@@ -2,7 +2,7 @@ import axios, { isAxiosError } from 'axios';
 import type { ApiResponse } from '@nutricao/shared';
 import { useAuthStore } from '@/stores/authStore';
 import { queryClient } from '@/services/queryClient';
-import { descartarDadosDaClinica, ehClinicaNaoSelecionada } from '@/utils/sessao';
+import { descartarDadosDaClinica, ehContextoDeClinicaIndisponivel } from '@/utils/sessao';
 
 /** Mensagem de erro devolvida pela API (`{ success: false, message }`), ou o texto padrão. */
 export function mensagemErroApi(error: unknown, padrao: string): string {
@@ -10,7 +10,7 @@ export function mensagemErroApi(error: unknown, padrao: string): string {
   return padrao;
 }
 
-const apiBaseUrl = import.meta.env.VITE_API_URL
+export const apiBaseUrl = import.meta.env.VITE_API_URL
   ? `${import.meta.env.VITE_API_URL}/api`
   : '/api';
 
@@ -33,9 +33,10 @@ api.interceptors.response.use(
 
     const isLoginRequest = originalRequest?.url?.includes('/auth/login');
 
-    // Sessão autenticada sem clínica ativa: remove o contexto local e descarta o cache.
-    // As rotas protegidas redirecionam para a seleção de clínica.
-    if (ehClinicaNaoSelecionada(error)) {
+    // Sessão autenticada sem clínica ativa, ou cujo vínculo com a clínica atual foi
+    // inativado (403 `VINCULO_INATIVO`): remove o contexto local e descarta o cache,
+    // SEM logout. As rotas protegidas redirecionam para a seleção de clínica.
+    if (ehContextoDeClinicaIndisponivel(error)) {
       const { accessToken, refreshToken, user, voltarParaSelecao } = useAuthStore.getState();
       if (user && accessToken && refreshToken) {
         voltarParaSelecao({ accessToken, refreshToken });

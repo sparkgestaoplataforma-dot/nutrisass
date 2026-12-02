@@ -14,8 +14,9 @@ import {
 
 /**
  * Prontuário (evoluções e medidas). Isolamento:
- * - leitura: histórico da própria clínica e, com o consentimento do paciente
- *   (`termoAssinado`), também o das outras clínicas vinculadas (`escopoLeituraHistorico`);
+ * - leitura: histórico da própria clínica e, com aceite vigente do termo de
+ *   compartilhamento solicitado por esta clínica, todo o histórico do paciente
+ *   (`escopoLeituraHistorico`);
  * - edição/exclusão: somente registros com o `clinicaId` da sessão (a clínica de
  *   origem é a proprietária, mesmo com o histórico compartilhado);
  * - criação grava o `clinicaId` da sessão e exige vínculo ATIVO do paciente;

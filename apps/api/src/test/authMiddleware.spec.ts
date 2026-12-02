@@ -12,6 +12,12 @@ import {
 } from "@/shared/middlewares/auth";
 import { AppError } from "@/shared/middlewares/errorHandler";
 import { emitirSessao } from "@/modules/auth/application/sessao";
+import { refreshUseCase } from "@/modules/auth/application/refresh.usecase";
+import { logoutUseCase } from "@/modules/auth/application/logout.usecase";
+import {
+  sairDaClinicaUseCase,
+  selecionarClinicaUseCase,
+} from "@/modules/auth/application/clinica-sessao.usecase";
 
 const { store } = vi.hoisted(() => ({ store: new Map<string, string>() }));
 vi.mock("@/shared/providers/redis", () => ({
@@ -106,23 +112,28 @@ describe("authMiddleware", () => {
     expect(req.user?.perfil).toBe("NUTRICIONISTA");
   });
 
-  it("401 quando o vínculo foi inativado, mesmo com token ainda válido", async () => {
+  it("403 VINCULO_INATIVO quando o vínculo foi inativado, mesmo com token ainda válido (a sessão não cai)", async () => {
     const { accessToken } = await emitirSessao(USER, CLINICA_A);
     vinculos[CLINICA_A].status = "INATIVO";
 
     const { error, next } = await autenticar(accessToken);
 
-    expect(error?.statusCode).toBe(401);
+    expect(error?.statusCode).toBe(403);
+    expect(error?.codigo).toBe(CODIGOS_ERRO.VINCULO_INATIVO);
     expect(next).not.toHaveBeenCalled();
+    // A autenticação continua válida para as rotas da própria sessão (seleção de clínica).
+    const sessao = await executarMiddleware(authSessaoMiddleware, accessToken);
+    expect(sessao.next).toHaveBeenCalledOnce();
   });
 
-  it("401 quando a clínica foi desativada, mesmo com vínculo ATIVO e token válido", async () => {
+  it("403 VINCULO_INATIVO quando a clínica foi desativada, mesmo com vínculo ATIVO e token válido", async () => {
     const { accessToken } = await emitirSessao(USER, CLINICA_A);
     vinculos[CLINICA_A].clinicaAtiva = false;
 
     const { error, next } = await autenticar(accessToken);
 
-    expect(error?.statusCode).toBe(401);
+    expect(error?.statusCode).toBe(403);
+    expect(error?.codigo).toBe(CODIGOS_ERRO.VINCULO_INATIVO);
     expect(next).not.toHaveBeenCalled();
   });
 
@@ -138,17 +149,46 @@ describe("authMiddleware", () => {
     expect(prismaMock.clinicaUsuario.findUnique).not.toHaveBeenCalled();
   });
 
-  it("401 quando o usuário não tem vínculo com a clínica do token", async () => {
+  it("403 VINCULO_INATIVO quando o usuário não tem vínculo com a clínica do token", async () => {
     const { accessToken } = await emitirSessao(USER, "clinica-sem-vinculo");
     const { error } = await autenticar(accessToken);
-    expect(error?.statusCode).toBe(401);
+    expect(error?.statusCode).toBe(403);
+    expect(error?.codigo).toBe(CODIGOS_ERRO.VINCULO_INATIVO);
   });
 
-  it("401 para token revogado (logout/troca de clínica)", async () => {
-    const { accessToken } = await emitirSessao(USER, CLINICA_A);
-    store.set(`bl:${accessToken}`, "1");
-    const { error } = await autenticar(accessToken);
-    expect(error?.statusCode).toBe(401);
+  it("401 após o logout, inclusive para o access token emitido ANTES de um refresh", async () => {
+    const inicial = await emitirSessao(USER, CLINICA_A);
+    const renovado = await refreshUseCase(inicial.refreshToken);
+    const { sid } = jwt.decode(renovado.accessToken) as { sid: string };
+
+    // Antes do logout: o refresh mantém o contexto, os dois tokens ainda valem.
+    expect((await autenticar(inicial.accessToken)).next).toHaveBeenCalledOnce();
+    expect((await autenticar(renovado.accessToken)).next).toHaveBeenCalledOnce();
+
+    await logoutUseCase(USER, sid);
+
+    expect((await autenticar(inicial.accessToken)).error?.statusCode).toBe(401);
+    expect((await autenticar(renovado.accessToken)).error?.statusCode).toBe(401);
+  });
+
+  it("401 para tokens da clínica anterior após trocar de clínica (inclusive os anteriores ao refresh)", async () => {
+    const inicial = await emitirSessao(USER, CLINICA_A);
+    const renovado = await refreshUseCase(inicial.refreshToken);
+    const { sid } = jwt.decode(renovado.accessToken) as { sid: string };
+
+    const emB = await selecionarClinicaUseCase({ userId: USER, sid }, CLINICA_B);
+
+    expect((await autenticar(inicial.accessToken)).error?.statusCode).toBe(401);
+    expect((await autenticar(renovado.accessToken)).error?.statusCode).toBe(401);
+    expect((await autenticar(emB.accessToken)).req.user?.clinicaId).toBe(CLINICA_B);
+
+    // Sair e voltar para a clínica A não ressuscita os tokens antigos de A.
+    const semClinica = await sairDaClinicaUseCase({ userId: USER, sid });
+    const deNovoEmA = await selecionarClinicaUseCase({ userId: USER, sid }, CLINICA_A);
+    expect((await autenticar(emB.accessToken)).error?.statusCode).toBe(401);
+    expect((await executarMiddleware(authSessaoMiddleware, semClinica.accessToken)).error?.statusCode).toBe(401);
+    expect((await autenticar(inicial.accessToken)).error?.statusCode).toBe(401);
+    expect((await autenticar(deNovoEmA.accessToken)).next).toHaveBeenCalledOnce();
   });
 
   it("401 para refresh token usado como access token", async () => {
@@ -186,13 +226,15 @@ describe("authSessaoMiddleware (rotas da própria sessão: listar/selecionar/sai
     expect(req.sessao).toMatchObject({ userId: USER, clinicaId: CLINICA_A });
   });
 
-  it("401 sem token, com token revogado ou com refresh token", async () => {
+  it("401 sem token, com token de sessão encerrada ou com refresh token", async () => {
     const { accessToken, refreshToken } = await emitirSessao(USER, null);
-    store.set(`bl:${accessToken}`, "1");
+    const { sid } = jwt.decode(accessToken) as { sid: string };
 
-    expect((await autenticarSessao()).error?.statusCode).toBe(401);
-    expect((await autenticarSessao(accessToken)).error?.statusCode).toBe(401);
     expect((await autenticarSessao(refreshToken)).error?.statusCode).toBe(401);
+    expect((await autenticarSessao()).error?.statusCode).toBe(401);
+
+    await logoutUseCase(USER, sid);
+    expect((await autenticarSessao(accessToken)).error?.statusCode).toBe(401);
   });
 });
 

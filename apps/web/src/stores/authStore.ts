@@ -24,6 +24,11 @@ interface AuthState {
   iniciarSessao: (tokens: AuthTokens) => void;
   /** Clínica selecionada: os tokens da clínica já devem ter sido gravados. */
   entrarNaClinica: (user: AuthUser, clinicaNome: string | null) => void;
+  /**
+   * Troca ATÔMICA de clínica: grava, numa única atualização, os tokens da nova clínica
+   * e o contexto carregado com eles (nunca tokens de uma clínica com o usuário de outra).
+   */
+  definirContextoDaClinica: (tokens: AuthTokens, user: AuthUser, clinicaNome: string | null) => void;
   /** Volta à seleção mantendo a autenticação (tokens sem clínica). */
   voltarParaSelecao: (tokens: AuthTokens) => void;
   logout: () => void;
@@ -52,6 +57,10 @@ export const useAuthStore = create<AuthState>()(
 
       entrarNaClinica: (user, clinicaNome) => {
         set({ user, clinicaNome });
+      },
+
+      definirContextoDaClinica: ({ accessToken, refreshToken }, user, clinicaNome) => {
+        set({ accessToken, refreshToken, user, clinicaNome });
       },
 
       voltarParaSelecao: ({ accessToken, refreshToken }) => {

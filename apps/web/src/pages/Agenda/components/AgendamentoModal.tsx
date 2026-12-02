@@ -11,7 +11,13 @@ import {
   Tick01Icon,
   CheckmarkCircle02Icon,
 } from '@hugeicons/core-free-icons';
-import { cpfValido, createAgendamentoSchema, type CreateAgendamentoInput, type TokenPayload } from '@nutricao/shared';
+import {
+  cpfValido,
+  createAgendamentoSchema,
+  type CreateAgendamentoInput,
+  type CreatePacienteInput,
+  type TokenPayload,
+} from '@nutricao/shared';
 import { listarPacientes, criarPaciente } from '@/services/pacientes';
 import { listarApenasNutricionistas } from '@/services/usuario';
 import { listarConvenios } from '@/services/convenios';
@@ -175,7 +181,7 @@ export function AgendamentoModal({
       return null;
     }
 
-    const payload: Record<string, string> = {
+    const payload: CreatePacienteInput = {
       nome,
       cpf: novoPaciente.cpf.trim(),
       whatsapp: formatarTelefone(zapDigits),
@@ -191,7 +197,7 @@ export function AgendamentoModal({
     try {
       setSalvandoPaciente(true);
       setErroNovoPaciente(null);
-      const criado = (await criarPaciente(payload)) as { id: string; nome: string };
+      const criado = await criarPaciente(payload);
 
       // Deixa o paciente recém-criado selecionado; se o agendamento falhar, não duplica o cadastro
       queryClient.setQueryData(['pacientes-select', ''], (prev: any) =>

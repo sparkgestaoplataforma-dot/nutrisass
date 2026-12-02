@@ -1,5 +1,5 @@
 import type { ClinicaDisponivel, Perfil, TipoClinica } from "@nutricao/shared";
-import { prisma } from "@/shared/providers/prisma";
+import { prisma, type Prisma } from "@/shared/providers/prisma";
 import { AppError } from "@/shared/middlewares/errorHandler";
 
 /**
@@ -11,8 +11,9 @@ import { AppError } from "@/shared/middlewares/errorHandler";
  * - Somente vínculos de usuário ATIVOS autorizam operações.
  * - O vínculo do paciente autoriza o uso da identidade na clínica; sozinho, ele NÃO
  *   libera acesso a registros históricos de outras clínicas. Isso só acontece, para
- *   LEITURA, com o consentimento do paciente (`escopoLeituraHistorico`); escrita e
- *   exclusão continuam filtradas pelo `clinicaId` do próprio registro.
+ *   LEITURA, com um aceite VIGENTE do termo de compartilhamento solicitado por esta
+ *   clínica (`escopoLeituraHistorico`); escrita e exclusão continuam filtradas pelo
+ *   `clinicaId` do próprio registro.
  * - Vínculo de paciente encerrado (INATIVO): a clínica lê o próprio histórico,
  *   mas não cria nem altera registros.
  */
@@ -123,18 +124,52 @@ export async function garantirPacienteVinculado(
  */
 export interface EscopoHistorico {
   pacienteId: string;
-  /** Clínica da sessão, ou as clínicas cujo histórico o paciente autorizou compartilhar. */
-  clinicaId: string | { in: string[] };
+  /**
+   * Clínica da sessão (somente o próprio histórico). Ausente quando o paciente
+   * autorizou esta clínica a consultar TODO o histórico (de qualquer clínica de origem).
+   */
+  clinicaId?: string;
+}
+
+/**
+ * Aceite VIGENTE do termo de compartilhamento: concedido pelo paciente à clínica
+ * solicitante informada, ainda não revogado. O aceite concedido a uma clínica nunca
+ * autoriza outra.
+ */
+export function filtroAceiteCompartilhamentoVigente(
+  pacienteId: string,
+  clinicaSolicitanteId: string,
+): Prisma.AssinaturaTermoWhereInput {
+  return {
+    pacienteId,
+    clinicaSolicitanteId,
+    status: "ACEITO",
+    revogadoEm: null,
+    termo: { tipo: "COMPARTILHAMENTO_DE_DADOS_PACIENTE" },
+  };
+}
+
+/** Indica se o paciente autorizou a clínica a consultar todo o seu histórico clínico. */
+export async function compartilhamentoHistoricoAutorizado(
+  pacienteId: string,
+  clinicaId: string,
+): Promise<boolean> {
+  const aceite = await prisma.assinaturaTermo.findFirst({
+    where: filtroAceiteCompartilhamentoVigente(pacienteId, clinicaId),
+    select: { id: true },
+  });
+  return aceite != null;
 }
 
 /**
  * Define quais registros históricos a clínica da sessão pode CONSULTAR:
  * - exige vínculo do paciente com a clínica da sessão (ATIVO ou encerrado), senão 404;
- * - padrão: somente os registros da própria clínica;
- * - com o consentimento GLOBAL do paciente (`Paciente.termoAssinado`) e vínculo ATIVO
- *   da clínica da sessão: registros de todas as clínicas às quais o paciente está
- *   vinculado.
+ * - padrão: somente os registros da própria clínica (`clinicaId` do registro);
+ * - com aceite VIGENTE do termo de compartilhamento solicitado por ESTA clínica e
+ *   vínculo ATIVO: todo o histórico do paciente, independentemente da clínica que
+ *   originou cada registro (a origem continua no `clinicaId` de cada registro).
  *
+ * A autorização é consultada a cada leitura: a revogação vale imediatamente.
  * Vale apenas para leitura. Edição e exclusão continuam restritas ao `clinicaId` do
  * próprio registro: a clínica de origem segue sendo a proprietária.
  */
@@ -142,30 +177,52 @@ export async function escopoLeituraHistorico(
   pacienteId: string,
   clinicaId: string,
 ): Promise<EscopoHistorico> {
-  await garantirPacienteVinculado(pacienteId, clinicaId, { permitirEncerrado: true });
-
-  const vinculosComConsentimento = await prisma.clinicaPaciente.findMany({
-    where: { pacienteId, paciente: { termoAssinado: true } },
-    select: { clinicaId: true, status: true },
+  const vinculo = await prisma.clinicaPaciente.findUnique({
+    where: { clinicaId_pacienteId: { clinicaId, pacienteId } },
+    select: { status: true },
   });
+  if (!vinculo) throw new AppError("Paciente não encontrado", 404);
 
-  const vinculoDaSessao = vinculosComConsentimento.find((v) => v.clinicaId === clinicaId);
-  if (vinculoDaSessao?.status !== "ATIVO") return { pacienteId, clinicaId };
+  if (vinculo.status !== "ATIVO") return { pacienteId, clinicaId };
 
-  return { pacienteId, clinicaId: { in: vinculosComConsentimento.map((v) => v.clinicaId) } };
+  return (await compartilhamentoHistoricoAutorizado(pacienteId, clinicaId))
+    ? { pacienteId }
+    : { pacienteId, clinicaId };
 }
 
 /**
  * Escopo de leitura de UM registro por id. Sem o paciente informado, a leitura fica
- * restrita à própria clínica; com ele, segue o consentimento (`escopoLeituraHistorico`)
+ * restrita à própria clínica; com ele, segue a autorização (`escopoLeituraHistorico`)
  * e o registro precisa pertencer a esse paciente.
  */
 export async function escopoLeituraRegistro(
   clinicaId: string,
   pacienteId?: string,
-): Promise<{ clinicaId: EscopoHistorico["clinicaId"]; pacienteId?: string }> {
+): Promise<{ clinicaId?: string; pacienteId?: string }> {
   return pacienteId ? escopoLeituraHistorico(pacienteId, clinicaId) : { clinicaId };
 }
 
 /** Nome da clínica de origem do registro, para identificar históricos compartilhados. */
 export const incluirClinicaDeOrigem = { clinica: { select: { nome: true } } } as const;
+
+/**
+ * Relação `paciente` de um registro da clínica com os dados cadastrais vindos da
+ * ficha DESTA clínica (`ClinicaPaciente`), nunca de `Paciente` nem de outra clínica.
+ * Use com `fichaDoPaciente` para achatar o resultado no formato `{ id, ...campos }`.
+ */
+export function pacienteNaClinica<S extends Prisma.ClinicaPacienteSelect>(clinicaId: string, campos: S) {
+  return {
+    select: {
+      id: true,
+      vinculos: { where: { clinicaId }, select: campos, take: 1 },
+    },
+  } as const;
+}
+
+/** Achata `{ id, vinculos: [ficha] }` em `{ id, ...ficha }`. */
+export function fichaDoPaciente<P extends { vinculos: object[] }>(
+  paciente: P,
+): Omit<P, "vinculos"> & P["vinculos"][number] {
+  const { vinculos, ...identidade } = paciente;
+  return { ...identidade, ...vinculos[0] };
+}

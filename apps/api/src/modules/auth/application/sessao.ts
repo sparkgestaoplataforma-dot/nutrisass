@@ -20,7 +20,15 @@ import { redisDel, redisGet, redisSet } from "@/shared/providers/redis";
  *
  * Cada sessão (dispositivo/login) tem seu próprio refresh token em
  * `refresh:<userId>:<sid>`, permitindo várias sessões simultâneas — inclusive em
- * clínicas diferentes — e revogação individual no logout.
+ * clínicas diferentes — e encerramento individual no logout.
+ *
+ * Contexto vigente (`ctx`): todo par de tokens carrega a versão do contexto da sessão.
+ * Login, seleção e saída de clínica criam um `ctx` novo; o refresh mantém o mesmo.
+ * Um access token só é aceito se o `ctx` dele for o do refresh token registrado para
+ * a sessão (`autenticarAccessToken`). Assim, após logout (registro removido) ou troca
+ * de clínica (novo `ctx`), NENHUM access token anterior continua válido — inclusive
+ * os emitidos antes de um refresh —, sem invalidar requisições em andamento a cada
+ * simples rotação do refresh token.
  */
 
 export interface SessaoClaims {
@@ -28,22 +36,31 @@ export interface SessaoClaims {
   /** Clínica ativa da sessão; `null` enquanto nenhuma clínica foi selecionada. */
   clinicaId: string | null;
   sid: string;
+  /** Versão do contexto (clínica) da sessão em que o token foi emitido. */
+  ctx: string;
 }
 
 type TipoToken = "access" | "refresh";
 
 const REFRESH_TTL_SEGUNDOS = 7 * 24 * 60 * 60;
+const MENSAGEM_SESSAO_ENCERRADA = "Sessão encerrada. Faça login novamente.";
 
 export function chaveSessao(userId: string, sid: string): string {
   return `refresh:${userId}:${sid}`;
 }
 
+/**
+ * Emite um novo par de tokens e o registra como o vigente da sessão.
+ * Sem `ctx`, inicia um novo contexto (login, seleção/saída de clínica): todos os
+ * tokens do contexto anterior deixam de valer. Com `ctx`, mantém o contexto (refresh).
+ */
 export async function emitirSessao(
   userId: string,
   clinicaId: string | null,
   sid: string = randomUUID(),
+  ctx: string = randomUUID(),
 ): Promise<AuthTokens> {
-  const claims: SessaoClaims = { userId, clinicaId, sid };
+  const claims: SessaoClaims = { userId, clinicaId, sid, ctx };
 
   // `jwtid` garante que cada emissão (inclusive rotações no mesmo segundo) gere um token único.
   const accessToken = jwt.sign({ ...claims, typ: "access" }, env.JWT_SECRET, {
@@ -65,9 +82,14 @@ export async function encerrarSessao(userId: string, sid: string): Promise<void>
   await redisDel(chaveSessao(userId, sid));
 }
 
+/** Refresh token registrado para a sessão (`null` após logout ou expiração). */
+export async function refreshTokenRegistrado(userId: string, sid: string): Promise<string | null> {
+  return redisGet(chaveSessao(userId, sid));
+}
+
 /** Indica se a sessão ainda está aberta (não houve logout nem expiração do refresh). */
 export async function sessaoAberta(userId: string, sid: string): Promise<boolean> {
-  return (await redisGet(chaveSessao(userId, sid))) !== null;
+  return (await refreshTokenRegistrado(userId, sid)) !== null;
 }
 
 function verificarToken(token: string, tipo: TipoToken, mensagem: string): jwt.JwtPayload {
@@ -98,6 +120,8 @@ function lerClaimsSessao(decoded: jwt.JwtPayload, mensagem: string): SessaoClaim
     userId: exigirString(decoded.userId, mensagem),
     clinicaId: clinicaId || null,
     sid: exigirString(decoded.sid, mensagem),
+    // Tokens emitidos antes do controle de contexto (sem `ctx`) são recusados.
+    ctx: exigirString(decoded.ctx, mensagem),
   };
 }
 
@@ -111,12 +135,26 @@ export function verificarRefreshToken(token: string): SessaoClaims {
   return lerClaimsSessao(verificarToken(token, "refresh", mensagem), mensagem);
 }
 
-/** Coloca o access token na blacklist pelo tempo que ainda lhe resta de validade. */
-export async function revogarAccessToken(token: string): Promise<void> {
-  const decoded = jwt.decode(token);
-  const exp = decoded && typeof decoded !== "string" ? decoded.exp : undefined;
-  const restante = exp ? exp - Math.floor(Date.now() / 1000) : 0;
-  if (restante > 0) {
-    await redisSet(`bl:${token}`, "1", "EX", restante);
+/** `ctx` do refresh token registrado (valor emitido e gravado pelo próprio servidor). */
+function contextoDoRegistro(registrado: string): string | null {
+  const decoded = jwt.decode(registrado);
+  return decoded && typeof decoded !== "string" && typeof decoded.ctx === "string"
+    ? decoded.ctx
+    : null;
+}
+
+/**
+ * Autentica um access token: assinatura e tipo válidos E pertencente ao contexto
+ * vigente da sessão (uma leitura no Redis). Token de sessão encerrada (logout) ou de
+ * contexto anterior (troca de clínica) → 401.
+ */
+export async function autenticarAccessToken(token: string): Promise<SessaoClaims> {
+  const claims = verificarAccessToken(token);
+
+  const registrado = await refreshTokenRegistrado(claims.userId, claims.sid);
+  if (!registrado || contextoDoRegistro(registrado) !== claims.ctx) {
+    throw new AppError(MENSAGEM_SESSAO_ENCERRADA, 401);
   }
+
+  return claims;
 }

@@ -5,15 +5,15 @@ import {
   buscarVinculoUsuarioAtivo,
   listarClinicasAtivasDoUsuario,
 } from "@/modules/vinculos/infra/vinculos.service";
-import { emitirSessao, revogarAccessToken, sessaoAberta } from "./sessao.js";
+import { emitirSessao, sessaoAberta } from "./sessao.js";
 
 /**
  * Escolha da clínica ativa da sessão (tela de seleção após o login).
  *
  * A clínica ativa é contexto da SESSÃO, não da identidade: selecionar ou sair de
- * uma clínica reemite os tokens no mesmo `sid`, substituindo o refresh token e
- * revogando o access token anterior — nenhum token do contexto anterior continua
- * válido. O vínculo é sempre validado no servidor; o `clinicaId` enviado pelo
+ * uma clínica reemite os tokens no mesmo `sid` com um NOVO contexto (`ctx`),
+ * substituindo o refresh token registrado — nenhum token do contexto anterior
+ * continua válido, inclusive access tokens emitidos antes de um refresh. O vínculo é sempre validado no servidor; o `clinicaId` enviado pelo
  * cliente é apenas a escolha, nunca uma autorização.
  */
 
@@ -21,8 +21,6 @@ import { emitirSessao, revogarAccessToken, sessaoAberta } from "./sessao.js";
 export interface ContextoSessao {
   userId: string;
   sid: string;
-  /** Access token usado na requisição; é revogado ao trocar de contexto. */
-  accessToken: string;
 }
 
 export async function listarClinicasDisponiveisUseCase(userId: string): Promise<ClinicasDisponiveis> {
@@ -42,10 +40,9 @@ async function garantirSessaoAberta({ userId, sid }: ContextoSessao) {
   }
 }
 
+/** Novo contexto na mesma sessão: os tokens do contexto anterior deixam de valer. */
 async function trocarContexto(ctx: ContextoSessao, clinicaId: string | null): Promise<AuthTokens> {
-  const tokens = await emitirSessao(ctx.userId, clinicaId, ctx.sid);
-  await revogarAccessToken(ctx.accessToken);
-  return tokens;
+  return emitirSessao(ctx.userId, clinicaId, ctx.sid);
 }
 
 /** Define a clínica ativa da sessão, desde que exista vínculo válido com ela. */

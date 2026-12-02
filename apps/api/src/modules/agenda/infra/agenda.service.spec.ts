@@ -66,10 +66,18 @@ function consultaVinculoProfissional(usuarioId: string) {
   };
 }
 
+/** Dados cadastrais do paciente: ficha DESTA clínica (vínculo), nunca a identidade global. */
+const pacienteNaClinica = (campos: Record<string, true>) => ({
+  select: { id: true, vinculos: { where: { clinicaId: CLINICA }, select: campos, take: 1 } },
+});
+
 const includeCriacao = {
-  paciente: { select: { id: true, nome: true, telefone: true } },
+  paciente: pacienteNaClinica({ nome: true, telefone: true }),
   convenio: { select: { id: true, nome: true } },
 };
+
+/** Paciente como o Prisma devolve com `pacienteNaClinica` (ficha da clínica no vínculo). */
+const PACIENTE_COM_FICHA = { id: PACIENTE, vinculos: [{ nome: "Maria (ficha da clínica)", telefone: "8399" }] };
 
 describe("agenda.service", () => {
   beforeEach(() => {
@@ -79,7 +87,7 @@ describe("agenda.service", () => {
 
   describe("pegarAgendamentosDia", () => {
     it("filtra a agenda do dia pela clínica e pelo profissional", async () => {
-      prismaMock.agendamento.findMany.mockResolvedValue([{ id: AGENDAMENTO }] as never);
+      prismaMock.agendamento.findMany.mockResolvedValue([{ id: AGENDAMENTO, paciente: PACIENTE_COM_FICHA }] as never);
 
       const result = await pegarAgendamentosDia("2026-05-12", CLINICA, NUTRI);
 
@@ -94,6 +102,11 @@ describe("agenda.service", () => {
         }),
       );
       expect(result).toHaveLength(1);
+      // Nome e telefone vêm da ficha da clínica, achatados no formato da tela.
+      expect(prismaMock.agendamento.findMany.mock.calls[0][0]?.include?.paciente).toEqual(
+        pacienteNaClinica({ nome: true, telefone: true, email: true }),
+      );
+      expect(result[0].paciente).toEqual({ id: PACIENTE, nome: "Maria (ficha da clínica)", telefone: "8399" });
     });
   });
 
@@ -102,7 +115,7 @@ describe("agenda.service", () => {
       vinculoPaciente("ATIVO");
       vinculoProfissional("NUTRICIONISTA");
       prismaMock.convenio.findFirst.mockResolvedValue({ id: CONVENIO } as never);
-      prismaMock.agendamento.create.mockResolvedValue({ id: "novo" } as never);
+      prismaMock.agendamento.create.mockResolvedValue({ id: "novo", paciente: PACIENTE_COM_FICHA } as never);
 
       const result = await criarAgendamento(
         input({ convenioId: CONVENIO, observacao: "Primeira consulta" }),
@@ -212,7 +225,7 @@ describe("agenda.service", () => {
       vinculoPaciente("ATIVO");
       vinculoProfissional("NUTRICIONISTA");
       prismaMock.agendamento.findFirst.mockResolvedValue(null);
-      prismaMock.agendamento.create.mockResolvedValue({ id: "novo_encaixe" } as never);
+      prismaMock.agendamento.create.mockResolvedValue({ id: "novo_encaixe", paciente: PACIENTE_COM_FICHA } as never);
 
       const result = await criarAgendamento(input({ encaixe: true }), USUARIO, CLINICA);
 
@@ -275,7 +288,7 @@ describe("agenda.service", () => {
 
     it("edita campos simples sem revalidar paciente/profissional inalterados", async () => {
       prismaMock.agendamento.findFirst.mockResolvedValueOnce(existente as never).mockResolvedValueOnce(null);
-      prismaMock.agendamento.update.mockResolvedValue({ id: AGENDAMENTO } as never);
+      prismaMock.agendamento.update.mockResolvedValue({ id: AGENDAMENTO, paciente: PACIENTE_COM_FICHA } as never);
 
       await editarAgendamento(
         AGENDAMENTO,
@@ -289,7 +302,7 @@ describe("agenda.service", () => {
         where: { id: AGENDAMENTO },
         data: { pacienteId: PACIENTE, nutricionistaId: NUTRI, observacao: "teste" },
         include: {
-          paciente: { select: { id: true, nome: true, telefone: true, email: true } },
+          paciente: pacienteNaClinica({ nome: true, telefone: true, email: true }),
           convenio: { select: { id: true, nome: true } },
         },
       });
@@ -299,7 +312,7 @@ describe("agenda.service", () => {
       prismaMock.agendamento.findFirst.mockResolvedValueOnce(existente as never).mockResolvedValueOnce(null);
       vinculoPaciente("ATIVO");
       vinculoProfissional("ADMIN");
-      prismaMock.agendamento.update.mockResolvedValue({ id: AGENDAMENTO } as never);
+      prismaMock.agendamento.update.mockResolvedValue({ id: AGENDAMENTO, paciente: PACIENTE_COM_FICHA } as never);
 
       await editarAgendamento(
         AGENDAMENTO,
@@ -366,7 +379,7 @@ describe("agenda.service", () => {
       prismaMock.agendamento.findFirst
         .mockResolvedValueOnce({ ...existente, encaixe: true } as never)
         .mockResolvedValueOnce(null);
-      prismaMock.agendamento.update.mockResolvedValue({ id: AGENDAMENTO, encaixe: false } as never);
+      prismaMock.agendamento.update.mockResolvedValue({ id: AGENDAMENTO, encaixe: false, paciente: PACIENTE_COM_FICHA } as never);
 
       const result = await editarAgendamento(AGENDAMENTO, { encaixe: false }, CLINICA);
 
@@ -397,13 +410,12 @@ describe("agenda.service", () => {
         dataHora: new Date(DATA_HORA),
         encaixe: false,
       } as never);
-      prismaMock.agendamento.update.mockResolvedValue({ id: AGENDAMENTO, status: "PRESENTE" } as never);
+      prismaMock.agendamento.update.mockResolvedValue({ id: AGENDAMENTO, status: "PRESENTE", paciente: PACIENTE_COM_FICHA } as never);
 
       const result = await alterarStatusAgendamento(AGENDAMENTO, { status: "PRESENTE" }, CLINICA);
 
       expect(prismaMock.agendamento.findFirst).toHaveBeenCalledWith({
         where: { id: AGENDAMENTO, clinicaId: CLINICA },
-        include: { paciente: true },
       });
       expect(prismaMock.agendamento.update).toHaveBeenCalledWith({
         where: { id: AGENDAMENTO },
@@ -434,7 +446,7 @@ describe("agenda.service", () => {
   describe("excluirAgendamento", () => {
     it("exclui agendamento da própria clínica", async () => {
       prismaMock.agendamento.findFirst.mockResolvedValue({ id: AGENDAMENTO } as never);
-      prismaMock.agendamento.delete.mockResolvedValue({} as never);
+      prismaMock.agendamento.delete.mockResolvedValue({ paciente: PACIENTE_COM_FICHA } as never);
 
       await excluirAgendamento(AGENDAMENTO, CLINICA);
 
@@ -443,7 +455,7 @@ describe("agenda.service", () => {
       });
       expect(prismaMock.agendamento.delete).toHaveBeenCalledWith({
         where: { id: AGENDAMENTO },
-        include: { paciente: { select: { nome: true } } },
+        include: { paciente: pacienteNaClinica({ nome: true }) },
       });
     });
 
@@ -462,11 +474,13 @@ describe("agenda.service", () => {
         pacienteId: PACIENTE,
         nutricionistaId: NUTRI,
         criadoPorUsuarioId: USUARIO,
-        paciente: { id: PACIENTE, nome: "Maria" },
+        paciente: { id: PACIENTE, cpf: "12345678909", sexo: "FEMININO", dataNascimento: null },
         nutricionista: { id: NUTRI, nome: "Dra. Nutri", crn: "CRN-1 4567" },
         criadoPor: { id: USUARIO, nome: "Secretária", crn: null },
       } as never);
       prismaMock.clinicaPaciente.findUnique.mockResolvedValue({
+        nome: "Maria (ficha da clínica)",
+        numeroCarteira: "123",
         convenio: { id: CONVENIO, nome: "Unimed" },
       } as never);
       prismaMock.clinicaUsuario.findMany.mockResolvedValue([
@@ -487,8 +501,10 @@ describe("agenda.service", () => {
       );
       expect(prismaMock.clinicaPaciente.findUnique).toHaveBeenCalledWith({
         where: { clinicaId_pacienteId: { clinicaId: CLINICA, pacienteId: PACIENTE } },
-        select: { convenio: true },
+        select: expect.objectContaining({ nome: true, numeroCarteira: true, validadeCarteira: true, convenio: true }),
       });
+      // Identidade global (CPF) + ficha cadastral DESTA clínica.
+      expect(res.paciente).toMatchObject({ id: PACIENTE, cpf: "12345678909", nome: "Maria (ficha da clínica)", numeroCarteira: "123" });
       expect(prismaMock.clinicaUsuario.findMany).toHaveBeenCalledWith({
         where: { clinicaId: CLINICA, usuarioId: { in: [NUTRI, USUARIO] } },
         select: { usuarioId: true, perfil: true },

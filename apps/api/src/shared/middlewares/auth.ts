@@ -1,8 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import { CODIGOS_ERRO, type AuthUser, type Perfil } from '@nutricao/shared';
-import { redisGet } from '@/shared/providers/redis';
 import { AppError } from '@/shared/middlewares/errorHandler';
-import { verificarAccessToken, type SessaoClaims } from '@/modules/auth/application/sessao';
+import { autenticarAccessToken, type SessaoClaims } from '@/modules/auth/application/sessao';
 import { buscarVinculoUsuarioAtivo } from '@/modules/vinculos/infra/vinculos.service';
 
 /** Contexto autenticado da requisição: vínculo ATIVO + identificador da sessão. */
@@ -29,15 +28,12 @@ export function extrairBearerToken(req: Request): string {
   return authHeader.slice('Bearer '.length);
 }
 
-/** Access token presente, não revogado e assinado: devolve os identificadores da sessão. */
+/**
+ * Access token presente, assinado e do contexto VIGENTE da sessão (sessão aberta e
+ * sem troca de clínica desde a emissão): devolve os identificadores da sessão.
+ */
 async function autenticarToken(req: Request): Promise<SessaoClaims> {
-  const token = extrairBearerToken(req);
-
-  if (await redisGet(`bl:${token}`)) {
-    throw new AppError('Token inválido', 401);
-  }
-
-  return verificarAccessToken(token);
+  return autenticarAccessToken(extrairBearerToken(req));
 }
 
 /**
@@ -55,8 +51,10 @@ export async function authSessaoMiddleware(req: Request, _res: Response, next: N
  * - o token identifica apenas usuário, clínica ativa e sessão;
  * - sessão sem clínica selecionada não acessa dados (403 `CLINICA_NAO_SELECIONADA`);
  * - `perfil` e `tipoClinica` vêm do vínculo `ClinicaUsuario` ATIVO;
- * - vínculo inativo/inexistente ou clínica desativada invalida a sessão mesmo com
- *   token válido (401).
+ * - vínculo inativo/inexistente ou clínica desativada deixa de autorizar a clínica
+ *   imediatamente, mesmo com token válido: 403 `VINCULO_INATIVO`. A AUTENTICAÇÃO
+ *   continua válida (não é 401): o cliente volta para a seleção de clínica sem logout,
+ *   e o refresh reemite a sessão sem clínica.
  */
 export async function authMiddleware(req: Request, _res: Response, next: NextFunction) {
   const sessao = await autenticarToken(req);
@@ -72,7 +70,11 @@ export async function authMiddleware(req: Request, _res: Response, next: NextFun
 
   const vinculo = await buscarVinculoUsuarioAtivo(userId, clinicaId);
   if (!vinculo) {
-    throw new AppError('Acesso à clínica revogado ou inexistente', 401);
+    throw new AppError(
+      'Seu acesso a esta clínica foi encerrado. Selecione outra clínica.',
+      403,
+      CODIGOS_ERRO.VINCULO_INATIVO,
+    );
   }
 
   req.sessao = sessao;

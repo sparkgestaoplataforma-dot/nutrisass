@@ -48,3 +48,21 @@ export const StatusAgendamento = {
 } as const;
 
 export type StatusAgendamento = (typeof StatusAgendamento)[keyof typeof StatusAgendamento];
+
+/** Finalidade de um `Termo` global (documento versionado). */
+export const TipoTermo = {
+  COMPARTILHAMENTO_DE_DADOS_PACIENTE: 'COMPARTILHAMENTO_DE_DADOS_PACIENTE',
+} as const;
+
+export type TipoTermo = (typeof TipoTermo)[keyof typeof TipoTermo];
+
+/** Situação de uma `AssinaturaTermo` (solicitação + decisão do signatário). */
+export const StatusAssinaturaTermo = {
+  PENDENTE: 'PENDENTE',
+  ACEITO: 'ACEITO',
+  RECUSADO: 'RECUSADO',
+  REVOGADO: 'REVOGADO',
+  EXPIRADO: 'EXPIRADO',
+} as const;
+
+export type StatusAssinaturaTermo = (typeof StatusAssinaturaTermo)[keyof typeof StatusAssinaturaTermo];

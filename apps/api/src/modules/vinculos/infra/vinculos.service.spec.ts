@@ -6,6 +6,9 @@ import {
   garantirProfissionalVinculado,
   garantirPacienteVinculado,
   escopoLeituraHistorico,
+  compartilhamentoHistoricoAutorizado,
+  fichaDoPaciente,
+  pacienteNaClinica,
 } from "./vinculos.service";
 
 const CLINICA_A = "clinica-a";
@@ -169,33 +172,39 @@ describe("vinculos.service", () => {
     });
   });
 
-  describe("escopoLeituraHistorico (consentimento global do paciente)", () => {
+  describe("escopoLeituraHistorico (aceite do termo de compartilhamento por clínica solicitante)", () => {
     const CLINICA_C = "clinica-c";
 
     function vinculoDaSessao(status: "ATIVO" | "INATIVO" | null) {
       prismaMock.clinicaPaciente.findUnique.mockResolvedValue(status ? ({ status } as never) : null);
     }
 
-    /** Vínculos devolvidos somente quando o paciente assinou o termo (filtro na consulta). */
-    function vinculosComConsentimento(vinculos: Array<{ clinicaId: string; status: "ATIVO" | "INATIVO" }>) {
-      prismaMock.clinicaPaciente.findMany.mockResolvedValue(vinculos as never);
+    /** Aceite vigente do paciente para a clínica consultada (ou nenhum). */
+    function aceiteVigente(existe: boolean) {
+      prismaMock.assinaturaTermo.findFirst.mockResolvedValue(existe ? ({ id: "aceite" } as never) : null);
     }
 
-    it("consulta os vínculos do paciente exigindo termoAssinado = true", async () => {
+    it("consulta o aceite VIGENTE do termo de compartilhamento do paciente para a clínica da sessão", async () => {
       vinculoDaSessao("ATIVO");
-      vinculosComConsentimento([]);
+      aceiteVigente(false);
 
       await escopoLeituraHistorico(PACIENTE, CLINICA_B);
 
-      expect(prismaMock.clinicaPaciente.findMany).toHaveBeenCalledWith({
-        where: { pacienteId: PACIENTE, paciente: { termoAssinado: true } },
-        select: { clinicaId: true, status: true },
+      expect(prismaMock.assinaturaTermo.findFirst).toHaveBeenCalledWith({
+        where: {
+          pacienteId: PACIENTE,
+          clinicaSolicitanteId: CLINICA_B,
+          status: "ACEITO",
+          revogadoEm: null,
+          termo: { tipo: "COMPARTILHAMENTO_DE_DADOS_PACIENTE" },
+        },
+        select: { id: true },
       });
     });
 
-    it("sem consentimento: somente o histórico da própria clínica", async () => {
+    it("sem aceite: somente o histórico da própria clínica (o vínculo sozinho não compartilha)", async () => {
       vinculoDaSessao("ATIVO");
-      vinculosComConsentimento([]);
+      aceiteVigente(false);
 
       await expect(escopoLeituraHistorico(PACIENTE, CLINICA_B)).resolves.toEqual({
         pacienteId: PACIENTE,
@@ -203,39 +212,57 @@ describe("vinculos.service", () => {
       });
     });
 
-    it("com consentimento: histórico de todas as clínicas às quais o paciente está vinculado", async () => {
+    it("com aceite vigente: TODO o histórico do paciente, de qualquer clínica de origem", async () => {
       vinculoDaSessao("ATIVO");
-      vinculosComConsentimento([
-        { clinicaId: CLINICA_A, status: "ATIVO" },
-        { clinicaId: CLINICA_B, status: "ATIVO" },
-        { clinicaId: CLINICA_C, status: "INATIVO" },
-      ]);
+      aceiteVigente(true);
 
-      await expect(escopoLeituraHistorico(PACIENTE, CLINICA_B)).resolves.toEqual({
-        pacienteId: PACIENTE,
-        clinicaId: { in: [CLINICA_A, CLINICA_B, CLINICA_C] },
-      });
+      await expect(escopoLeituraHistorico(PACIENTE, CLINICA_B)).resolves.toEqual({ pacienteId: PACIENTE });
+      // Não depende de quais clínicas estão vinculadas ao paciente.
+      expect(prismaMock.clinicaPaciente.findMany).not.toHaveBeenCalled();
     });
 
-    it("vínculo da sessão encerrado (INATIVO): mesmo com consentimento, apenas o próprio histórico", async () => {
+    it("vínculo da sessão encerrado (INATIVO): mesmo com aceite, apenas o próprio histórico", async () => {
       vinculoDaSessao("INATIVO");
-      vinculosComConsentimento([
-        { clinicaId: CLINICA_A, status: "ATIVO" },
-        { clinicaId: CLINICA_B, status: "INATIVO" },
-      ]);
+      aceiteVigente(true);
 
       await expect(escopoLeituraHistorico(PACIENTE, CLINICA_B)).resolves.toEqual({
         pacienteId: PACIENTE,
         clinicaId: CLINICA_B,
       });
+      expect(prismaMock.assinaturaTermo.findFirst).not.toHaveBeenCalled();
     });
 
-    it("clínica sem vínculo com o paciente: 404, mesmo com consentimento", async () => {
+    it("clínica sem vínculo com o paciente: 404, sem consultar a autorização", async () => {
       vinculoDaSessao(null);
-      vinculosComConsentimento([{ clinicaId: CLINICA_A, status: "ATIVO" }]);
+      aceiteVigente(true);
 
       await expect(escopoLeituraHistorico(PACIENTE, CLINICA_C)).rejects.toMatchObject({ statusCode: 404 });
-      expect(prismaMock.clinicaPaciente.findMany).not.toHaveBeenCalled();
+      expect(prismaMock.assinaturaTermo.findFirst).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("compartilhamentoHistoricoAutorizado", () => {
+    it("é verdadeiro apenas com aceite vigente para a própria clínica", async () => {
+      prismaMock.assinaturaTermo.findFirst.mockResolvedValueOnce({ id: "aceite" } as never);
+      await expect(compartilhamentoHistoricoAutorizado(PACIENTE, CLINICA_A)).resolves.toBe(true);
+
+      prismaMock.assinaturaTermo.findFirst.mockResolvedValueOnce(null);
+      await expect(compartilhamentoHistoricoAutorizado(PACIENTE, CLINICA_B)).resolves.toBe(false);
+      expect(prismaMock.assinaturaTermo.findFirst.mock.calls[1][0]?.where).toMatchObject({
+        clinicaSolicitanteId: CLINICA_B,
+      });
+    });
+  });
+
+  describe("pacienteNaClinica / fichaDoPaciente", () => {
+    it("lê os dados cadastrais da ficha da clínica informada e achata o resultado", () => {
+      expect(pacienteNaClinica(CLINICA_A, { nome: true })).toEqual({
+        select: { id: true, vinculos: { where: { clinicaId: CLINICA_A }, select: { nome: true }, take: 1 } },
+      });
+      expect(fichaDoPaciente({ id: PACIENTE, vinculos: [{ nome: "Ficha da A" }] })).toEqual({
+        id: PACIENTE,
+        nome: "Ficha da A",
+      });
     });
   });
 });

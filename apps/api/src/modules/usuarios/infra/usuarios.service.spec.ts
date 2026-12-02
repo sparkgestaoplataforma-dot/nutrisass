@@ -2,18 +2,43 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import bcrypt from "bcryptjs";
 import { prismaMock } from "@/shared/providers/__mocks__/prisma";
 import { AppError } from "@/shared/middlewares/errorHandler";
+import { enviarEmail, type MensagemEmail } from "@/shared/providers/email";
+import { redisSetComValidade } from "@/shared/providers/redis";
+import { hashToken } from "@/shared/utils/token";
 import {
   pegarUsuarios,
   pegarTodosNutricionistas,
   criarUsuario,
   editarUsuario,
   excluirUsuario,
-  esqueciSenha,
-  alterarSenha,
+  solicitarRedefinicaoSenha,
+  redefinirSenhaComToken,
+  VALIDADE_REDEFINICAO_MINUTOS,
   obterMeuPerfil,
   atualizarMeuPerfil,
   type AtorGestaoUsuarios,
 } from "./usuarios.service";
+
+// Redis em memória (com validade ignorada): o suficiente para SET/NX, GET, DEL e GETDEL.
+const { redisMemoria } = vi.hoisted(() => ({ redisMemoria: new Map<string, string>() }));
+vi.mock("@/shared/providers/redis", () => ({
+  redisGet: vi.fn(async (k: string) => redisMemoria.get(k) ?? null),
+  redisDel: vi.fn(async (k: string) => {
+    redisMemoria.delete(k);
+  }),
+  redisGetDel: vi.fn(async (k: string) => {
+    const valor = redisMemoria.get(k) ?? null;
+    redisMemoria.delete(k);
+    return valor;
+  }),
+  redisSetComValidade: vi.fn(async (k: string, v: string, _s: number, nx = false) => {
+    if (nx && redisMemoria.has(k)) return false;
+    redisMemoria.set(k, v);
+    return true;
+  }),
+}));
+
+vi.mock("@/shared/providers/email", () => ({ enviarEmail: vi.fn().mockResolvedValue(true) }));
 
 vi.mock("bcryptjs", () => ({
   default: {
@@ -184,7 +209,7 @@ describe("usuarios.service (contrato atual sobre vínculos ClinicaUsuario)", () 
       expect(prismaMock.usuario.update).not.toHaveBeenCalled();
     });
 
-    it("recadastrar usuário excluído desta clínica reativa o vínculo (sem duplicar a identidade)", async () => {
+    it("recadastrar usuário excluído desta clínica reativa SOMENTE o vínculo e o perfil (identidade intacta)", async () => {
       prismaMock.usuario.findUnique.mockResolvedValue({ id: USUARIO } as never);
       prismaMock.clinicaUsuario.findUnique.mockResolvedValue({ status: "INATIVO" } as never);
       prismaMock.clinicaUsuario.count.mockResolvedValue(0);
@@ -195,16 +220,9 @@ describe("usuarios.service (contrato atual sobre vínculos ClinicaUsuario)", () 
       expect(prismaMock.clinicaUsuario.count).toHaveBeenCalledWith({
         where: { usuarioId: USUARIO, clinicaId: { not: CLINICA } },
       });
-      expect(prismaMock.usuario.update).toHaveBeenCalledWith({
-        where: { id: USUARIO },
-        data: {
-          nome: "Ana",
-          email: "ana@nutri.com",
-          cpf: CPF_NORMALIZADO,
-          senha: "hashed_password",
-          crn: "CRN-3 1",
-        },
-      });
+      // Nome, e-mail, CPF e senha da identidade global nunca são sobrescritos.
+      expect(prismaMock.usuario.update).not.toHaveBeenCalled();
+      expect(prismaMock.$transaction).not.toHaveBeenCalled();
       expect(prismaMock.clinicaUsuario.update).toHaveBeenCalledWith(
         expect.objectContaining({ where: chave, data: { status: "ATIVO", perfil: "NUTRICIONISTA" } }),
       );
@@ -212,16 +230,16 @@ describe("usuarios.service (contrato atual sobre vínculos ClinicaUsuario)", () 
       expect(result).toEqual(usuarioDaTela);
     });
 
-    it("não reativa usuário informando o CPF de outro usuário (409 'CPF já cadastrado')", async () => {
+    it("reativação não redefine a senha nem usa o CPF informado (mesmo que seja de outro usuário)", async () => {
       usuariosExistentes({ email: { id: USUARIO }, cpf: { id: "outro-usuario" } });
       prismaMock.clinicaUsuario.findUnique.mockResolvedValue({ status: "INATIVO" } as never);
       prismaMock.clinicaUsuario.count.mockResolvedValue(0);
+      prismaMock.clinicaUsuario.update.mockResolvedValue(vinculo("NUTRICIONISTA"));
 
-      await expect(criarUsuario(CLINICA, novoUsuario, ADMIN)).rejects.toThrow(
-        new AppError("CPF já cadastrado", 409),
-      );
+      await expect(criarUsuario(CLINICA, novoUsuario, ADMIN)).resolves.toEqual(usuarioDaTela);
+      expect(bcrypt.hash).not.toHaveBeenCalled();
       expect(prismaMock.usuario.update).not.toHaveBeenCalled();
-      expect(prismaMock.clinicaUsuario.update).not.toHaveBeenCalled();
+      expect(prismaMock.clinicaUsuario.update.mock.calls[0][0].data).toEqual({ status: "ATIVO", perfil: "NUTRICIONISTA" });
     });
 
     it("não reativa nem altera identidade que pertence também a outra clínica (409)", async () => {
@@ -388,36 +406,113 @@ describe("usuarios.service (contrato atual sobre vínculos ClinicaUsuario)", () 
     });
   });
 
-  describe("esqueciSenha", () => {
-    it("deve retornar sucesso se o e-mail existir", async () => {
-      prismaMock.usuario.findUnique.mockResolvedValue({ id: USUARIO } as never);
+  describe("recuperação de senha por link enviado ao e-mail", () => {
+    const EMAIL = "ana@nutri.com";
+    const usuarioExistente = () =>
+      prismaMock.usuario.findUnique.mockResolvedValue({ id: USUARIO, nome: "Ana", email: EMAIL } as never);
 
-      const result = await esqueciSenha("teste@example.com");
+    const ultimaMensagem = () => vi.mocked(enviarEmail).mock.calls.at(-1)?.[0] as MensagemEmail;
+    const tokenDoLink = (m: MensagemEmail) => m.texto.match(/redefinir-senha\/([A-Za-z0-9_-]+)/)?.[1] ?? "";
 
-      expect(result.found).toBe(true);
+    beforeEach(() => {
+      redisMemoria.clear();
+      vi.mocked(enviarEmail).mockResolvedValue(true);
     });
 
-    it("deve lançar erro se o e-mail não existir", async () => {
+    it("e-mail cadastrado: envia um link de uso único ao próprio usuário, guardando só o hash do token", async () => {
+      usuarioExistente();
+
+      await solicitarRedefinicaoSenha(EMAIL);
+
+      expect(enviarEmail).toHaveBeenCalledOnce();
+      const mensagem = ultimaMensagem();
+      expect(mensagem.para).toBe(EMAIL);
+      expect(mensagem.texto).toContain(`expira em ${VALIDADE_REDEFINICAO_MINUTOS} minutos`);
+      expect(mensagem.html).toContain("Criar nova senha");
+      const token = tokenDoLink(mensagem);
+      expect(token).toMatch(/^[A-Za-z0-9_-]{43}$/);
+      // Somente o hash fica armazenado; o token não aparece em nenhuma chave ou valor.
+      expect(redisMemoria.get(`redefinir-senha:token:${hashToken(token)}`)).toBe(USUARIO);
+      expect(JSON.stringify([...redisMemoria])).not.toContain(token);
+      expect(mensagem.chaveIdempotencia).toBe(`redefinir-senha/${hashToken(token)}`);
+      expect(vi.mocked(redisSetComValidade).mock.calls.some(([, , segundos]) => segundos === VALIDADE_REDEFINICAO_MINUTOS * 60)).toBe(true);
+    });
+
+    it("e-mail não cadastrado: nada é enviado e a função não revela isso (não lança)", async () => {
       prismaMock.usuario.findUnique.mockResolvedValue(null);
 
-      await expect(esqueciSenha("naoexiste@example.com")).rejects.toThrow(
-        new AppError("Email não encontrado", 404),
-      );
+      await expect(solicitarRedefinicaoSenha("naoexiste@example.com")).resolves.toBeUndefined();
+      expect(enviarEmail).not.toHaveBeenCalled();
     });
-  });
 
-  describe("alterarSenha", () => {
-    it("deve alterar a senha com sucesso", async () => {
+    it("pedidos repetidos em sequência geram um único e-mail", async () => {
+      usuarioExistente();
+
+      await solicitarRedefinicaoSenha(EMAIL);
+      await solicitarRedefinicaoSenha(EMAIL);
+
+      expect(enviarEmail).toHaveBeenCalledOnce();
+    });
+
+    it("um novo link invalida o anterior", async () => {
+      usuarioExistente();
+      await solicitarRedefinicaoSenha(EMAIL);
+      const primeiro = tokenDoLink(ultimaMensagem());
+      redisMemoria.delete(`redefinir-senha:reenvio:${USUARIO}`); // passou o intervalo de reenvio
+
+      await solicitarRedefinicaoSenha(EMAIL);
+      const segundo = tokenDoLink(ultimaMensagem());
       prismaMock.usuario.update.mockResolvedValue({ id: USUARIO } as never);
 
-      const result = await alterarSenha("teste@example.com", "nova-senha");
+      await expect(redefinirSenhaComToken(primeiro, "nova-senha")).rejects.toMatchObject({ statusCode: 400 });
+      await expect(redefinirSenhaComToken(segundo, "nova-senha")).resolves.toBeUndefined();
+    });
+
+    it("falha no envio: nenhum link fica válido e o usuário pode pedir de novo", async () => {
+      usuarioExistente();
+      vi.mocked(enviarEmail).mockResolvedValueOnce(false);
+
+      await solicitarRedefinicaoSenha(EMAIL);
+
+      expect(redisMemoria.size).toBe(0);
+      await solicitarRedefinicaoSenha(EMAIL);
+      expect(enviarEmail).toHaveBeenCalledTimes(2);
+    });
+
+    it("sem Redis disponível para registrar o token, nenhum e-mail com link inútil é enviado", async () => {
+      usuarioExistente();
+      vi.mocked(redisSetComValidade)
+        .mockResolvedValueOnce(true) // intervalo de reenvio
+        .mockResolvedValueOnce(false); // registro do token
+
+      await solicitarRedefinicaoSenha(EMAIL);
+
+      expect(enviarEmail).not.toHaveBeenCalled();
+    });
+
+    it("token válido: altera a senha (hash) do usuário do link e é consumido no primeiro uso", async () => {
+      usuarioExistente();
+      await solicitarRedefinicaoSenha(EMAIL);
+      const token = tokenDoLink(ultimaMensagem());
+      prismaMock.usuario.update.mockResolvedValue({ id: USUARIO } as never);
+
+      await redefinirSenhaComToken(token, "nova-senha");
 
       expect(bcrypt.hash).toHaveBeenCalledWith("nova-senha", 10);
       expect(prismaMock.usuario.update).toHaveBeenCalledWith({
-        where: { email: "teste@example.com" },
+        where: { id: USUARIO },
         data: { senha: "hashed_password" },
       });
-      expect(result.senhaAtualizada).toBe(true);
+      // Uso único: o mesmo link não funciona de novo.
+      await expect(redefinirSenhaComToken(token, "outra-senha")).rejects.toThrow(
+        new AppError("Este link é inválido ou expirou. Solicite uma nova redefinição de senha.", 400),
+      );
+      expect(prismaMock.usuario.update).toHaveBeenCalledOnce();
+    });
+
+    it("token inexistente ou expirado: 400 sem alterar nenhuma senha", async () => {
+      await expect(redefinirSenhaComToken("A".repeat(43), "nova-senha")).rejects.toMatchObject({ statusCode: 400 });
+      expect(prismaMock.usuario.update).not.toHaveBeenCalled();
     });
   });
 

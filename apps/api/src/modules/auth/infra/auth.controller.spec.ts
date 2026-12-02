@@ -58,7 +58,7 @@ describe("auth.controller", () => {
         tipoClinica: "CLINICA",
         sid: "sessao-1",
       },
-      sessao: { userId: "user-1", clinicaId: null, sid: "sessao-1" },
+      sessao: { userId: "user-1", clinicaId: null, sid: "sessao-1", ctx: "ctx-1" },
     };
     mockRes = {
       json: vi.fn(),
@@ -100,7 +100,7 @@ describe("auth.controller", () => {
     it("deve encerrar somente a sessão atual", async () => {
       await logout(req(), res());
 
-      expect(logoutUseCase.logoutUseCase).toHaveBeenCalledWith("user-1", "sessao-1", "token123");
+      expect(logoutUseCase.logoutUseCase).toHaveBeenCalledWith("user-1", "sessao-1");
       expect(mockRes.json).toHaveBeenCalledWith(expect.objectContaining({ success: true }));
     });
   });
@@ -133,13 +133,13 @@ describe("auth.controller", () => {
       });
     });
 
-    it("selecionarClinica repassa a sessão, o token atual e a clínica escolhida", async () => {
+    it("selecionarClinica repassa a sessão e a clínica escolhida", async () => {
       mockReq.body = { clinicaId: "clinica-2" };
 
       await selecionarClinica(req(), res());
 
       expect(clinicaSessao.selecionarClinicaUseCase).toHaveBeenCalledWith(
-        { userId: "user-1", sid: "sessao-1", accessToken: "token123" },
+        { userId: "user-1", sid: "sessao-1" },
         "clinica-2",
       );
       expect(mockRes.json).toHaveBeenCalledWith({
@@ -148,13 +148,12 @@ describe("auth.controller", () => {
       });
     });
 
-    it("sairDaClinica repassa a sessão e o token atual", async () => {
+    it("sairDaClinica repassa a sessão", async () => {
       await sairDaClinica(req(), res());
 
       expect(clinicaSessao.sairDaClinicaUseCase).toHaveBeenCalledWith({
         userId: "user-1",
         sid: "sessao-1",
-        accessToken: "token123",
       });
       expect(mockRes.json).toHaveBeenCalledWith({
         success: true,

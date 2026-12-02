@@ -15,6 +15,7 @@ import { avaliacoesRoutes } from "../modules/avaliacoes/infra/avaliacoes.routes.
 import { planosAlimentaresRoutes } from "../modules/planos-alimentares/infra/planos-alimentares.routes.js";
 import { alimentosRoutes } from "../modules/alimentos/infra/alimentos.routes.js";
 import { notificacaoRoutes } from "../modules/notificacoes/infra/notificacoes.routes.js";
+import { consentimentosRoutes } from "../modules/consentimentos/infra/consentimentos.routes.js";
 
 const router = Router();
 
@@ -34,5 +35,6 @@ router.use("/avaliacoes", avaliacoesRoutes);
 router.use("/planos-alimentares", planosAlimentaresRoutes);
 router.use("/alimentos", alimentosRoutes);
 router.use("/notificacoes", notificacaoRoutes);
+router.use("/consentimentos", consentimentosRoutes);
 
 export { router };
