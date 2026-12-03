@@ -220,6 +220,8 @@ model Convenio {
   nome         String
   registroANS  String?  @map("registro_ans")
   logomarca    String?
+  /// Exclusão pela clínica apenas oculta o registro (SAASN-184): o histórico que o referencia é preservado.
+  ativo        Boolean  @default(true)
   criadoEm     DateTime @default(now()) @map("criado_em")
   atualizadoEm DateTime @updatedAt @map("atualizado_em")
 
@@ -244,7 +246,7 @@ model ClinicaPaciente {
   pacienteId       String        @map("paciente_id")
   paciente         Paciente      @relation(fields: [pacienteId], references: [id])
   convenioId       String?       @map("convenio_id")
-  convenio         Convenio?     @relation(fields: [convenioId], references: [id])
+  convenio         Convenio?     @relation(fields: [convenioId], references: [id], onDelete: Restrict)
   nome             String
   email            String?
   telefone         String?
@@ -289,7 +291,7 @@ model Agendamento {
   nutricionista   Usuario @relation("nutricionista", fields: [nutricionistaId], references: [id])
 
   convenioId String?   @map("convenio_id")
-  convenio   Convenio? @relation(fields: [convenioId], references: [id])
+  convenio   Convenio? @relation(fields: [convenioId], references: [id], onDelete: Restrict)
 
   dataHora     DateTime          @map("data_hora")
   tipo         TipoAgendamento
@@ -495,6 +497,8 @@ model ExameBase {
   valorMaximo Float?                 @map("valor_maximo")
   unidade     String?
   isBase      Boolean                @default(false) @map("is_base")
+  /// Exclusão pela clínica apenas oculta o registro (SAASN-184): o histórico que o referencia é preservado.
+  ativo       Boolean                @default(true)
   criadoEm    DateTime               @default(now()) @map("criado_em")
   itens       SolicitacaoExameItem[]
 
@@ -529,7 +533,7 @@ model SolicitacaoExameItem {
   solicitacaoId String           @map("solicitacao_id")
   solicitacao   SolicitacaoExame @relation(fields: [solicitacaoId], references: [id], onDelete: Cascade)
   exameBaseId   String           @map("exame_base_id")
-  exameBase     ExameBase        @relation(fields: [exameBaseId], references: [id])
+  exameBase     ExameBase        @relation(fields: [exameBaseId], references: [id], onDelete: Restrict)
   dataResultado DateTime?        @map("data_resultado")
   resultado     String?
 
@@ -601,9 +605,9 @@ model PlanoAlimento {
   opcaoRefeicaoId String             @map("opcao_refeicao_id")
   opcaoRefeicao   PlanoOpcaoRefeicao @relation(fields: [opcaoRefeicaoId], references: [id], onDelete: Cascade)
   alimentoId      String?            @map("alimento_id")
-  alimentoRel     Alimento?          @relation(fields: [alimentoId], references: [id])
+  alimentoRel     Alimento?          @relation(fields: [alimentoId], references: [id], onDelete: Restrict)
   medidaCaseiraId String?            @map("medida_caseira_id")
-  medidaCaseira   MedidaCaseira?     @relation(fields: [medidaCaseiraId], references: [id])
+  medidaCaseira   MedidaCaseira?     @relation(fields: [medidaCaseiraId], references: [id], onDelete: Restrict)
   alimento        String
   quantidade      Float
   unidade         String
@@ -633,6 +637,8 @@ model Alimento {
   carboidratos    Float?
   gorduras        Float?
   fibra           Float?
+  /// Exclusão pela clínica apenas oculta o registro (SAASN-184): o histórico que o referencia é preservado.
+  ativo           Boolean         @default(true)
   criadoEm        DateTime        @default(now()) @map("criado_em")
   atualizadoEm    DateTime        @updatedAt @map("atualizado_em")
   medidasCaseiras MedidaCaseira[]
@@ -648,6 +654,8 @@ model MedidaCaseira {
   alimento           Alimento        @relation(fields: [alimentoId], references: [id], onDelete: Cascade)
   nome               String
   quantidadeEmGramas Float           @map("quantidade_em_gramas")
+  /// Medida removida na edição do alimento fica oculta, nunca apagada: planos antigos a referenciam (SAASN-184).
+  ativo              Boolean         @default(true)
   criadoEm           DateTime        @default(now()) @map("criado_em")
   planosAlimentos    PlanoAlimento[]
 

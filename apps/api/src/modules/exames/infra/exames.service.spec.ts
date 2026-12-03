@@ -37,7 +37,7 @@ describe('Exames Service', () => {
       });
 
       expect(prismaMock.exameBase.findMany).toHaveBeenCalledWith({
-        where: { clinicaId, isBase: true },
+        where: { clinicaId, ativo: true, isBase: true },
         orderBy: { nome: 'asc' },
       });
       expect(res.data).toHaveLength(1);
@@ -82,7 +82,7 @@ describe('Exames Service', () => {
       await examesService.editarExameBase('ex-1', clinicaId, { nome: 'Alterado', unidade: 'mg/dL' });
 
       expect(prismaMock.exameBase.findFirst).toHaveBeenCalledWith({
-        where: { id: 'ex-1', clinicaId },
+        where: { id: 'ex-1', clinicaId, ativo: true },
       });
       expect(prismaMock.exameBase.update).toHaveBeenCalledWith({
         where: { id: 'ex-1' },

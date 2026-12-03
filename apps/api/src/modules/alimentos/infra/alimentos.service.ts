@@ -1,4 +1,4 @@
-import { prisma } from "@/shared/providers/prisma";
+import { prisma, type Prisma } from "@/shared/providers/prisma";
 import { AppError } from "@/shared/middlewares/errorHandler";
 import { AlimentoInput } from "@nutricao/shared";
 
@@ -11,7 +11,8 @@ export async function pegarAlimentos(
 ) {
   const skip = (page - 1) * limit;
 
-  const where: any = {};
+  // Alimentos ocultos (excluídos) não aparecem na busca (SAASN-184).
+  const where: any = { ativo: true };
 
   if (tipo === "taco") {
     where.clinicaId = null;
@@ -33,7 +34,7 @@ export async function pegarAlimentos(
     prisma.alimento.findMany({
       where,
       include: {
-        medidasCaseiras: true,
+        medidasCaseiras: { where: { ativo: true } },
       },
       orderBy: [
         { clinicaId: "desc" }, // Prioriza listar os da clínica primeiro se houver
@@ -76,6 +77,10 @@ export async function criarAlimento(clinicaId: string, data: AlimentoInput) {
   return alimento;
 }
 
+/**
+ * Leitura por id: encontra também alimentos ocultos, porque planos alimentares antigos
+ * os referenciam. As medidas listadas são só as ativas (as que podem ser escolhidas).
+ */
 export async function pegarAlimentoPorId(id: string, clinicaId: string) {
   const alimento = await prisma.alimento.findFirst({
     where: {
@@ -83,7 +88,7 @@ export async function pegarAlimentoPorId(id: string, clinicaId: string) {
       OR: [{ clinicaId: null }, { clinicaId: clinicaId }],
     },
     include: {
-      medidasCaseiras: true,
+      medidasCaseiras: { where: { ativo: true } },
     },
   });
 
@@ -94,13 +99,56 @@ export async function pegarAlimentoPorId(id: string, clinicaId: string) {
   return alimento;
 }
 
+/**
+ * Atualiza as medidas caseiras sem nunca apagar (SAASN-184): planos alimentares já
+ * montados referenciam a medida e recalculam macros a partir dos gramas dela.
+ * - medida igual (mesmo nome e gramas) a uma ativa: mantida;
+ * - medida nova ou com gramas alterados: criada como nova medida;
+ * - medida ativa que não veio no payload: ocultada (`ativo = false`).
+ */
+async function sincronizarMedidasCaseiras(
+  tx: Prisma.TransactionClient,
+  alimentoId: string,
+  medidas: NonNullable<AlimentoInput["medidasCaseiras"]>,
+) {
+  const atuais = await tx.medidaCaseira.findMany({
+    where: { alimentoId, ativo: true },
+    select: { id: true, nome: true, quantidadeEmGramas: true },
+  });
+
+  const mantidas = new Set<string>();
+  for (const medida of medidas) {
+    const igual = atuais.find(
+      (a) =>
+        !mantidas.has(a.id) &&
+        a.nome === medida.nome &&
+        a.quantidadeEmGramas === medida.quantidadeEmGramas,
+    );
+    if (igual) {
+      mantidas.add(igual.id);
+      continue;
+    }
+    await tx.medidaCaseira.create({
+      data: { alimentoId, nome: medida.nome, quantidadeEmGramas: medida.quantidadeEmGramas },
+    });
+  }
+
+  const removidas = atuais.filter((a) => !mantidas.has(a.id)).map((a) => a.id);
+  if (removidas.length > 0) {
+    await tx.medidaCaseira.updateMany({
+      where: { id: { in: removidas } },
+      data: { ativo: false },
+    });
+  }
+}
+
 export async function atualizar(
   id: string,
   clinicaId: string,
   data: AlimentoInput,
 ) {
   const alimento = await prisma.alimento.findFirst({
-    where: { id, clinicaId },
+    where: { id, clinicaId, ativo: true },
   });
 
   if (!alimento) {
@@ -112,22 +160,14 @@ export async function atualizar(
 
   const { medidasCaseiras, ...alimentoData } = data;
 
-  const updated = await prisma.alimento.update({
-    where: { id },
-    data: {
-      ...alimentoData,
-      medidasCaseiras: {
-        deleteMany: {},
-        create:
-          medidasCaseiras?.map((m) => ({
-            nome: m.nome,
-            quantidadeEmGramas: m.quantidadeEmGramas,
-          })) || [],
-      },
-    },
-    include: {
-      medidasCaseiras: true,
-    },
+  const updated = await prisma.$transaction(async (tx) => {
+    // Sem `medidasCaseiras` no payload, as medidas atuais ficam como estão.
+    if (medidasCaseiras) await sincronizarMedidasCaseiras(tx, id, medidasCaseiras);
+    return tx.alimento.update({
+      where: { id },
+      data: alimentoData,
+      include: { medidasCaseiras: { where: { ativo: true } } },
+    });
   });
 
   return updated;
@@ -135,7 +175,7 @@ export async function atualizar(
 
 export async function excluir(id: string, clinicaId: string) {
   const alimento = await prisma.alimento.findFirst({
-    where: { id, clinicaId },
+    where: { id, clinicaId, ativo: true },
   });
 
   if (!alimento) {
@@ -145,8 +185,10 @@ export async function excluir(id: string, clinicaId: string) {
     );
   }
 
-  await prisma.alimento.delete({
+  // Apenas oculta: planos alimentares já montados continuam com o alimento e as medidas.
+  await prisma.alimento.update({
     where: { id },
+    data: { ativo: false },
   });
 
   return { message: "Alimento excluído com sucesso" };
