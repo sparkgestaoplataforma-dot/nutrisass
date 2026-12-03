@@ -46,3 +46,43 @@ export const consultaCpfRateLimiter = rateLimit({
     message: "Muitas consultas de CPF. Aguarde alguns instantes.",
   },
 });
+
+/**
+ * Login: contra força bruta de senha. Só tentativas malsucedidas contam
+ * (10 a cada 15 min por IP); logins bem-sucedidos não consomem a cota.
+ */
+export const loginRateLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 10,
+  skipSuccessfulRequests: true,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    message: "Muitas tentativas de login. Aguarde alguns minutos e tente novamente.",
+  },
+});
+
+/** Renovação de sessão: 30 req/min por IP, com contagem própria (não somada a outras rotas). */
+export const refreshRateLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    message: "Muitas requisições. Tente novamente em alguns instantes.",
+  },
+});
+
+/** Onboarding público (cadastro de clínica): 5 cadastros por hora por IP. */
+export const onboardingRateLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  max: 5,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    message: "Muitos cadastros a partir desta rede. Tente novamente mais tarde.",
+  },
+});
