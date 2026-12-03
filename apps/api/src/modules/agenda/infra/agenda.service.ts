@@ -43,6 +43,7 @@ const PERFIS_ATENDIMENTO = ["NUTRICIONISTA", "ADMIN"] as const;
  *   estar em dois lugares), com mensagem genérica que não revela dados da outra clínica.
  */
 async function verificarConflitoHorario(
+  db: Prisma.TransactionClient,
   nutricionistaId: string,
   clinicaId: string,
   dataHora: Date,
@@ -54,7 +55,7 @@ async function verificarConflitoHorario(
   const escopos: Prisma.AgendamentoWhereInput[] = [{ clinicaId: { not: clinicaId } }];
   if (!encaixe) escopos.push({ clinicaId, encaixe: false });
 
-  const conflito = await prisma.agendamento.findFirst({
+  const conflito = await db.agendamento.findFirst({
     where: {
       nutricionistaId,
       dataHora,
@@ -75,6 +76,24 @@ async function verificarConflitoHorario(
     "Já existe um agendamento ativo para este nutricionista neste horário. Caso deseje marcar no mesmo horário, utilize a opção de Encaixe.",
     400,
   );
+}
+
+/**
+ * Executa checagem de conflito + gravação numa transação com os profissionais
+ * bloqueados (`SELECT ... FOR UPDATE` na linha do usuário). Requisições simultâneas
+ * para o mesmo profissional são serializadas, então duas não passam juntas pela
+ * checagem. IDs ordenados evitam deadlock quando dois profissionais são bloqueados.
+ */
+async function comProfissionaisBloqueados<T>(
+  ids: string[],
+  fn: (tx: Prisma.TransactionClient) => Promise<T>,
+): Promise<T> {
+  return prisma.$transaction(async (tx) => {
+    for (const id of [...new Set(ids)].sort()) {
+      await tx.$queryRaw`SELECT "id" FROM "usuarios" WHERE "id" = ${id} FOR UPDATE`;
+    }
+    return fn(tx);
+  });
 }
 
 async function garantirConvenioDaClinica(convenioId: string | null | undefined, clinicaId: string) {
@@ -154,25 +173,27 @@ export async function criarAgendamento(
   const dataHora = new Date(input.dataHora);
   const encaixe = input.encaixe || false;
 
-  await verificarConflitoHorario(input.nutricionistaId, clinicaId, dataHora, encaixe);
+  const criado = await comProfissionaisBloqueados([input.nutricionistaId], async (tx) => {
+    await verificarConflitoHorario(tx, input.nutricionistaId, clinicaId, dataHora, encaixe);
 
-  const criado = await prisma.agendamento.create({
-    data: {
-      clinicaId,
-      pacienteId: input.pacienteId,
-      criadoPorUsuarioId: usuarioId,
-      nutricionistaId: input.nutricionistaId,
-      convenioId: input.convenioId || null,
-      dataHora,
-      tipo: input.tipo,
-      status: input.status || "AGENDADO",
-      encaixe,
-      observacao: input.observacao || null,
-    },
-    include: {
-      paciente: pacienteNaClinica(clinicaId, FICHA_RESUMO),
-      convenio: { select: { id: true, nome: true } },
-    },
+    return tx.agendamento.create({
+      data: {
+        clinicaId,
+        pacienteId: input.pacienteId,
+        criadoPorUsuarioId: usuarioId,
+        nutricionistaId: input.nutricionistaId,
+        convenioId: input.convenioId || null,
+        dataHora,
+        tipo: input.tipo,
+        status: input.status || "AGENDADO",
+        encaixe,
+        observacao: input.observacao || null,
+      },
+      include: {
+        paciente: pacienteNaClinica(clinicaId, FICHA_RESUMO),
+        convenio: { select: { id: true, nome: true } },
+      },
+    });
   });
 
   return comFichaDoPaciente(criado);
@@ -203,29 +224,36 @@ export async function editarAgendamento(
   const nutricionistaId = input.nutricionistaId || existente.nutricionistaId;
   const encaixe = input.encaixe !== undefined ? input.encaixe : existente.encaixe;
 
-  await verificarConflitoHorario(nutricionistaId, clinicaId, dataHora, encaixe, id);
+  const agendamento = await comProfissionaisBloqueados(
+    [nutricionistaId, existente.nutricionistaId],
+    async (tx) => {
+      await verificarConflitoHorario(tx, nutricionistaId, clinicaId, dataHora, encaixe, id);
 
-  const agendamento = await prisma.agendamento.update({
-    where: { id },
-    data: {
-      ...(input.pacienteId && { pacienteId: input.pacienteId }),
-      ...(input.nutricionistaId && { nutricionistaId: input.nutricionistaId }),
-      ...(input.convenioId !== undefined && {
-        convenioId: input.convenioId || null,
-      }),
-      ...(input.dataHora && { dataHora: new Date(input.dataHora) }),
-      ...(input.tipo && { tipo: input.tipo }),
-      ...(input.status && { status: input.status }),
-      ...(input.encaixe !== undefined && { encaixe: input.encaixe }),
-      ...(input.observacao !== undefined && {
-        observacao: input.observacao || null,
-      }),
+      return tx.agendamento.update({
+        where: { id },
+        data: {
+          ...(input.pacienteId && { pacienteId: input.pacienteId }),
+          ...(input.nutricionistaId && {
+            nutricionistaId: input.nutricionistaId,
+          }),
+          ...(input.convenioId !== undefined && {
+            convenioId: input.convenioId || null,
+          }),
+          ...(input.dataHora && { dataHora: new Date(input.dataHora) }),
+          ...(input.tipo && { tipo: input.tipo }),
+          ...(input.status && { status: input.status }),
+          ...(input.encaixe !== undefined && { encaixe: input.encaixe }),
+          ...(input.observacao !== undefined && {
+            observacao: input.observacao || null,
+          }),
+        },
+        include: {
+          paciente: pacienteNaClinica(clinicaId, FICHA_AGENDA),
+          convenio: { select: { id: true, nome: true } },
+        },
+      });
     },
-    include: {
-      paciente: pacienteNaClinica(clinicaId, FICHA_AGENDA),
-      convenio: { select: { id: true, nome: true } },
-    },
-  });
+  );
 
   return comFichaDoPaciente(agendamento);
 }
@@ -250,23 +278,26 @@ export async function alterarStatusAgendamento(
   const statusAnteriorInativo = statusInativos.includes(statusAnterior);
   const novoStatusAtivo = !statusInativos.includes(novoStatus);
 
-  if (statusAnteriorInativo && novoStatusAtivo) {
-    await verificarConflitoHorario(
-      existente.nutricionistaId,
-      clinicaId,
-      existente.dataHora,
-      existente.encaixe,
-      id,
-    );
-  }
+  const agendamento = await comProfissionaisBloqueados([existente.nutricionistaId], async (tx) => {
+    if (statusAnteriorInativo && novoStatusAtivo) {
+      await verificarConflitoHorario(
+        tx,
+        existente.nutricionistaId,
+        clinicaId,
+        existente.dataHora,
+        existente.encaixe,
+        id,
+      );
+    }
 
-  const agendamento = await prisma.agendamento.update({
-    where: { id },
-    data: { status: novoStatus },
-    include: {
-      paciente: pacienteNaClinica(clinicaId, FICHA_RESUMO),
-      convenio: { select: { id: true, nome: true } },
-    },
+    return tx.agendamento.update({
+      where: { id },
+      data: { status: novoStatus },
+      include: {
+        paciente: pacienteNaClinica(clinicaId, FICHA_RESUMO),
+        convenio: { select: { id: true, nome: true } },
+      },
+    });
   });
 
   return comFichaDoPaciente(agendamento);
@@ -293,7 +324,9 @@ export async function obterDadosGuiaTiss(id: string, clinicaId: string) {
     where: { id, clinicaId },
     include: {
       // Identidade global (CPF, sexo, nascimento); os dados cadastrais vêm da ficha abaixo.
-      paciente: { select: { id: true, cpf: true, sexo: true, dataNascimento: true } },
+      paciente: {
+        select: { id: true, cpf: true, sexo: true, dataNascimento: true },
+      },
       convenio: true,
       nutricionista: { select: { id: true, nome: true, crn: true } },
       criadoPor: { select: { id: true, nome: true, crn: true } },
@@ -316,7 +349,9 @@ export async function obterDadosGuiaTiss(id: string, clinicaId: string) {
   // Ficha cadastral e convênio do paciente e perfis vêm dos vínculos com ESTA clínica.
   const [vinculoPaciente, vinculosProfissionais] = await Promise.all([
     prisma.clinicaPaciente.findUnique({
-      where: { clinicaId_pacienteId: { clinicaId, pacienteId: agendamento.pacienteId } },
+      where: {
+        clinicaId_pacienteId: { clinicaId, pacienteId: agendamento.pacienteId },
+      },
       select: {
         nome: true,
         email: true,
@@ -341,7 +376,9 @@ export async function obterDadosGuiaTiss(id: string, clinicaId: string) {
     prisma.clinicaUsuario.findMany({
       where: {
         clinicaId,
-        usuarioId: { in: [agendamento.nutricionistaId, agendamento.criadoPorUsuarioId] },
+        usuarioId: {
+          in: [agendamento.nutricionistaId, agendamento.criadoPorUsuarioId],
+        },
       },
       select: { usuarioId: true, perfil: true },
     }),
@@ -361,7 +398,11 @@ export async function obterDadosGuiaTiss(id: string, clinicaId: string) {
 
   return {
     ...agendamento,
-    paciente: { ...vinculoPaciente, ...agendamento.paciente, convenio: vinculoPaciente?.convenio ?? null },
+    paciente: {
+      ...vinculoPaciente,
+      ...agendamento.paciente,
+      convenio: vinculoPaciente?.convenio ?? null,
+    },
     nutricionista,
     criadoPor,
     usuario: nutricionista,

@@ -83,6 +83,69 @@ describe("agenda.service", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     prismaMock.agendamento.findFirst.mockResolvedValue(null);
+    prismaMock.$transaction.mockImplementation((async (fn: (tx: typeof prismaMock) => unknown) =>
+      fn(prismaMock)) as never);
+  });
+
+  /** IDs de profissionais bloqueados (SELECT ... FOR UPDATE), na ordem das chamadas. */
+  function profissionaisBloqueados(): string[] {
+    return prismaMock.$queryRaw.mock.calls.map((c) => (c as unknown[])[1] as string);
+  }
+
+  describe("concorrência na checagem de conflito (SAASN-185)", () => {
+    it("criação: bloqueia o profissional e faz checagem + gravação na mesma transação", async () => {
+      vinculoPaciente("ATIVO");
+      vinculoProfissional("NUTRICIONISTA");
+      prismaMock.agendamento.create.mockResolvedValue({ paciente: { id: "p", vinculos: [] } } as never);
+
+      await criarAgendamento(input(), USUARIO, CLINICA);
+
+      expect(prismaMock.$transaction).toHaveBeenCalledTimes(1);
+      expect(profissionaisBloqueados()).toEqual([input().nutricionistaId]);
+      const lock = prismaMock.$queryRaw.mock.invocationCallOrder[0];
+      expect(lock).toBeLessThan(prismaMock.agendamento.findFirst.mock.invocationCallOrder.at(-1)!);
+      expect(prismaMock.agendamento.findFirst.mock.invocationCallOrder.at(-1)!).toBeLessThan(
+        prismaMock.agendamento.create.mock.invocationCallOrder[0],
+      );
+    });
+
+    it("conflito dentro da transação não grava", async () => {
+      vinculoPaciente("ATIVO");
+      vinculoProfissional("NUTRICIONISTA");
+      prismaMock.agendamento.findFirst.mockResolvedValue({ clinicaId: CLINICA } as never);
+
+      await expect(criarAgendamento(input(), USUARIO, CLINICA)).rejects.toMatchObject({ statusCode: 400 });
+      expect(profissionaisBloqueados()).toHaveLength(1);
+      expect(prismaMock.agendamento.create).not.toHaveBeenCalled();
+    });
+
+    it("edição com troca de profissional bloqueia os dois, em ordem estável", async () => {
+      prismaMock.agendamento.findFirst
+        .mockResolvedValueOnce({ id: "ag", clinicaId: CLINICA, nutricionistaId: "zzz", pacienteId: "p",
+          dataHora: new Date("2026-12-10T10:00:00Z"), encaixe: false } as never)
+        .mockResolvedValue(null);
+      vinculoProfissional("NUTRICIONISTA");
+      prismaMock.agendamento.update.mockResolvedValue({ paciente: { id: "p", vinculos: [] } } as never);
+
+      await editarAgendamento("ag", { nutricionistaId: "aaa" } as never, CLINICA);
+
+      expect(profissionaisBloqueados()).toEqual(["aaa", "zzz"]);
+      expect(prismaMock.agendamento.update).toHaveBeenCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ nutricionistaId: "aaa" }) }),
+      );
+    });
+
+    it("reativação de status bloqueia o profissional antes de checar o conflito", async () => {
+      prismaMock.agendamento.findFirst
+        .mockResolvedValueOnce({ id: "ag", clinicaId: CLINICA, nutricionistaId: "n1", status: "CANCELADO",
+          dataHora: new Date("2026-12-10T10:00:00Z"), encaixe: false } as never)
+        .mockResolvedValue(null);
+      prismaMock.agendamento.update.mockResolvedValue({ paciente: { id: "p", vinculos: [] } } as never);
+
+      await alterarStatusAgendamento("ag", { status: "AGENDADO" } as never, CLINICA);
+
+      expect(profissionaisBloqueados()).toEqual(["n1"]);
+    });
   });
 
   describe("pegarAgendamentosDia", () => {
