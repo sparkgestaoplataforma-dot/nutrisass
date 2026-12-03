@@ -34,6 +34,11 @@ O workflow `.github/workflows/ci.yml` valida automaticamente qualquer Push ou Pu
 
 Nenhuma alteração deve ser considerada pronta sem que todos os passos passem localmente sem erros.
 
-## 4. Descrição de Pull Request (Code Review)
+## 4. Code Review Obrigatório (Proteção de Branches)
+- **PR para `develop`**: exige **1 aprovação de outra pessoa** (o autor não aprova o próprio PR) e a CI verde. Combinado do time: PR do Jeffson (`jeff-ao`) é revisado pelo Kevin (`Kevinxzzz`) e vice-versa.
+- **PR para `main`**: exige aprovação de **`@sparkgestaoplataforma-dot`** (code owner definido em `.github/CODEOWNERS`) e a CI verde.
+- Essas travas são configuradas no GitHub (rulesets/branch protection) pelo dono do repositório; o agente **nunca** aprova nem faz merge de PR sem pedido explícito do usuário.
+
+## 5. Descrição de Pull Request (Code Review)
 - O template oficial fica em `.github/pull_request_template.md` (sem dependência de GitHub Issues).
 - Ao finalizar qualquer branch e fazer `git push`, utilize a skill `.agents/skills/gerar-descricao-pr/SKILL.md` para entregar ao usuário o Markdown preenchido com os critérios validados, comandos executados e avisos de migration para colar no PR.
