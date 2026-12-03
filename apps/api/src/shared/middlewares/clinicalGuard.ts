@@ -3,7 +3,8 @@ import { AppError } from './errorHandler.js';
 
 /**
  * Protege recursos clínicos (prontuário, avaliações, planos alimentares, exames de pacientes).
- * Deve ser usado SEMPRE após `authMiddleware`.
+ * Deve ser usado SEMPRE após `authMiddleware`, que resolve `perfil` e `tipoClinica`
+ * a partir do vínculo `ClinicaUsuario` ATIVO na clínica da sessão (nunca do token).
  *
  * - AUTONOMO: acesso total aos recursos da própria clínica (mesma regra do `roleGuard`).
  * - ADMIN, NUTRICIONISTA: acesso permitido.

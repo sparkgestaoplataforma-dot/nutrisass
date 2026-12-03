@@ -41,6 +41,8 @@ import {
   verificarDadosAbaGrafico,
 } from '@/utils/nutricaoCalculos';
 import { imprimirMedidas } from '../print/imprimirMedidas';
+import { useOrigemRegistro } from '@/hooks/useOrigemRegistro';
+import { OrigemRegistroBadge } from '@/components/OrigemRegistroBadge/OrigemRegistroBadge';
 import styles from '../ProntuarioPage.module.scss';
 
 type FormTab = 'circunferencias' | 'dobras' | 'bioimpedancia';
@@ -133,6 +135,7 @@ export function MedidasTab({ pacienteId }: MedidasTabProps) {
   const [confirmandoIncompleto, setConfirmandoIncompleto] = useState(false);
   const [abaGrafico, setAbaGrafico] = useState<ChartView>('pesoImc');
   const queryClient = useQueryClient();
+  const { ehDeOutraClinica } = useOrigemRegistro();
 
   const { data: medidas = [] } = useQuery<MedidaAPI[]>({
     queryKey: ['medidas', pacienteId],
@@ -1398,6 +1401,12 @@ export function MedidasTab({ pacienteId }: MedidasTabProps) {
                             {PROTOCOLO_LABELS[m.protocoloComposicao] || m.protocoloComposicao}
                           </span>
                         )}
+                        {/* Na primeira coluna: visível sem rolar a tabela. */}
+                        {ehDeOutraClinica(m) && (
+                          <div>
+                            <OrigemRegistroBadge registro={m} />
+                          </div>
+                        )}
                       </td>
                       {circunferenciaFields.map((f) => (
                         <td key={f.key}>{(m as any)[f.key] ?? '-'}</td>
@@ -1409,28 +1418,32 @@ export function MedidasTab({ pacienteId }: MedidasTabProps) {
                         <strong>{imcLinha ?? '-'}</strong>
                       </td>
                       <td>
-                        <div className={styles.medidaActionsCell}>
-                          <button
-                            type="button"
-                            className={styles.medidaEditBtn}
-                            title="Editar medida"
-                            onClick={() => iniciarEdicao(m)}
-                          >
-                            <HugeiconsIcon icon={PencilEdit01Icon} size={16} strokeWidth={2} />
-                          </button>
-                          <button
-                            type="button"
-                            className={styles.medidaActionBtn}
-                            title="Excluir medida"
-                            onClick={() => {
-                              if (confirm('Excluir esta medida?')) {
-                                excluirMutation.mutate(m.id);
-                              }
-                            }}
-                          >
-                            <HugeiconsIcon icon={Delete02Icon} size={16} strokeWidth={2} />
-                          </button>
-                        </div>
+                        {ehDeOutraClinica(m) ? (
+                          <span className={styles.externoRef}>Somente leitura</span>
+                        ) : (
+                          <div className={styles.medidaActionsCell}>
+                            <button
+                              type="button"
+                              className={styles.medidaEditBtn}
+                              title="Editar medida"
+                              onClick={() => iniciarEdicao(m)}
+                            >
+                              <HugeiconsIcon icon={PencilEdit01Icon} size={16} strokeWidth={2} />
+                            </button>
+                            <button
+                              type="button"
+                              className={styles.medidaActionBtn}
+                              title="Excluir medida"
+                              onClick={() => {
+                                if (confirm('Excluir esta medida?')) {
+                                  excluirMutation.mutate(m.id);
+                                }
+                              }}
+                            >
+                              <HugeiconsIcon icon={Delete02Icon} size={16} strokeWidth={2} />
+                            </button>
+                          </div>
+                        )}
                       </td>
                     </tr>
                   );
@@ -1456,28 +1469,32 @@ export function MedidasTab({ pacienteId }: MedidasTabProps) {
                         </div>
                       )}
                     </div>
-                    <div className={styles.medidaActionsCell}>
-                      <button
-                        type="button"
-                        className={styles.medidaEditBtn}
-                        title="Editar medida"
-                        onClick={() => iniciarEdicao(m)}
-                      >
-                        <HugeiconsIcon icon={PencilEdit01Icon} size={16} strokeWidth={2} />
-                      </button>
-                      <button
-                        type="button"
-                        className={styles.medidaActionBtn}
-                        title="Excluir medida"
-                        onClick={() => {
-                          if (confirm('Excluir esta medida?')) {
-                            excluirMutation.mutate(m.id);
-                          }
-                        }}
-                      >
-                        <HugeiconsIcon icon={Delete02Icon} size={16} strokeWidth={2} />
-                      </button>
-                    </div>
+                    {ehDeOutraClinica(m) ? (
+                      <OrigemRegistroBadge registro={m} />
+                    ) : (
+                      <div className={styles.medidaActionsCell}>
+                        <button
+                          type="button"
+                          className={styles.medidaEditBtn}
+                          title="Editar medida"
+                          onClick={() => iniciarEdicao(m)}
+                        >
+                          <HugeiconsIcon icon={PencilEdit01Icon} size={16} strokeWidth={2} />
+                        </button>
+                        <button
+                          type="button"
+                          className={styles.medidaActionBtn}
+                          title="Excluir medida"
+                          onClick={() => {
+                            if (confirm('Excluir esta medida?')) {
+                              excluirMutation.mutate(m.id);
+                            }
+                          }}
+                        >
+                          <HugeiconsIcon icon={Delete02Icon} size={16} strokeWidth={2} />
+                        </button>
+                      </div>
+                    )}
                   </div>
                   <div className={styles.cardBodyGrid}>
                     {circunferenciaFields.map((f) => (

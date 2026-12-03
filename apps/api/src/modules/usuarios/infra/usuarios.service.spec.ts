@@ -1,18 +1,44 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import bcrypt from "bcryptjs";
 import { prismaMock } from "@/shared/providers/__mocks__/prisma";
+import { AppError } from "@/shared/middlewares/errorHandler";
+import { enviarEmail, type MensagemEmail } from "@/shared/providers/email";
+import { redisSetComValidade } from "@/shared/providers/redis";
+import { hashToken } from "@/shared/utils/token";
 import {
   pegarUsuarios,
   pegarTodosNutricionistas,
   criarUsuario,
   editarUsuario,
   excluirUsuario,
-  esqueciSenha,
-  alterarSenha,
+  solicitarRedefinicaoSenha,
+  redefinirSenhaComToken,
+  VALIDADE_REDEFINICAO_MINUTOS,
   obterMeuPerfil,
   atualizarMeuPerfil,
+  type AtorGestaoUsuarios,
 } from "./usuarios.service";
-import { AppError } from "@/shared/middlewares/errorHandler";
-import bcrypt from "bcryptjs";
+
+// Redis em memória (com validade ignorada): o suficiente para SET/NX, GET, DEL e GETDEL.
+const { redisMemoria } = vi.hoisted(() => ({ redisMemoria: new Map<string, string>() }));
+vi.mock("@/shared/providers/redis", () => ({
+  redisGet: vi.fn(async (k: string) => redisMemoria.get(k) ?? null),
+  redisDel: vi.fn(async (k: string) => {
+    redisMemoria.delete(k);
+  }),
+  redisGetDel: vi.fn(async (k: string) => {
+    const valor = redisMemoria.get(k) ?? null;
+    redisMemoria.delete(k);
+    return valor;
+  }),
+  redisSetComValidade: vi.fn(async (k: string, v: string, _s: number, nx = false) => {
+    if (nx && redisMemoria.has(k)) return false;
+    redisMemoria.set(k, v);
+    return true;
+  }),
+}));
+
+vi.mock("@/shared/providers/email", () => ({ enviarEmail: vi.fn().mockResolvedValue(true) }));
 
 vi.mock("bcryptjs", () => ({
   default: {
@@ -21,252 +47,517 @@ vi.mock("bcryptjs", () => ({
   },
 }));
 
-describe("usuarios.service", () => {
+const CLINICA = "clinica-1";
+const USUARIO = "usuario-1";
+const ADMIN: AtorGestaoUsuarios = { usuarioId: "admin-1", perfil: "ADMIN" };
+const SECRETARIA: AtorGestaoUsuarios = { usuarioId: "sec-1", perfil: "SECRETARIA" };
+
+const chave = { clinicaId_usuarioId: { clinicaId: CLINICA, usuarioId: USUARIO } };
+
+function vinculo(perfil: string, id = USUARIO) {
+  return {
+    perfil,
+    usuario: { id, nome: "Ana", email: "ana@nutri.com", crn: null, criadoEm: new Date("2026-01-01") },
+  } as never;
+}
+
+/** Formato devolvido pela API antes da refatoração (contrato da tela de usuários). */
+const usuarioDaTela = {
+  id: USUARIO,
+  nome: "Ana",
+  email: "ana@nutri.com",
+  perfil: "NUTRICIONISTA",
+  crn: null,
+  criadoEm: new Date("2026-01-01"),
+};
+
+const novoUsuario = {
+  nome: "Ana",
+  email: "ana@nutri.com",
+  cpf: "529.982.247-25",
+  senha: "segredo123",
+  perfil: "NUTRICIONISTA" as const,
+  crn: " CRN-3 1 ",
+};
+const CPF_NORMALIZADO = "52998224725";
+
+/** Simula `usuario.findUnique` respondendo de acordo com a chave buscada (e-mail ou CPF). */
+function usuariosExistentes(porChave: { email?: { id: string }; cpf?: { id: string } }) {
+  prismaMock.usuario.findUnique.mockImplementation(((args: { where: { email?: string; cpf?: string } }) =>
+    Promise.resolve(
+      (args.where.email !== undefined ? porChave.email : args.where.cpf !== undefined ? porChave.cpf : undefined) ??
+        null,
+    )) as never);
+}
+
+describe("usuarios.service (contrato atual sobre vínculos ClinicaUsuario)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    prismaMock.$transaction.mockImplementation((async (fn: (tx: typeof prismaMock) => unknown) =>
+      fn(prismaMock)) as never);
   });
 
-  const mockClinicaId = "clinica-1";
-  const mockUsuarioId = "usuario-1";
-
   describe("pegarUsuarios", () => {
-    it("deve retornar uma lista de usuários da clínica", async () => {
-      prismaMock.usuario.findMany.mockResolvedValue([
-        { id: mockUsuarioId, nome: "João", email: "joao@example.com" },
-      ] as any);
+    it("lista os usuários com vínculo ATIVO na clínica, no mesmo formato de antes", async () => {
+      prismaMock.clinicaUsuario.findMany.mockResolvedValue([vinculo("NUTRICIONISTA")]);
 
-      const result = await pegarUsuarios(mockClinicaId);
+      const result = await pegarUsuarios(CLINICA);
 
-      expect(prismaMock.usuario.findMany).toHaveBeenCalledWith({
-        where: { clinicaId: mockClinicaId },
-        select: expect.any(Object),
-        orderBy: { nome: "asc" },
-      });
-      expect(result).toHaveLength(1);
+      expect(prismaMock.clinicaUsuario.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { clinicaId: CLINICA, status: "ATIVO" } }),
+      );
+      expect(result).toEqual([usuarioDaTela]);
     });
   });
 
   describe("pegarTodosNutricionistas", () => {
-    it("deve retornar usuários com perfil NUTRICIONISTA ou ADMIN da clínica", async () => {
-      prismaMock.usuario.findMany.mockResolvedValue([
-        { id: "nutri-1", nome: "Maria", perfil: "NUTRICIONISTA" },
-      ] as any);
+    it("lista apenas vínculos ATIVOS com perfil clínico da clínica informada", async () => {
+      prismaMock.clinicaUsuario.findMany.mockResolvedValue([
+        { perfil: "NUTRICIONISTA", usuario: { id: "n-1", nome: "Maria", crn: "CRN" } },
+      ] as never);
 
-      const result = await pegarTodosNutricionistas(mockClinicaId);
+      const result = await pegarTodosNutricionistas(CLINICA);
 
-      expect(prismaMock.usuario.findMany).toHaveBeenCalledWith({
-        where: {
-          clinicaId: mockClinicaId,
-          perfil: { in: ["NUTRICIONISTA", "ADMIN"] },
-        },
-        select: {
-          id: true,
-          nome: true,
-          perfil: true,
-          crn: true,
-        },
-        orderBy: { nome: "asc" },
-      });
-      expect(result).toHaveLength(1);
+      expect(prismaMock.clinicaUsuario.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { clinicaId: CLINICA, status: "ATIVO", perfil: { in: ["NUTRICIONISTA", "ADMIN"] } },
+        }),
+      );
+      expect(result).toEqual([{ id: "n-1", nome: "Maria", perfil: "NUTRICIONISTA", crn: "CRN" }]);
     });
   });
 
   describe("criarUsuario", () => {
-    it("deve criar um novo usuário com sucesso", async () => {
-      prismaMock.clinica.findUnique.mockResolvedValue({ tipo: 'CLINICA' } as any);
+    beforeEach(() => {
+      prismaMock.clinica.findUnique.mockResolvedValue({ tipo: "CLINICA" } as never);
+    });
+
+    it("bloqueia novos usuários em clínica AUTONOMO (regra existente)", async () => {
+      prismaMock.clinica.findUnique.mockResolvedValue({ tipo: "AUTONOMO" } as never);
+      await expect(criarUsuario(CLINICA, novoUsuario, ADMIN)).rejects.toMatchObject({ statusCode: 400 });
+      expect(prismaMock.clinicaUsuario.create).not.toHaveBeenCalled();
+    });
+
+    it("cria a identidade global com o CPF normalizado (somente dígitos) e vínculo ATIVO", async () => {
       prismaMock.usuario.findUnique.mockResolvedValue(null);
-      prismaMock.usuario.create.mockResolvedValue({
-        id: "novo-id",
-        nome: "Novo",
-        email: "novo@example.com",
-        crn: "CRN-3 12345/P",
-      } as any);
+      prismaMock.clinicaUsuario.create.mockResolvedValue(vinculo("NUTRICIONISTA"));
 
-      const data = { nome: "Novo", email: "novo@example.com", senha: "123", perfil: "NUTRICIONISTA", crn: "CRN-3 12345/P" };
-      const result = await criarUsuario(mockClinicaId, data);
+      const result = await criarUsuario(CLINICA, novoUsuario, ADMIN);
 
-      expect(prismaMock.usuario.findUnique).toHaveBeenCalledWith({ where: { email: data.email } });
-      expect(bcrypt.hash).toHaveBeenCalledWith("123", 10);
-      expect(prismaMock.usuario.create).toHaveBeenCalledWith(
+      expect(prismaMock.clinicaUsuario.create).toHaveBeenCalledWith(
         expect.objectContaining({
-          data: expect.objectContaining({
-            crn: "CRN-3 12345/P",
-          }),
-        })
+          data: {
+            perfil: "NUTRICIONISTA",
+            status: "ATIVO",
+            clinica: { connect: { id: CLINICA } },
+            usuario: {
+              create: {
+                nome: "Ana",
+                email: "ana@nutri.com",
+                cpf: CPF_NORMALIZADO,
+                senha: "hashed_password",
+                crn: "CRN-3 1",
+              },
+            },
+          },
+        }),
       );
-      expect(result.id).toBe("novo-id");
+      expect(result).toEqual(usuarioDaTela);
     });
 
-    it("deve lançar erro se o e-mail já existir", async () => {
-      prismaMock.clinica.findUnique.mockResolvedValue({ tipo: 'CLINICA' } as any);
-      prismaMock.usuario.findUnique.mockResolvedValue({ id: "existente" } as any);
+    it("verifica a unicidade do CPF entre usuários pelo valor normalizado", async () => {
+      prismaMock.usuario.findUnique.mockResolvedValue(null);
+      prismaMock.clinicaUsuario.create.mockResolvedValue(vinculo("NUTRICIONISTA"));
 
-      const data = { nome: "Novo", email: "existente@example.com", senha: "123", perfil: "NUTRICIONISTA" };
-      
-      await expect(criarUsuario(mockClinicaId, data)).rejects.toThrow(new AppError("E-mail já cadastrado", 409));
+      await criarUsuario(CLINICA, novoUsuario, ADMIN);
+
+      expect(prismaMock.usuario.findUnique).toHaveBeenCalledWith({
+        where: { cpf: CPF_NORMALIZADO },
+        select: { id: true },
+      });
     });
 
-    it("deve impedir a criação de usuário se a clínica for AUTONOMO", async () => {
-      prismaMock.clinica.findUnique.mockResolvedValue({ tipo: 'AUTONOMO' } as any);
+    it("CPF já cadastrado em outro usuário responde 409 'CPF já cadastrado' sem gravar", async () => {
+      usuariosExistentes({ cpf: { id: "outro-usuario" } });
 
-      const data = { nome: "Novo", email: "novo@example.com", senha: "123", perfil: "NUTRICIONISTA" };
-      
-      await expect(criarUsuario(mockClinicaId, data)).rejects.toThrow(new AppError("Não é possível adicionar novos usuários no modo Autônomo. Migre para o modo Clínica primeiro.", 400));
+      await expect(criarUsuario(CLINICA, novoUsuario, ADMIN)).rejects.toThrow(
+        new AppError("CPF já cadastrado", 409),
+      );
+      expect(prismaMock.clinicaUsuario.create).not.toHaveBeenCalled();
+      expect(prismaMock.usuario.update).not.toHaveBeenCalled();
+    });
+
+    it("o mesmo CPF de um paciente não impede o cadastro do usuário (unicidade independente)", async () => {
+      // Nenhum usuário com este CPF; a tabela de pacientes não participa da verificação.
+      prismaMock.usuario.findUnique.mockResolvedValue(null);
+      prismaMock.paciente.findUnique.mockResolvedValue({ id: "paciente-mesmo-cpf", cpf: CPF_NORMALIZADO } as never);
+      prismaMock.clinicaUsuario.create.mockResolvedValue(vinculo("NUTRICIONISTA"));
+
+      await expect(criarUsuario(CLINICA, novoUsuario, ADMIN)).resolves.toEqual(usuarioDaTela);
+      expect(prismaMock.paciente.findUnique).not.toHaveBeenCalled();
+      expect(prismaMock.paciente.findFirst).not.toHaveBeenCalled();
+    });
+
+    it("e-mail já cadastrado continua respondendo 409 'E-mail já cadastrado'", async () => {
+      prismaMock.usuario.findUnique.mockResolvedValue({ id: "existente" } as never);
+      prismaMock.clinicaUsuario.findUnique.mockResolvedValue(null);
+
+      await expect(criarUsuario(CLINICA, novoUsuario, ADMIN)).rejects.toThrow(
+        new AppError("E-mail já cadastrado", 409),
+      );
+      expect(prismaMock.clinicaUsuario.create).not.toHaveBeenCalled();
+      expect(prismaMock.usuario.update).not.toHaveBeenCalled();
+    });
+
+    it("recadastrar usuário excluído desta clínica reativa SOMENTE o vínculo e o perfil (identidade intacta)", async () => {
+      prismaMock.usuario.findUnique.mockResolvedValue({ id: USUARIO } as never);
+      prismaMock.clinicaUsuario.findUnique.mockResolvedValue({ status: "INATIVO" } as never);
+      prismaMock.clinicaUsuario.count.mockResolvedValue(0);
+      prismaMock.clinicaUsuario.update.mockResolvedValue(vinculo("NUTRICIONISTA"));
+
+      const result = await criarUsuario(CLINICA, novoUsuario, ADMIN);
+
+      expect(prismaMock.clinicaUsuario.count).toHaveBeenCalledWith({
+        where: { usuarioId: USUARIO, clinicaId: { not: CLINICA } },
+      });
+      // Nome, e-mail, CPF e senha da identidade global nunca são sobrescritos.
+      expect(prismaMock.usuario.update).not.toHaveBeenCalled();
+      expect(prismaMock.$transaction).not.toHaveBeenCalled();
+      expect(prismaMock.clinicaUsuario.update).toHaveBeenCalledWith(
+        expect.objectContaining({ where: chave, data: { status: "ATIVO", perfil: "NUTRICIONISTA" } }),
+      );
+      // Somente o vínculo DESTA clínica é alterado: os demais vínculos do usuário ficam intactos.
+      expect(prismaMock.clinicaUsuario.update).toHaveBeenCalledOnce();
+      expect(prismaMock.clinicaUsuario.updateMany).not.toHaveBeenCalled();
+      expect(prismaMock.usuario.create).not.toHaveBeenCalled();
+      expect(result).toEqual(usuarioDaTela);
+    });
+
+    it("reativação não redefine a senha nem usa o CPF informado (mesmo que seja de outro usuário)", async () => {
+      usuariosExistentes({ email: { id: USUARIO }, cpf: { id: "outro-usuario" } });
+      prismaMock.clinicaUsuario.findUnique.mockResolvedValue({ status: "INATIVO" } as never);
+      prismaMock.clinicaUsuario.count.mockResolvedValue(0);
+      prismaMock.clinicaUsuario.update.mockResolvedValue(vinculo("NUTRICIONISTA"));
+
+      await expect(criarUsuario(CLINICA, novoUsuario, ADMIN)).resolves.toEqual(usuarioDaTela);
+      expect(bcrypt.hash).not.toHaveBeenCalled();
+      expect(prismaMock.usuario.update).not.toHaveBeenCalled();
+      expect(prismaMock.clinicaUsuario.update.mock.calls[0][0].data).toEqual({ status: "ATIVO", perfil: "NUTRICIONISTA" });
+    });
+
+    it("não reativa nem altera identidade que pertence também a outra clínica (409)", async () => {
+      prismaMock.usuario.findUnique.mockResolvedValue({ id: USUARIO } as never);
+      prismaMock.clinicaUsuario.findUnique.mockResolvedValue({ status: "INATIVO" } as never);
+      prismaMock.clinicaUsuario.count.mockResolvedValue(1);
+
+      await expect(criarUsuario(CLINICA, novoUsuario, ADMIN)).rejects.toMatchObject({ statusCode: 409 });
+      expect(prismaMock.usuario.update).not.toHaveBeenCalled();
+      expect(prismaMock.clinicaUsuario.update).not.toHaveBeenCalled();
+    });
+
+    it("SECRETARIA não pode cadastrar usuário ADMIN (autopromoção)", async () => {
+      await expect(
+        criarUsuario(CLINICA, { ...novoUsuario, perfil: "ADMIN" }, SECRETARIA),
+      ).rejects.toMatchObject({ statusCode: 403 });
+      expect(prismaMock.clinicaUsuario.create).not.toHaveBeenCalled();
+    });
+
+    it("SECRETARIA continua podendo cadastrar NUTRICIONISTA/SECRETARIA", async () => {
+      prismaMock.usuario.findUnique.mockResolvedValue(null);
+      prismaMock.clinicaUsuario.create.mockResolvedValue(vinculo("NUTRICIONISTA"));
+      await expect(criarUsuario(CLINICA, novoUsuario, SECRETARIA)).resolves.toEqual(usuarioDaTela);
+    });
+
+    it("converte violação de unicidade concorrente em 409", async () => {
+      prismaMock.usuario.findUnique.mockResolvedValue(null);
+      prismaMock.clinicaUsuario.create.mockRejectedValue(Object.assign(new Error("dup"), { code: "P2002" }));
+
+      await expect(criarUsuario(CLINICA, novoUsuario, ADMIN)).rejects.toMatchObject({ statusCode: 409 });
     });
   });
 
   describe("editarUsuario", () => {
-    it("deve atualizar um usuário existente", async () => {
-      prismaMock.usuario.findFirst.mockResolvedValue({ id: mockUsuarioId, clinicaId: mockClinicaId } as any);
-      prismaMock.usuario.update.mockResolvedValue({ id: mockUsuarioId, nome: "Atualizado" } as any);
-
-      const result = await editarUsuario(mockUsuarioId, mockClinicaId, { nome: "Atualizado" });
-
-      expect(prismaMock.usuario.update).toHaveBeenCalled();
-      expect(result.nome).toBe("Atualizado");
+    beforeEach(() => {
+      prismaMock.clinicaUsuario.findUnique.mockResolvedValue({ perfil: "NUTRICIONISTA", status: "ATIVO" } as never);
+      prismaMock.clinicaUsuario.count.mockResolvedValue(0);
+      prismaMock.clinicaUsuario.update.mockResolvedValue(vinculo("SECRETARIA"));
     });
 
-    it("deve atualizar a senha se fornecida", async () => {
-      prismaMock.usuario.findFirst.mockResolvedValue({ id: mockUsuarioId, clinicaId: mockClinicaId } as any);
-      prismaMock.usuario.update.mockResolvedValue({ id: mockUsuarioId } as any);
+    it("mantém o contrato atual: nome/e-mail/CRN/senha na identidade e perfil no vínculo", async () => {
+      await editarUsuario(
+        USUARIO,
+        CLINICA,
+        { nome: "Ana Paula", email: "ana@nutri.com", senha: "nova-senha", perfil: "SECRETARIA", crn: "  " },
+        ADMIN,
+      );
 
-      await editarUsuario(mockUsuarioId, mockClinicaId, { senha: "nova-senha" });
-
-      expect(bcrypt.hash).toHaveBeenCalledWith("nova-senha", 10);
-      expect(prismaMock.usuario.update).toHaveBeenCalledWith(
-        expect.objectContaining({
-          data: expect.objectContaining({ senha: "hashed_password" })
-        })
+      expect(prismaMock.usuario.update).toHaveBeenCalledWith({
+        where: { id: USUARIO },
+        data: { nome: "Ana Paula", email: "ana@nutri.com", crn: null, senha: "hashed_password" },
+      });
+      expect(prismaMock.clinicaUsuario.update).toHaveBeenCalledWith(
+        expect.objectContaining({ where: chave, data: { perfil: "SECRETARIA" } }),
       );
     });
 
-    it("deve lançar erro se o usuário não for encontrado", async () => {
-      prismaMock.usuario.findFirst.mockResolvedValue(null);
+    it("senha vazia (formulário de edição) não altera a senha", async () => {
+      await editarUsuario(USUARIO, CLINICA, { nome: "Ana", senha: "" }, ADMIN);
+      expect(prismaMock.usuario.update).toHaveBeenCalledWith({ where: { id: USUARIO }, data: { nome: "Ana" } });
+    });
 
-      await expect(editarUsuario(mockUsuarioId, mockClinicaId, {})).rejects.toThrow(new AppError("Usuário não encontrado", 404));
+    it("404 quando o usuário não tem vínculo ATIVO com a clínica", async () => {
+      prismaMock.clinicaUsuario.findUnique.mockResolvedValue(null);
+      await expect(editarUsuario(USUARIO, CLINICA, { nome: "X" }, ADMIN)).rejects.toThrow(
+        new AppError("Usuário não encontrado", 404),
+      );
+
+      prismaMock.clinicaUsuario.findUnique.mockResolvedValue({ perfil: "SECRETARIA", status: "INATIVO" } as never);
+      await expect(editarUsuario(USUARIO, CLINICA, { nome: "X" }, ADMIN)).rejects.toMatchObject({ statusCode: 404 });
+      expect(prismaMock.usuario.update).not.toHaveBeenCalled();
+    });
+
+    it("não altera dados pessoais de identidade compartilhada com outra clínica (403)", async () => {
+      prismaMock.clinicaUsuario.count.mockResolvedValue(1);
+
+      await expect(
+        editarUsuario(USUARIO, CLINICA, { email: "outro@nutri.com", senha: "nova-senha" }, ADMIN),
+      ).rejects.toMatchObject({ statusCode: 403 });
+      expect(prismaMock.usuario.update).not.toHaveBeenCalled();
+    });
+
+    it("identidade compartilhada: alterar somente o perfil do vínculo continua permitido", async () => {
+      prismaMock.clinicaUsuario.count.mockResolvedValue(1);
+
+      await editarUsuario(USUARIO, CLINICA, { perfil: "SECRETARIA" }, ADMIN);
+
+      expect(prismaMock.usuario.update).not.toHaveBeenCalled();
+      expect(prismaMock.clinicaUsuario.update).toHaveBeenCalledWith(
+        expect.objectContaining({ data: { perfil: "SECRETARIA" } }),
+      );
+    });
+
+    it("SECRETARIA não promove ninguém a ADMIN nem altera o próprio perfil", async () => {
+      await expect(
+        editarUsuario(USUARIO, CLINICA, { perfil: "ADMIN" }, SECRETARIA),
+      ).rejects.toMatchObject({ statusCode: 403 });
+
+      prismaMock.clinicaUsuario.findUnique.mockResolvedValue({ perfil: "SECRETARIA", status: "ATIVO" } as never);
+      await expect(
+        editarUsuario(SECRETARIA.usuarioId, CLINICA, { perfil: "NUTRICIONISTA" }, SECRETARIA),
+      ).rejects.toMatchObject({ statusCode: 403 });
+      expect(prismaMock.clinicaUsuario.update).not.toHaveBeenCalled();
+    });
+
+    it("SECRETARIA não edita usuário ADMIN", async () => {
+      prismaMock.clinicaUsuario.findUnique.mockResolvedValue({ perfil: "ADMIN", status: "ATIVO" } as never);
+      await expect(
+        editarUsuario(USUARIO, CLINICA, { senha: "trocada" }, SECRETARIA),
+      ).rejects.toMatchObject({ statusCode: 403 });
+      expect(prismaMock.usuario.update).not.toHaveBeenCalled();
+    });
+
+    it("SECRETARIA edita os próprios dados reenviando o mesmo perfil (formulário atual)", async () => {
+      prismaMock.clinicaUsuario.findUnique.mockResolvedValue({ perfil: "SECRETARIA", status: "ATIVO" } as never);
+      await editarUsuario(SECRETARIA.usuarioId, CLINICA, { nome: "Bia", perfil: "SECRETARIA" }, SECRETARIA);
+      expect(prismaMock.usuario.update).toHaveBeenCalledTimes(1);
     });
   });
 
   describe("excluirUsuario", () => {
-    it("deve excluir o usuário com sucesso", async () => {
-      prismaMock.usuario.findFirst.mockResolvedValue({ id: mockUsuarioId, perfil: "NUTRICIONISTA" } as any);
-      prismaMock.usuario.count.mockResolvedValue(2);
-      prismaMock.usuario.delete.mockResolvedValue({} as any);
+    it("encerra o vínculo (INATIVO) sem excluir a identidade global, com a mesma resposta de antes", async () => {
+      prismaMock.clinicaUsuario.findUnique.mockResolvedValue({ perfil: "SECRETARIA", status: "ATIVO" } as never);
+      prismaMock.clinicaUsuario.count.mockResolvedValue(3);
 
-      const result = await excluirUsuario(mockUsuarioId, mockClinicaId);
+      const result = await excluirUsuario(USUARIO, CLINICA);
 
-      expect(prismaMock.usuario.delete).toHaveBeenCalledWith({ where: { id: mockUsuarioId } });
-      expect(result.message).toBe("Usuário excluído");
+      expect(prismaMock.clinicaUsuario.update).toHaveBeenCalledWith({
+        where: chave,
+        data: { status: "INATIVO" },
+      });
+      expect(prismaMock.usuario.delete).not.toHaveBeenCalled();
+      expect(result).toEqual({ message: "Usuário excluído" });
     });
 
-    it("deve impedir a exclusão do último ADMIN", async () => {
-      prismaMock.usuario.findFirst.mockResolvedValue({ id: mockUsuarioId, perfil: "ADMIN" } as any);
-      // O primeiro count é para total de usuários, mocka como 2 para passar.
-      // O segundo count é para total de admins, mocka como 1 para falhar.
-      prismaMock.usuario.count.mockResolvedValueOnce(2).mockResolvedValueOnce(1);
+    it("não exclui o único usuário ativo da clínica", async () => {
+      prismaMock.clinicaUsuario.findUnique.mockResolvedValue({ perfil: "NUTRICIONISTA", status: "ATIVO" } as never);
+      prismaMock.clinicaUsuario.count.mockResolvedValue(1);
 
-      await expect(excluirUsuario(mockUsuarioId, mockClinicaId)).rejects.toThrow(new AppError("Não é possível excluir o último administrador", 400));
+      await expect(excluirUsuario(USUARIO, CLINICA)).rejects.toThrow(
+        new AppError("Não é possível excluir o único usuário do consultório/clínica.", 400),
+      );
+      expect(prismaMock.clinicaUsuario.count).toHaveBeenCalledWith({ where: { clinicaId: CLINICA, status: "ATIVO" } });
+      expect(prismaMock.clinicaUsuario.update).not.toHaveBeenCalled();
     });
 
-    it("deve impedir a exclusão do único usuário", async () => {
-      prismaMock.usuario.findFirst.mockResolvedValue({ id: mockUsuarioId, perfil: "NUTRICIONISTA" } as any);
-      prismaMock.usuario.count.mockResolvedValue(1);
+    it("não exclui o último ADMIN ativo", async () => {
+      prismaMock.clinicaUsuario.findUnique.mockResolvedValue({ perfil: "ADMIN", status: "ATIVO" } as never);
+      prismaMock.clinicaUsuario.count.mockImplementation((async (args: { where: { perfil?: string } }) =>
+        args.where.perfil === "ADMIN" ? 1 : 4) as never);
 
-      await expect(excluirUsuario(mockUsuarioId, mockClinicaId)).rejects.toThrow(new AppError("Não é possível excluir o único usuário do consultório/clínica.", 400));
+      await expect(excluirUsuario(USUARIO, CLINICA)).rejects.toThrow(
+        new AppError("Não é possível excluir o último administrador", 400),
+      );
+      expect(prismaMock.clinicaUsuario.update).not.toHaveBeenCalled();
+    });
+
+    it("404 para usuário já excluído ou sem vínculo com a clínica", async () => {
+      prismaMock.clinicaUsuario.findUnique.mockResolvedValue({ perfil: "SECRETARIA", status: "INATIVO" } as never);
+      await expect(excluirUsuario(USUARIO, CLINICA)).rejects.toMatchObject({ statusCode: 404 });
+
+      prismaMock.clinicaUsuario.findUnique.mockResolvedValue(null);
+      await expect(excluirUsuario(USUARIO, CLINICA)).rejects.toMatchObject({ statusCode: 404 });
     });
   });
 
-  describe("esqueciSenha", () => {
-    it("deve retornar sucesso se o e-mail existir", async () => {
-      prismaMock.usuario.findUnique.mockResolvedValue({ id: mockUsuarioId } as any);
+  describe("recuperação de senha por link enviado ao e-mail", () => {
+    const EMAIL = "ana@nutri.com";
+    const usuarioExistente = () =>
+      prismaMock.usuario.findUnique.mockResolvedValue({ id: USUARIO, nome: "Ana", email: EMAIL } as never);
 
-      const result = await esqueciSenha("teste@example.com");
+    const ultimaMensagem = () => vi.mocked(enviarEmail).mock.calls.at(-1)?.[0] as MensagemEmail;
+    const tokenDoLink = (m: MensagemEmail) => m.texto.match(/redefinir-senha\/([A-Za-z0-9_-]+)/)?.[1] ?? "";
 
-      expect(result.found).toBe(true);
+    beforeEach(() => {
+      redisMemoria.clear();
+      vi.mocked(enviarEmail).mockResolvedValue(true);
     });
 
-    it("deve lançar erro se o e-mail não existir", async () => {
+    it("e-mail cadastrado: envia um link de uso único ao próprio usuário, guardando só o hash do token", async () => {
+      usuarioExistente();
+
+      await solicitarRedefinicaoSenha(EMAIL);
+
+      expect(enviarEmail).toHaveBeenCalledOnce();
+      const mensagem = ultimaMensagem();
+      expect(mensagem.para).toBe(EMAIL);
+      expect(mensagem.texto).toContain(`expira em ${VALIDADE_REDEFINICAO_MINUTOS} minutos`);
+      expect(mensagem.html).toContain("Criar nova senha");
+      const token = tokenDoLink(mensagem);
+      expect(token).toMatch(/^[A-Za-z0-9_-]{43}$/);
+      // Somente o hash fica armazenado; o token não aparece em nenhuma chave ou valor.
+      expect(redisMemoria.get(`redefinir-senha:token:${hashToken(token)}`)).toBe(USUARIO);
+      expect(JSON.stringify([...redisMemoria])).not.toContain(token);
+      expect(mensagem.chaveIdempotencia).toBe(`redefinir-senha/${hashToken(token)}`);
+      expect(vi.mocked(redisSetComValidade).mock.calls.some(([, , segundos]) => segundos === VALIDADE_REDEFINICAO_MINUTOS * 60)).toBe(true);
+    });
+
+    it("e-mail não cadastrado: nada é enviado e a função não revela isso (não lança)", async () => {
       prismaMock.usuario.findUnique.mockResolvedValue(null);
 
-      await expect(esqueciSenha("naoexiste@example.com")).rejects.toThrow(new AppError("Email não encontrado", 404));
+      await expect(solicitarRedefinicaoSenha("naoexiste@example.com")).resolves.toBeUndefined();
+      expect(enviarEmail).not.toHaveBeenCalled();
     });
-  });
 
-  describe("alterarSenha", () => {
-    it("deve alterar a senha com sucesso", async () => {
-      prismaMock.usuario.update.mockResolvedValue({ id: mockUsuarioId } as any);
+    it("pedidos repetidos em sequência geram um único e-mail", async () => {
+      usuarioExistente();
 
-      const result = await alterarSenha("teste@example.com", "nova-senha");
+      await solicitarRedefinicaoSenha(EMAIL);
+      await solicitarRedefinicaoSenha(EMAIL);
+
+      expect(enviarEmail).toHaveBeenCalledOnce();
+    });
+
+    it("um novo link invalida o anterior", async () => {
+      usuarioExistente();
+      await solicitarRedefinicaoSenha(EMAIL);
+      const primeiro = tokenDoLink(ultimaMensagem());
+      redisMemoria.delete(`redefinir-senha:reenvio:${USUARIO}`); // passou o intervalo de reenvio
+
+      await solicitarRedefinicaoSenha(EMAIL);
+      const segundo = tokenDoLink(ultimaMensagem());
+      prismaMock.usuario.update.mockResolvedValue({ id: USUARIO } as never);
+
+      await expect(redefinirSenhaComToken(primeiro, "nova-senha")).rejects.toMatchObject({ statusCode: 400 });
+      await expect(redefinirSenhaComToken(segundo, "nova-senha")).resolves.toBeUndefined();
+    });
+
+    it("falha no envio: nenhum link fica válido e o usuário pode pedir de novo", async () => {
+      usuarioExistente();
+      vi.mocked(enviarEmail).mockResolvedValueOnce(false);
+
+      await solicitarRedefinicaoSenha(EMAIL);
+
+      expect(redisMemoria.size).toBe(0);
+      await solicitarRedefinicaoSenha(EMAIL);
+      expect(enviarEmail).toHaveBeenCalledTimes(2);
+    });
+
+    it("sem Redis disponível para registrar o token, nenhum e-mail com link inútil é enviado", async () => {
+      usuarioExistente();
+      vi.mocked(redisSetComValidade)
+        .mockResolvedValueOnce(true) // intervalo de reenvio
+        .mockResolvedValueOnce(false); // registro do token
+
+      await solicitarRedefinicaoSenha(EMAIL);
+
+      expect(enviarEmail).not.toHaveBeenCalled();
+    });
+
+    it("token válido: altera a senha (hash) do usuário do link e é consumido no primeiro uso", async () => {
+      usuarioExistente();
+      await solicitarRedefinicaoSenha(EMAIL);
+      const token = tokenDoLink(ultimaMensagem());
+      prismaMock.usuario.update.mockResolvedValue({ id: USUARIO } as never);
+
+      await redefinirSenhaComToken(token, "nova-senha");
 
       expect(bcrypt.hash).toHaveBeenCalledWith("nova-senha", 10);
       expect(prismaMock.usuario.update).toHaveBeenCalledWith({
-        where: { email: "teste@example.com" },
-        data: { senha: "hashed_password" }
+        where: { id: USUARIO },
+        data: { senha: "hashed_password" },
       });
-      expect(result.senhaAtualizada).toBe(true);
+      // Uso único: o mesmo link não funciona de novo.
+      await expect(redefinirSenhaComToken(token, "outra-senha")).rejects.toThrow(
+        new AppError("Este link é inválido ou expirou. Solicite uma nova redefinição de senha.", 400),
+      );
+      expect(prismaMock.usuario.update).toHaveBeenCalledOnce();
+    });
+
+    it("token inexistente ou expirado: 400 sem alterar nenhuma senha", async () => {
+      await expect(redefinirSenhaComToken("A".repeat(43), "nova-senha")).rejects.toMatchObject({ statusCode: 400 });
+      expect(prismaMock.usuario.update).not.toHaveBeenCalled();
     });
   });
 
   describe("obterMeuPerfil e atualizarMeuPerfil", () => {
-    it("obterMeuPerfil deve retornar dados do usuário incluindo crn validando clinicaId", async () => {
-      prismaMock.usuario.findFirst.mockResolvedValue({
-        id: mockUsuarioId,
+    const meuVinculo = {
+      perfil: "NUTRICIONISTA",
+      usuario: { id: USUARIO, nome: "Dra. Ana", email: "ana@nutri.com", crn: "CRN-3 9988/P" },
+    } as never;
+
+    it("obterMeuPerfil devolve a identidade com o perfil do vínculo na clínica ativa", async () => {
+      prismaMock.clinicaUsuario.findUnique.mockResolvedValue(meuVinculo);
+
+      const res = await obterMeuPerfil(USUARIO, CLINICA);
+
+      expect(prismaMock.clinicaUsuario.findUnique).toHaveBeenCalledWith(
+        expect.objectContaining({ where: chave }),
+      );
+      expect(res).toEqual({
+        id: USUARIO,
         nome: "Dra. Ana",
         email: "ana@nutri.com",
-        perfil: "NUTRICIONISTA",
         crn: "CRN-3 9988/P",
-      } as any);
-
-      const res = await obterMeuPerfil(mockUsuarioId, mockClinicaId);
-
-      expect(prismaMock.usuario.findFirst).toHaveBeenCalledWith({
-        where: { id: mockUsuarioId, clinicaId: mockClinicaId },
-        select: {
-          id: true,
-          nome: true,
-          email: true,
-          perfil: true,
-          crn: true,
-        },
+        perfil: "NUTRICIONISTA",
       });
-      expect(res.crn).toBe("CRN-3 9988/P");
     });
 
-    it("obterMeuPerfil deve lançar 404 se usuário não pertencer à clínica", async () => {
-      prismaMock.usuario.findFirst.mockResolvedValue(null);
-
-      await expect(obterMeuPerfil(mockUsuarioId, mockClinicaId)).rejects.toThrow(
+    it("obterMeuPerfil lança 404 sem vínculo com a clínica", async () => {
+      prismaMock.clinicaUsuario.findUnique.mockResolvedValue(null);
+      await expect(obterMeuPerfil(USUARIO, CLINICA)).rejects.toThrow(
         new AppError("Usuário não encontrado", 404),
       );
     });
 
-    it("atualizarMeuPerfil deve atualizar nome e crn (normalizando string vazia para null)", async () => {
-      prismaMock.usuario.findFirst.mockResolvedValue({ id: mockUsuarioId, clinicaId: mockClinicaId } as any);
-      prismaMock.usuario.update.mockResolvedValue({
-        id: mockUsuarioId,
-        nome: "Dra. Ana Paula",
-        email: "ana@nutri.com",
-        perfil: "NUTRICIONISTA",
-        crn: "CRN-3 1234",
-      } as any);
+    it("atualizarMeuPerfil altera nome e CRN da própria identidade (CRN vazio vira null)", async () => {
+      prismaMock.clinicaUsuario.findUnique.mockResolvedValue(meuVinculo);
 
-      const res = await atualizarMeuPerfil(mockUsuarioId, mockClinicaId, {
-        nome: "Dra. Ana Paula",
-        crn: "  CRN-3 1234  ",
-      });
+      await atualizarMeuPerfil(USUARIO, CLINICA, { nome: "Dra. Ana Paula", crn: "   " });
 
       expect(prismaMock.usuario.update).toHaveBeenCalledWith({
-        where: { id: mockUsuarioId },
-        data: { nome: "Dra. Ana Paula", crn: "CRN-3 1234" },
-        select: {
-          id: true,
-          nome: true,
-          email: true,
-          perfil: true,
-          crn: true,
-        },
+        where: { id: USUARIO },
+        data: { nome: "Dra. Ana Paula", crn: null },
       });
-      expect(res.crn).toBe("CRN-3 1234");
     });
   });
 });

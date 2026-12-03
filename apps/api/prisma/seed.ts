@@ -19,39 +19,76 @@ async function main() {
     },
   });
 
-  await prisma.usuario.upsert({
+  // Criar usuários como identidade global + vínculos com ClinicaUsuario.
+  // CPF é obrigatório no cadastro de usuários: o `update` também preenche o CPF
+  // de bases criadas antes dessa exigência (backfill do ambiente de desenvolvimento).
+  const CPF_ADMIN = "12345678909";
+  const CPF_NUTRI = "98765432100";
+  const CPF_SECRETARIA = "39053344705";
+
+  const adminUser = await prisma.usuario.upsert({
     where: { email: "admin@nutricao.com" },
-    update: {},
+    update: { cpf: CPF_ADMIN },
     create: {
-      clinicaId: clinica.id,
       nome: "Administrador",
       email: "admin@nutricao.com",
+      cpf: CPF_ADMIN,
       senha: senhaHash,
-      perfil: "ADMIN",
     },
   });
 
-  await prisma.usuario.upsert({
-    where: { email: "nutri@nutricao.com" },
+  await prisma.clinicaUsuario.upsert({
+    where: { clinicaId_usuarioId: { clinicaId: clinica.id, usuarioId: adminUser.id } },
     update: {},
     create: {
       clinicaId: clinica.id,
+      usuarioId: adminUser.id,
+      perfil: "ADMIN",
+      status: "ATIVO",
+    },
+  });
+
+  const nutriUser = await prisma.usuario.upsert({
+    where: { email: "nutri@nutricao.com" },
+    update: { cpf: CPF_NUTRI },
+    create: {
       nome: "Dr(a). Nutricionista",
       email: "nutri@nutricao.com",
+      cpf: CPF_NUTRI,
       senha: senhaHash,
-      perfil: "NUTRICIONISTA",
     },
   });
 
-  await prisma.usuario.upsert({
-    where: { email: "secretaria@nutricao.com" },
+  await prisma.clinicaUsuario.upsert({
+    where: { clinicaId_usuarioId: { clinicaId: clinica.id, usuarioId: nutriUser.id } },
     update: {},
     create: {
       clinicaId: clinica.id,
+      usuarioId: nutriUser.id,
+      perfil: "NUTRICIONISTA",
+      status: "ATIVO",
+    },
+  });
+
+  const secretariaUser = await prisma.usuario.upsert({
+    where: { email: "secretaria@nutricao.com" },
+    update: { cpf: CPF_SECRETARIA },
+    create: {
       nome: "Secretária",
       email: "secretaria@nutricao.com",
+      cpf: CPF_SECRETARIA,
       senha: senhaHash,
+    },
+  });
+
+  await prisma.clinicaUsuario.upsert({
+    where: { clinicaId_usuarioId: { clinicaId: clinica.id, usuarioId: secretariaUser.id } },
+    update: {},
+    create: {
+      clinicaId: clinica.id,
+      usuarioId: secretariaUser.id,
       perfil: "SECRETARIA",
+      status: "ATIVO",
     },
   });
 
@@ -65,94 +102,196 @@ async function main() {
     },
   });
 
-  // Pacientes de teste (cria apenas se não existirem)
-  const existentes = await prisma.paciente.findMany({
-    where: { clinicaId: clinica.id },
-    select: { cpf: true },
-  });
-  const cpfsExistentes = new Set(existentes.map((p) => p.cpf));
+  // Pacientes de teste: identidade global + vínculo ClinicaPaciente.
+  // CPFs com dígitos verificadores válidos. Bases antigas usavam CPFs inválidos
+  // (sequências repetidas): são migrados no lugar, sem duplicar a identidade.
+  const CPF_ISABELA = "11144477735";
+  const CPF_OLIMPIA = "22255588846";
+  const CPF_CARLOS = "33366699957";
+  const cpfsLegados: Array<[antigo: string, novo: string]> = [
+    ["11111111111", CPF_ISABELA],
+    ["22222222222", CPF_OLIMPIA],
+    ["33333333333", CPF_CARLOS],
+  ];
+  for (const [antigo, novo] of cpfsLegados) {
+    const jaMigrado = await prisma.paciente.findUnique({ where: { cpf: novo }, select: { id: true } });
+    if (!jaMigrado) {
+      await prisma.paciente.updateMany({ where: { cpf: antigo }, data: { cpf: novo } });
+    }
+  }
+
+  const pacientesData: Array<{ cpf: string; nome: string; email: string; telefone: string; profissao: string; sexo: "FEMININO" | "MASCULINO"; dataNascimento: Date; endereco: string; bairro: string; municipio: string; uf: string }> = [
+    {
+      cpf: CPF_ISABELA,
+      nome: "Isabela Ataide Rosendo",
+      email: "isabela@hotmail.com",
+      telefone: "(83) 99051-1262",
+      profissao: "Servidora Pública",
+      sexo: "FEMININO",
+      dataNascimento: new Date("1983-07-11"),
+      endereco: "Rua Joaquim Chule, 385",
+      bairro: "Bessa",
+      municipio: "João Pessoa",
+      uf: "PB",
+    },
+    {
+      cpf: CPF_OLIMPIA,
+      nome: "Olimpia de Lourdes Correia Cunha",
+      email: "olimpiacunha@uol.com.br",
+      telefone: "(83) 3243-0475",
+      profissao: "Empresária",
+      sexo: "FEMININO",
+      dataNascimento: new Date("1941-08-13"),
+      endereco: "Monteiro Lobato, 538",
+      bairro: "Tambaú",
+      municipio: "João Pessoa",
+      uf: "PB",
+    },
+    {
+      cpf: CPF_CARLOS,
+      nome: "Carlos Eduardo Silva",
+      email: "carlos.silva@gmail.com",
+      telefone: "(83) 98877-6543",
+      profissao: "Engenheiro Civil",
+      sexo: "MASCULINO",
+      dataNascimento: new Date("1990-03-22"),
+      endereco: "Av. Epitácio Pessoa, 1200",
+      bairro: "Manaíra",
+      municipio: "João Pessoa",
+      uf: "PB",
+    },
+  ];
 
   let paciente1Id: string | undefined;
   let paciente2Id: string | undefined;
 
-  if (!cpfsExistentes.has("11111111111")) {
-    const p1 = await prisma.paciente.create({
-      data: {
+  for (const pData of pacientesData) {
+    const paciente = await prisma.paciente.upsert({
+      where: { cpf: pData.cpf },
+      update: {},
+      create: { ...pData },
+    });
+
+    // Criar ou atualizar vínculo ClinicaPaciente, com a ficha cadastral desta clínica
+    // (identidade global: CPF, sexo e nascimento ficam em `Paciente`).
+    const { cpf: _cpf, sexo: _sexo, dataNascimento: _nascimento, ...ficha } = pData;
+    await prisma.clinicaPaciente.upsert({
+      where: { clinicaId_pacienteId: { clinicaId: clinica.id, pacienteId: paciente.id } },
+      update: {},
+      create: {
+        ...ficha,
         clinicaId: clinica.id,
-        nome: "Isabela Ataide Rosendo",
-        email: "isabela@hotmail.com",
-        cpf: "11111111111",
-        telefone: "(83) 99051-1262",
-        profissao: "Servidora Pública",
-        sexo: "FEMININO",
-        dataNascimento: new Date("1983-07-11"),
-        endereco: "Rua Joaquim Chule, 385",
-        bairro: "Bessa",
-        municipio: "João Pessoa",
-        uf: "PB",
+        pacienteId: paciente.id,
         convenioId: convenio.id,
+        status: "ATIVO",
       },
     });
-    paciente1Id = p1.id;
+
+    if (pData.cpf === CPF_ISABELA) paciente1Id = paciente.id;
+    if (pData.cpf === CPF_OLIMPIA) paciente2Id = paciente.id;
   }
 
-  if (!cpfsExistentes.has("22222222222")) {
-    const p2 = await prisma.paciente.create({
-      data: {
-        clinicaId: clinica.id,
-        nome: "Olimpia de Lourdes Correia Cunha",
-        email: "olimpiacunha@uol.com.br",
-        cpf: "22222222222",
-        telefone: "(83) 3243-0475",
-        profissao: "Empresária",
-        sexo: "FEMININO",
-        dataNascimento: new Date("1941-08-13"),
-        endereco: "Monteiro Lobato, 538",
-        bairro: "Tambaú",
-        municipio: "João Pessoa",
-        uf: "PB",
-        convenioId: convenio.id,
+  // Buscar pacientes para usar nos registros
+  const isabela = await prisma.paciente.findUnique({ where: { cpf: CPF_ISABELA } });
+  const olimpia = await prisma.paciente.findUnique({ where: { cpf: CPF_OLIMPIA } });
+  const carlos = await prisma.paciente.findUnique({ where: { cpf: CPF_CARLOS } });
+
+  // ===== Segunda clínica + usuário multi-clínica =====
+  // - "Clínica Parceira": segunda clínica do seed, com o questionário padrão.
+  // - Usuário multi-clínica: NUTRICIONISTA na Clínica Demo e ADMIN na Clínica
+  //   Parceira (o perfil pertence ao vínculo). Após o login ele escolhe em qual
+  //   clínica entrar. As credenciais (exclusivas de desenvolvimento) são exibidas ao
+  //   final do seed.
+  // - Isabela é paciente das duas clínicas e possui uma medida registrada na
+  //   Parceira, onde tem a PRÓPRIA ficha cadastral. Sem aceite do termo de
+  //   compartilhamento, cada clínica vê apenas o próprio histórico; a clínica que
+  //   solicitar e tiver o termo aceito pela paciente consulta tudo, mas só a clínica
+  //   de origem altera os próprios registros.
+  const CPF_MULTI = "85214796382";
+
+  const clinicaParceira = await prisma.clinica.upsert({
+    where: { cnpj: "00000000000200" },
+    update: {},
+    create: {
+      nome: "Clínica Parceira",
+      cnpj: "00000000000200",
+      email: "parceira@nutricao.com",
+      convenios: { create: { nome: "Particular" } },
+    },
+  });
+
+  await criarQuestionarioPadraoParaClinica(clinicaParceira.id);
+
+  const multiUser = await prisma.usuario.upsert({
+    where: { email: "multi@nutricao.com" },
+    update: { cpf: CPF_MULTI },
+    create: {
+      nome: "Dr(a). Nutricionista Multiclínica",
+      email: "multi@nutricao.com",
+      cpf: CPF_MULTI,
+      senha: senhaHash,
+    },
+  });
+
+  const vinculosMulti = [
+    { clinicaId: clinica.id, perfil: "NUTRICIONISTA" as const },
+    { clinicaId: clinicaParceira.id, perfil: "ADMIN" as const },
+  ];
+  for (const { clinicaId, perfil } of vinculosMulti) {
+    await prisma.clinicaUsuario.upsert({
+      where: { clinicaId_usuarioId: { clinicaId, usuarioId: multiUser.id } },
+      update: {},
+      create: { clinicaId, usuarioId: multiUser.id, perfil, status: "ATIVO" },
+    });
+  }
+
+  if (isabela) {
+    await prisma.clinicaPaciente.upsert({
+      where: { clinicaId_pacienteId: { clinicaId: clinicaParceira.id, pacienteId: isabela.id } },
+      update: {},
+      create: {
+        clinicaId: clinicaParceira.id,
+        pacienteId: isabela.id,
+        status: "ATIVO",
+        nome: isabela.nome,
+        email: isabela.email,
+        whatsapp: isabela.whatsapp,
       },
     });
-    paciente2Id = p2.id;
-  }
 
-  if (!cpfsExistentes.has("33333333333")) {
-    await prisma.paciente.create({
-      data: {
-        clinicaId: clinica.id,
-        nome: "Carlos Eduardo Silva",
-        email: "carlos.silva@gmail.com",
-        cpf: "33333333333",
-        telefone: "(83) 98877-6543",
-        profissao: "Engenheiro Civil",
-        sexo: "MASCULINO",
-        dataNascimento: new Date("1990-03-22"),
-        endereco: "Av. Epitácio Pessoa, 1200",
-        bairro: "Manaíra",
-        municipio: "João Pessoa",
-        uf: "PB",
-        convenioId: convenio.id,
-      },
+    const medidaParceira = await prisma.medida.findFirst({
+      where: { clinicaId: clinicaParceira.id, pacienteId: isabela.id },
+      select: { id: true },
     });
+    if (!medidaParceira) {
+      await prisma.medida.create({
+        data: {
+          clinicaId: clinicaParceira.id,
+          pacienteId: isabela.id,
+          usuarioId: multiUser.id,
+          data: new Date("2026-10-15"),
+          peso: 68.4,
+          altura: 165,
+          cintura: 74,
+          quadril: 98,
+          observacoes: "Medida registrada na Clínica Parceira.",
+        },
+      });
+    }
   }
 
-  // Buscar pacientes pelo CPF para garantir que temos os IDs
-  const isabela = await prisma.paciente.findFirst({
-    where: { clinicaId: clinica.id, cpf: "11111111111" },
-  });
-  const olimpia = await prisma.paciente.findFirst({
-    where: { clinicaId: clinica.id, cpf: "22222222222" },
-  });
-  const carlos = await prisma.paciente.findFirst({
-    where: { clinicaId: clinica.id, cpf: "33333333333" },
-  });
+  // Evoluções clínicas (idempotente: só cria se a paciente ainda não tiver evolução na clínica)
+  async function semEvolucaoNaClinica(pacienteId: string) {
+    return !(await prisma.evolucaoClinica.findFirst({ where: { pacienteId, clinicaId: clinica.id }, select: { id: true } }));
+  }
 
   // Evoluções clínicas para Isabela
-  if (paciente1Id) {
+  if (paciente1Id && (await semEvolucaoNaClinica(paciente1Id))) {
     await prisma.evolucaoClinica.create({
       data: {
         pacienteId: paciente1Id,
+        clinicaId: clinica.id,
+        usuarioId: nutriUser.id,
         estadoClinico:
           "Objetivo = reeducação alimentar, estuda para concurso. Na TPM fica enjoada e com dor de barriga, rinite, unhas fortes, cabelo normais, alérgica a poeira, problemas com cheiros fortes.\ndia 17/12 = teve crise alérgica, teve asma.\ndia 19/01/11 = não\ndia 20/06/11 = super bem.",
         aparelhoDigestivo:
@@ -167,10 +306,12 @@ async function main() {
   }
 
   // Evoluções clínicas para Olimpia
-  if (paciente2Id) {
+  if (paciente2Id && (await semEvolucaoNaClinica(paciente2Id))) {
     await prisma.evolucaoClinica.create({
       data: {
         pacienteId: paciente2Id,
+        clinicaId: clinica.id,
+        usuarioId: nutriUser.id,
         estadoClinico:
           "labirintite, objetivos - anemia, dor na coluna, Tg alto, ureia e glicose, dorme bem, roncando muito, não dores nas pernas, tem refluxo, intestino com gases.\ndia 13/03/201 = está muito bem, melhor das dores.\ndia 02/07 = herpes.",
         aparelhoDigestivo:
@@ -185,12 +326,8 @@ async function main() {
   }
 
   // Agendamentos para Carlos Eduardo Silva (3 meses anteriores e 3 meses futuros a partir da data atual)
-  const nutri = await prisma.usuario.findFirst({
-    where: { clinicaId: clinica.id, email: "nutri@nutricao.com" },
-  });
-  const secretaria = await prisma.usuario.findFirst({
-    where: { clinicaId: clinica.id, email: "secretaria@nutricao.com" },
-  });
+  const nutri = nutriUser;
+  const secretaria = secretariaUser;
 
   if (carlos && nutri) {
     await prisma.agendamento.deleteMany({
@@ -968,7 +1105,7 @@ async function main() {
     if (!existe) {
       await prisma.exameBase.create({
         data: { ...exame, clinicaId: clinica.id, isBase: true },
-      });
+      } as any);
     }
   }
   console.log(`Exames base: ${examesBase.length} exames cadastrados`);
@@ -1237,10 +1374,6 @@ async function main() {
   await importarTabelaTaco();
 
   // ====== PLANOS ALIMENTARES ======
-  const nutriUser = await prisma.usuario.findFirst({
-    where: { email: "nutri@nutricao.com", clinicaId: clinica.id },
-  });
-
   if (isabela && olimpia && carlos && nutriUser) {
     console.log("Recriando planos alimentares elaborados de teste...");
     for (const pac of [isabela, olimpia, carlos]) {
@@ -1621,11 +1754,11 @@ async function main() {
   await seedMedidasLiquidas();
 
   console.log("Seed executado com sucesso!");
-  console.log(`Clínica: ${clinica.nome} (${clinica.id})`);
+  console.log(`Clínicas: ${clinica.nome} (${clinica.id}) / ${clinicaParceira.nome} (${clinicaParceira.id})`);
   console.log(
-    "Usuarios: admin@nutricao.com / nutri@nutricao.com / secretaria@nutricao.com",
+    "Usuarios: admin@nutricao.com / nutri@nutricao.com / secretaria@nutricao.com / multi@nutricao.com (2 clínicas)",
   );
-  console.log("Senha padrão: 123456");
+  console.log("Senha padrão (SOMENTE desenvolvimento local): 123456");
   console.log("Questionário QRM criado com respostas para 3 pacientes");
 }
 

@@ -1,6 +1,55 @@
 import { prisma, type Prisma } from "@/shared/providers/prisma";
 import { AppError } from "@/shared/middlewares/errorHandler";
 import { CreatePlanoAlimentarInput, UpdatePlanoAlimentarInput } from "@nutricao/shared";
+import {
+  escopoLeituraHistorico,
+  escopoLeituraRegistro,
+  fichaDoPaciente,
+  garantirPacienteVinculado,
+  incluirClinicaDeOrigem,
+  pacienteNaClinica,
+} from "@/modules/vinculos/infra/vinculos.service";
+
+type RefeicoesPlano = CreatePlanoAlimentarInput["refeicoes"];
+
+/**
+ * Garante que os alimentos referenciados são da tabela global (TACO) ou da própria
+ * clínica, e que cada medida caseira pertence ao alimento do item. Impede que um plano
+ * referencie alimentos personalizados de outra clínica.
+ */
+async function garantirAlimentosDaClinica(refeicoes: RefeicoesPlano, clinicaId: string) {
+  const itens = refeicoes.flatMap((r) => r.opcoes.flatMap((o) => o.alimentos));
+
+  const alimentoIds = [...new Set(itens.flatMap((i) => (i.alimentoId ? [i.alimentoId] : [])))];
+  if (alimentoIds.length > 0) {
+    const permitidos = await prisma.alimento.count({
+      where: { id: { in: alimentoIds }, OR: [{ clinicaId: null }, { clinicaId }] },
+    });
+    if (permitidos !== alimentoIds.length) {
+      throw new AppError("Alimento não encontrado", 400);
+    }
+  }
+
+  const medidaIds = [...new Set(itens.flatMap((i) => (i.medidaCaseiraId ? [i.medidaCaseiraId] : [])))];
+  if (medidaIds.length > 0) {
+    const medidas = await prisma.medidaCaseira.findMany({
+      where: { id: { in: medidaIds } },
+      select: { id: true, alimentoId: true },
+    });
+    const alimentoDaMedida = new Map(medidas.map((m) => [m.id, m.alimentoId]));
+    const medidaInvalida = itens.some(
+      (i) => i.medidaCaseiraId && alimentoDaMedida.get(i.medidaCaseiraId) !== i.alimentoId,
+    );
+    if (medidaInvalida) {
+      throw new AppError("Medida caseira não pertence ao alimento informado", 400);
+    }
+  }
+}
+
+/** Planos de paciente só são alterados enquanto o vínculo do paciente estiver ATIVO. */
+async function garantirPlanoEditavel(plano: { pacienteId: string | null }, clinicaId: string) {
+  if (plano.pacienteId) await garantirPacienteVinculado(plano.pacienteId, clinicaId);
+}
 
 export interface ExcluirPlanoActor {
   usuarioId: string;
@@ -20,16 +69,13 @@ export async function criarPlanoAlimentar(
   } = data;
 
   if (!isTemplate) {
-    const paciente = pacienteId
-      ? await prisma.paciente.findFirst({
-          where: { id: pacienteId, clinicaId },
-        })
-      : null;
-
-    if (!paciente) {
+    if (!pacienteId) {
       throw new AppError("Paciente não encontrado nesta clínica", 404);
     }
+    await garantirPacienteVinculado(pacienteId, clinicaId);
   }
+
+  await garantirAlimentosDaClinica(refeicoes, clinicaId);
 
   const plano = await prisma.planoAlimentar.create({
     data: {
@@ -109,19 +155,19 @@ export async function pegarPlanosAlimentares(
     );
   }
 
-  const where: Prisma.PlanoAlimentarWhereInput = {
-    clinicaId,
-    isTemplate,
-  };
-  if (pacienteId) {
-    where.pacienteId = pacienteId;
-  }
+  // Modelos de cardápio são sempre da própria clínica. Planos de um paciente: histórico
+  // da própria clínica (inclusive com vínculo encerrado) e, com aceite vigente do termo
+  // de compartilhamento, todos os do paciente (somente leitura).
+  const where: Prisma.PlanoAlimentarWhereInput = pacienteId
+    ? { ...(await escopoLeituraHistorico(pacienteId, clinicaId)), isTemplate }
+    : { clinicaId, isTemplate };
 
-  return prisma.planoAlimentar.findMany({
+  const planos = await prisma.planoAlimentar.findMany({
     where,
     orderBy: { criadoEm: "desc" },
     include: {
-      paciente: { select: { nome: true } },
+      ...incluirClinicaDeOrigem,
+      paciente: pacienteNaClinica(clinicaId, { nome: true }),
       refeicoes: {
         orderBy: { ordem: "asc" },
         include: {
@@ -141,15 +187,34 @@ export async function pegarPlanosAlimentares(
       },
     },
   });
+
+  // Nome do paciente: ficha da clínica da SESSÃO (também em planos de outras clínicas).
+  return planos.map((plano) => ({
+    ...plano,
+    paciente: plano.paciente ? fichaDoPaciente(plano.paciente) : null,
+  }));
 }
 
-export async function pegarPlanoAlimentarPorId(id: string, clinicaId: string) {
+/**
+ * Plano por id. Sem `pacienteId`, somente planos/modelos da própria clínica (edição).
+ * Com `pacienteId`, também planos desse paciente criados em outras clínicas, se ele
+ * autorizou esta clínica (termo de compartilhamento — visualização/PDF, somente leitura).
+ */
+export async function pegarPlanoAlimentarPorId(id: string, clinicaId: string, pacienteId?: string) {
+  const escopo = await escopoLeituraRegistro(clinicaId, pacienteId);
+
   const plano = await prisma.planoAlimentar.findFirst({
-    where: { id, clinicaId },
+    where: { id, ...escopo },
     include: {
       clinica: { select: { nome: true, logomarca: true } },
       usuario: { select: { nome: true, email: true, crn: true } },
-      paciente: { select: { id: true, nome: true, dataNascimento: true } },
+      paciente: {
+        select: {
+          id: true,
+          dataNascimento: true,
+          vinculos: { where: { clinicaId }, select: { nome: true }, take: 1 },
+        },
+      },
       refeicoes: {
         orderBy: { ordem: "asc" },
         include: {
@@ -174,7 +239,7 @@ export async function pegarPlanoAlimentarPorId(id: string, clinicaId: string) {
     throw new AppError("Plano alimentar não encontrado", 404);
   }
 
-  return plano;
+  return { ...plano, paciente: plano.paciente ? fichaDoPaciente(plano.paciente) : null };
 }
 
 export async function editarPlanoAlimentar(
@@ -194,6 +259,9 @@ export async function editarPlanoAlimentar(
     titulo, objetivo, metaCalorias, metaProteinas, metaCarboidratos, 
     metaGorduras, recomendacaoAguaMl, observacoes, refeicoes 
   } = data;
+
+  await garantirPlanoEditavel(existente, clinicaId);
+  if (refeicoes) await garantirAlimentosDaClinica(refeicoes, clinicaId);
 
   const updateData: Prisma.PlanoAlimentarUpdateInput = {
     titulo,
@@ -282,6 +350,8 @@ export async function excluirPlanoAlimentar(
   if (!existente) {
     throw new AppError("Plano alimentar não encontrado", 404);
   }
+
+  await garantirPlanoEditavel(existente, clinicaId);
 
   if (existente.isTemplate && actor.tipoClinica !== "AUTONOMO") {
     const isAdmin = actor.perfil === "ADMIN";

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { useForm } from 'react-hook-form';
+import { Controller, useForm } from 'react-hook-form';
+import { PatternFormat } from 'react-number-format';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { PlusSignIcon, PencilEdit01Icon, Delete02Icon } from '@hugeicons/core-free-icons';
 import {
@@ -9,8 +10,15 @@ import {
   editarUsuario,
   excluirUsuario,
 } from '@/services/usuario';
-import type { CreateUsuarioInput } from '@nutricao/shared';
+import { mensagemErroApi } from '@/services/api';
+import { cpfSchema, type CreateUsuarioInput } from '@nutricao/shared';
 import styles from '../ConfigPage.module.scss';
+
+/** Valida o CPF com o mesmo contrato do backend (obrigatório, 11 dígitos e dígitos verificadores). */
+function validarCpf(valor: string | undefined): true | string {
+  const resultado = cpfSchema.safeParse(valor ?? '');
+  return resultado.success || resultado.error.issues[0].message;
+}
 
 const perfilLabels: Record<string, { label: string; className: string }> = {
   ADMIN: { label: 'Administrador', className: styles.admin },
@@ -28,7 +36,13 @@ export function UsuariosConfig() {
     queryFn: () => listarUsuarios(),
   });
 
-  const { register, handleSubmit, reset } = useForm<CreateUsuarioInput>();
+  const {
+    register,
+    handleSubmit,
+    reset,
+    control,
+    formState: { errors },
+  } = useForm<CreateUsuarioInput>();
 
   const mutation = useMutation({
     mutationFn: async (data: CreateUsuarioInput) => {
@@ -51,7 +65,8 @@ export function UsuariosConfig() {
   function fecharForm() {
     setFormAberto(false);
     setEditandoId(null);
-    reset({ nome: '', email: '', senha: '', perfil: 'NUTRICIONISTA', crn: '' });
+    mutation.reset();
+    reset({ nome: '', email: '', cpf: '', senha: '', perfil: 'NUTRICIONISTA', crn: '' });
   }
 
   function editar(user: any) {
@@ -81,6 +96,28 @@ export function UsuariosConfig() {
                 <label>E-mail</label>
                 <input type="email" {...register('email')} />
               </div>
+              {!editandoId && (
+                <div className={styles.field}>
+                  <label htmlFor="usuario-cpf">CPF</label>
+                  <Controller
+                    control={control}
+                    name="cpf"
+                    rules={{ validate: (valor) => (editandoId ? true : validarCpf(valor)) }}
+                    render={({ field }) => (
+                      <PatternFormat
+                        id="usuario-cpf"
+                        inputMode="numeric"
+                        value={field.value || ''}
+                        onValueChange={(values) => field.onChange(values.value)}
+                        onBlur={field.onBlur}
+                        placeholder="000.000.000-00"
+                        format="###.###.###-##"
+                      />
+                    )}
+                  />
+                  {errors.cpf?.message && <span className={styles.fieldError}>{errors.cpf.message}</span>}
+                </div>
+              )}
               <div className={styles.field}>
                 <label>Senha {editandoId && '(deixe vazio para manter)'}</label>
                 <input type="password" {...register('senha')} placeholder={editandoId ? '••••••' : 'Mínimo 6 caracteres'} />
@@ -98,6 +135,11 @@ export function UsuariosConfig() {
                 <input {...register('crn')} placeholder="Ex: CRN-3 12345/P" maxLength={30} />
               </div>
             </div>
+            {mutation.isError && (
+              <p className={styles.fieldError} role="alert">
+                {mensagemErroApi(mutation.error, 'Erro ao salvar usuário')}
+              </p>
+            )}
             <div className={styles.formActions}>
               <button type="button" className={styles.cancelBtn} onClick={fecharForm}>Cancelar</button>
               <button type="submit" className={styles.submitBtn} disabled={mutation.isPending}>

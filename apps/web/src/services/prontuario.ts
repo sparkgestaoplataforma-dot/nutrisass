@@ -9,6 +9,9 @@ import type {
 export interface MedidaAPI {
   id: string;
   pacienteId: string;
+  /** Clínica de origem (medidas de outras clínicas chegam com o consentimento do paciente). */
+  clinicaId: string;
+  clinica?: { nome: string } | null;
   data: string;
   peso: number | null;
   altura: number | null;

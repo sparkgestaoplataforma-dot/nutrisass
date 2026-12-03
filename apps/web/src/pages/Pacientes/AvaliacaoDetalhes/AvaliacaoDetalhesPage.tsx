@@ -38,7 +38,8 @@ export function AvaliacaoDetalhesPage() {
   } = useQuery({
     queryKey: ["avaliacao", avaliacaoId],
     queryFn: async () => {
-      const response = await getAvaliacaoComRespostas(avaliacaoId!);
+      // O paciente da rota permite abrir avaliações dele feitas em outras clínicas (consentimento).
+      const response = await getAvaliacaoComRespostas(avaliacaoId!, pacienteId);
       return response.data ?? null;
     },
     enabled: hasClinicalAccess && !!avaliacaoId,

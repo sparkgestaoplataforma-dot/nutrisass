@@ -1,18 +1,49 @@
-version: '3.8'
-
+# Infraestrutura local da API (PostgreSQL + Redis).
+# Credenciais e portas iguais às de `apps/api/.env` (DATABASE_URL e REDIS_URL).
+# Use este arquivo OU o `docker-compose.yml` da raiz, nunca os dois ao mesmo tempo:
+# ambos publicam as portas 5432 e 6379.
 services:
   postgres:
     image: postgres:16-alpine
     container_name: nutrisaas-postgres
-    restart: always
+    restart: unless-stopped
     ports:
       - '5432:5432'
     environment:
-      POSTGRES_USER: kevin
-      POSTGRES_PASSWORD: 123456
-      POSTGRES_DB: nutrisaas
+      POSTGRES_USER: nutricao
+      POSTGRES_PASSWORD: nutricao
+      POSTGRES_DB: nutricao
     volumes:
       - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U nutricao -d nutricao']
+      interval: 5s
+      timeout: 3s
+      retries: 10
 
+  redis:
+    image: redis:7-alpine
+    container_name: nutrisaas-redis
+    restart: unless-stopped
+    # Os refresh tokens das sessões ficam no Redis: AOF evita perder logins em reinícios.
+    command: ['redis-server', '--appendonly', 'yes']
+    ports:
+      - '6379:6379'
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+# Volumes criados pelo `docker-compose.yml` da raiz (projeto `nutrisass`), onde estão os
+# dados de desenvolvimento do usuário `nutricao`. `external` evita criar um volume vazio
+# novo: sem isso, o PostgreSQL inicia sem o usuário e a API não consegue conectar.
 volumes:
   postgres_data:
+    external: true
+    name: nutrisass_postgres_data
+  redis_data:
+    external: true
+    name: nutrisass_redis_data

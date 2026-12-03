@@ -24,6 +24,8 @@ import {
 import { PlanoAlimentarView } from "./PlanoAlimentarView";
 import { PlanoAlimentarBuilder } from "./PlanoAlimentarBuilder";
 import { Skeleton } from "@/components/Loading/Skeleton";
+import { OrigemRegistroBadge } from "@/components/OrigemRegistroBadge/OrigemRegistroBadge";
+import { useOrigemRegistro } from "@/hooks/useOrigemRegistro";
 import {
   extrairMensagemErroApi,
   extrairUpdatePlanoInput,
@@ -62,10 +64,13 @@ export function PlanoAlimentarTab({ pacienteId, isNutricionista = false }: Props
     },
   });
 
+  const { ehDeOutraClinica } = useOrigemRegistro();
+
   const { data: planoDetalhe, isLoading: loadingDetalhe } = useQuery({
     queryKey: ["plano-alimentar", selectedId],
     queryFn: async () => {
-      const res = await buscarPlano(selectedId!);
+      // O paciente permite visualizar planos dele criados em outras clínicas (consentimento).
+      const res = await buscarPlano(selectedId!, pacienteId);
       return res.data as PlanoAlimentarAPI;
     },
     enabled: !!selectedId && (mode === "view" || mode === "edit"),
@@ -237,8 +242,8 @@ export function PlanoAlimentarTab({ pacienteId, isNutricionista = false }: Props
     );
   }
 
-  // === EDIT MODE (nutricionista only) ===
-  if (mode === "edit" && isNutricionista && planoDetalhe) {
+  // === EDIT MODE (nutricionista only; nunca para plano de outra clínica) ===
+  if (mode === "edit" && isNutricionista && planoDetalhe && !ehDeOutraClinica(planoDetalhe)) {
     return (
       <>
         {errorBanner}
@@ -293,7 +298,8 @@ export function PlanoAlimentarTab({ pacienteId, isNutricionista = false }: Props
               <div className={styles.planoCardHeader}>
                 <span className={styles.planoCardTitle}>{p.titulo}</span>
                 <div style={{ display: "flex", alignItems: "center", gap: "0.75rem" }}>
-                  {isNutricionista && (
+                  {ehDeOutraClinica(p) && <OrigemRegistroBadge registro={p} />}
+                  {isNutricionista && !ehDeOutraClinica(p) && (
                     <button
                       type="button"
                       className={styles.pdfBtn}

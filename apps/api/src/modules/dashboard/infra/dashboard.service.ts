@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { prisma } from "@/shared/providers/prisma";
+import { fichaDoPaciente, pacienteNaClinica } from "@/modules/vinculos/infra/vinculos.service";
 
 export async function pegarDadosDashboard(
   clinicaId: string,
@@ -51,9 +52,11 @@ export async function pegarDadosDashboard(
     naoCompareceuMes,
     proximosAgendamentos,
   ] = await Promise.all([
-    prisma.paciente.count({ where: { clinicaId: vClinicaId } }),
+    // Pacientes da clínica = vínculos ATIVOS (identidade global não pertence à clínica).
+    prisma.clinicaPaciente.count({ where: { clinicaId: vClinicaId, status: "ATIVO" } }),
 
-    prisma.paciente.count({
+    // Novos no mês = vinculados à clínica no mês (mesmo que a identidade seja antiga).
+    prisma.clinicaPaciente.count({
       where: {
         clinicaId: vClinicaId,
         criadoEm: { gte: inicioMes, lte: fimMes },
@@ -95,7 +98,7 @@ export async function pegarDadosDashboard(
     prisma.agendamento.findMany({
       where: { ...whereAgenda, dataHora: { gte: hoje, lt: amanha } },
       include: {
-        paciente: { select: { id: true, nome: true, telefone: true } },
+        paciente: pacienteNaClinica(vClinicaId, { nome: true, telefone: true }),
         nutricionista: { select: { nome: true } },
         convenio: { select: { id: true, nome: true } },
       },
@@ -112,6 +115,9 @@ export async function pegarDadosDashboard(
     realizadosMes,
     canceladosMes,
     naoCompareceuMes,
-    proximosAgendamentos,
+    proximosAgendamentos: proximosAgendamentos.map((a) => ({
+      ...a,
+      paciente: fichaDoPaciente(a.paciente),
+    })),
   };
 }

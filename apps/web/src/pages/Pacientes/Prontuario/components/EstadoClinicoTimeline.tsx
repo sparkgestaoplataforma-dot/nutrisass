@@ -19,6 +19,8 @@ import {
   excluirEvolucao,
 } from '@/services/prontuario';
 import type { CreateEvolucaoInput } from '@nutricao/shared';
+import { useOrigemRegistro } from '@/hooks/useOrigemRegistro';
+import { OrigemRegistroBadge } from '@/components/OrigemRegistroBadge/OrigemRegistroBadge';
 import styles from '../ProntuarioPage.module.scss';
 
 interface Props {
@@ -62,6 +64,7 @@ export function EstadoClinicoTimeline({ pacienteId }: Props) {
   const [formAberto, setFormAberto] = useState(false);
   const [editandoId, setEditandoId] = useState<string | null>(null);
   const queryClient = useQueryClient();
+  const { ehDeOutraClinica } = useOrigemRegistro();
 
   const { data: evolucoes = [] } = useQuery({
     queryKey: ['evolucoes', pacienteId],
@@ -230,28 +233,32 @@ export function EstadoClinicoTimeline({ pacienteId }: Props) {
                     <div key={`${secao.key}-${reg.id}`} className={styles.timelineEntry}>
                       <div className={styles.timelineEntryHeader}>
                         <span className={styles.timelineEntryDate}>{reg.dataFormatada}</span>
-                        <div className={styles.timelineEntryActions}>
-                          <button
-                            type="button"
-                            className={styles.medidaEditBtn}
-                            title="Editar esta evolução"
-                            onClick={() => iniciarEdicao(reg.evolucao)}
-                          >
-                            <HugeiconsIcon icon={PencilEdit01Icon} size={14} strokeWidth={2} />
-                          </button>
-                          <button
-                            type="button"
-                            className={styles.medidaActionBtn}
-                            title="Excluir esta evolução"
-                            onClick={() => {
-                              if (confirm('Excluir este registro de evolução clínica?')) {
-                                excluirMutation.mutate(reg.id);
-                              }
-                            }}
-                          >
-                            <HugeiconsIcon icon={Delete02Icon} size={14} strokeWidth={2} />
-                          </button>
-                        </div>
+                        {ehDeOutraClinica(reg.evolucao) ? (
+                          <OrigemRegistroBadge registro={reg.evolucao} />
+                        ) : (
+                          <div className={styles.timelineEntryActions}>
+                            <button
+                              type="button"
+                              className={styles.medidaEditBtn}
+                              title="Editar esta evolução"
+                              onClick={() => iniciarEdicao(reg.evolucao)}
+                            >
+                              <HugeiconsIcon icon={PencilEdit01Icon} size={14} strokeWidth={2} />
+                            </button>
+                            <button
+                              type="button"
+                              className={styles.medidaActionBtn}
+                              title="Excluir esta evolução"
+                              onClick={() => {
+                                if (confirm('Excluir este registro de evolução clínica?')) {
+                                  excluirMutation.mutate(reg.id);
+                                }
+                              }}
+                            >
+                              <HugeiconsIcon icon={Delete02Icon} size={14} strokeWidth={2} />
+                            </button>
+                          </div>
+                        )}
                       </div>
                       <p>{reg.texto}</p>
                     </div>

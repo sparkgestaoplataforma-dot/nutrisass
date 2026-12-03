@@ -1,7 +1,16 @@
-import axios from 'axios';
+import axios, { isAxiosError } from 'axios';
+import type { ApiResponse } from '@nutricao/shared';
 import { useAuthStore } from '@/stores/authStore';
+import { queryClient } from '@/services/queryClient';
+import { descartarDadosDaClinica, ehContextoDeClinicaIndisponivel } from '@/utils/sessao';
 
-const apiBaseUrl = import.meta.env.VITE_API_URL
+/** Mensagem de erro devolvida pela API (`{ success: false, message }`), ou o texto padrão. */
+export function mensagemErroApi(error: unknown, padrao: string): string {
+  if (isAxiosError<ApiResponse>(error)) return error.response?.data?.message ?? padrao;
+  return padrao;
+}
+
+export const apiBaseUrl = import.meta.env.VITE_API_URL
   ? `${import.meta.env.VITE_API_URL}/api`
   : '/api';
 
@@ -24,6 +33,18 @@ api.interceptors.response.use(
 
     const isLoginRequest = originalRequest?.url?.includes('/auth/login');
 
+    // Sessão autenticada sem clínica ativa, ou cujo vínculo com a clínica atual foi
+    // inativado (403 `VINCULO_INATIVO`): remove o contexto local e descarta o cache,
+    // SEM logout. As rotas protegidas redirecionam para a seleção de clínica.
+    if (ehContextoDeClinicaIndisponivel(error)) {
+      const { accessToken, refreshToken, user, voltarParaSelecao } = useAuthStore.getState();
+      if (user && accessToken && refreshToken) {
+        voltarParaSelecao({ accessToken, refreshToken });
+        descartarDadosDaClinica(queryClient);
+      }
+      return Promise.reject(error);
+    }
+
     if (error.response?.status === 401 && !originalRequest?._retry && !isLoginRequest) {
       originalRequest._retry = true;
 
@@ -31,7 +52,8 @@ api.interceptors.response.use(
 
       if (refreshToken) {
         try {
-          const { data } = await axios.post('/api/auth/refresh', { refreshToken });
+          // Mesma base do cliente `api` (com VITE_API_URL, a API fica em outro host).
+          const { data } = await axios.post(`${apiBaseUrl}/auth/refresh`, { refreshToken });
           const { accessToken, refreshToken: newRefresh } = data.data;
 
           useAuthStore.getState().setTokens(accessToken, newRefresh);

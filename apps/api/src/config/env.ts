@@ -10,4 +10,15 @@ export const env = {
   JWT_SECRET: process.env.JWT_SECRET || 'dev-secret',
   JWT_EXPIRES_IN: (process.env.JWT_EXPIRES_IN || '15m') as StringValue,
   JWT_REFRESH_EXPIRES_IN: (process.env.JWT_REFRESH_EXPIRES_IN || '7d') as StringValue,
+  /** URL pública do frontend, base dos links enviados por e-mail (consentimento, senha). */
+  APP_WEB_URL: (process.env.APP_WEB_URL || 'http://localhost:5173').replace(/\/+$/, ''),
+  /** Validade do link de consentimento, em horas (padrão: 7 dias). */
+  CONSENTIMENTO_VALIDADE_HORAS: Number(process.env.CONSENTIMENTO_VALIDADE_HORAS) || 168,
+  /**
+   * E-mail transacional (Resend). Sem `RESEND_API_KEY`, em desenvolvimento os e-mails são
+   * gravados em `apps/api/.emails/`; nos demais ambientes nada é enviado.
+   */
+  RESEND_API_KEY: process.env.RESEND_API_KEY || '',
+  /** Remetente verificado no Resend, ex.: `NutriSaaS <nao-responda@seudominio.com.br>`. */
+  EMAIL_REMETENTE: process.env.EMAIL_REMETENTE || '',
 };

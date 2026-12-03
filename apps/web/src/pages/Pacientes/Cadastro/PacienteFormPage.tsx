@@ -1,26 +1,82 @@
 import { useState, useEffect, useRef } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { Controller, useForm } from "react-hook-form";
-import { zodResolver } from "@hookform/resolvers/zod";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { isAxiosError } from "axios";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { ArrowLeft01Icon } from "@hugeicons/core-free-icons";
+import { CODIGOS_ERRO, cpfValido, type ApiResponse, type SolicitacaoConsentimentoResponse } from "@nutricao/shared";
 import {
-  createPacienteSchema,
-  type CreatePacienteInput,
-} from "@nutricao/shared";
-import { getPacientePorId, criarPaciente, editarPaciente } from "@/services/pacientes";
+  getPacientePorId,
+  criarPaciente,
+  editarPaciente,
+  verificarCpfPaciente,
+  vincularPacienteExistente,
+  type Paciente,
+} from "@/services/pacientes";
+import { mensagemErroApi } from "@/services/api";
 import { listarConvenios } from "@/services/convenios";
 import { buscarEnderecoPorCep } from "@/services/cep";
 import styles from "./PacienteFormPage.module.scss";
 import { PatternFormat } from "react-number-format";
 import { obterMascaraTelefone } from "@/utils/phone";
+import {
+  FORMULARIO_VAZIO,
+  validarFormularioPaciente,
+  type FormularioPaciente,
+  type ModoFormulario,
+  type PayloadFormulario,
+} from "./formularioPaciente";
+import { IdentidadeGlobalSection } from "./components/IdentidadeGlobalSection";
+import {
+  CompartilhamentoHistoricoSection,
+  mensagemSolicitacao,
+} from "./components/CompartilhamentoHistoricoSection";
+
+function ehCpfJaCadastrado(error: unknown): boolean {
+  return (
+    isAxiosError<ApiResponse>(error) &&
+    error.response?.status === 409 &&
+    error.response.data?.codigo === CODIGOS_ERRO.PACIENTE_CPF_CADASTRADO
+  );
+}
+
+function paraFormulario(paciente: Paciente): FormularioPaciente {
+  return {
+    nome: paciente.nome || "",
+    email: paciente.email || "",
+    telefone: paciente.telefone || "",
+    whatsapp: paciente.whatsapp || "",
+    sexo: paciente.sexo || "",
+    dataNascimento: paciente.dataNascimento ? paciente.dataNascimento.split("T")[0] : "",
+    identidade: paciente.identidade || "",
+    ufIdentidade: paciente.ufIdentidade || "",
+    orgaoExpedidor: paciente.orgaoExpedidor || "",
+    cpf: paciente.cpf || "",
+    cep: paciente.cep || "",
+    endereco: paciente.endereco || "",
+    bairro: paciente.bairro || "",
+    municipio: paciente.municipio || "",
+    uf: paciente.uf || "",
+    profissao: paciente.profissao || "",
+    escolaridade: paciente.escolaridade || "",
+    nomeMae: paciente.nomeMae || "",
+    convenioId: paciente.convenioId || "",
+    numeroCarteira: paciente.numeroCarteira || "",
+    validadeCarteira: paciente.validadeCarteira ? paciente.validadeCarteira.split("T")[0] : "",
+  };
+}
 
 export function PacienteFormPage() {
   const { id } = useParams();
   const isEditing = !!id;
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+
+  // Cadastro: `novo` até o usuário optar por vincular um CPF já existente.
+  const [vinculando, setVinculando] = useState(false);
+  const modo: ModoFormulario = isEditing ? "edicao" : vinculando ? "vinculo" : "novo";
+  const [vinculado, setVinculado] = useState<{ pacienteId: string; consentimento: SolicitacaoConsentimentoResponse } | null>(null);
 
   const { data: convenios } = useQuery({
     queryKey: ["convenios-select"],
@@ -43,66 +99,35 @@ export function PacienteFormPage() {
     reset,
     control,
     setValue,
+    setError,
+    clearErrors,
+    watch,
     formState: { errors },
-  } = useForm<CreatePacienteInput>({
-    resolver: zodResolver(createPacienteSchema),
-    defaultValues: {
-      nome: "",
-      email: "",
-      telefone: "",
-      whatsapp: "",
-      sexo: undefined,
-      dataNascimento: "",
-      identidade: "",
-      ufIdentidade: "",
-      orgaoExpedidor: "",
-      cpf: "",
-      cep: "",
-      endereco: "",
-      bairro: "",
-      municipio: "",
-      uf: "",
-      profissao: "",
-      escolaridade: "",
-      nomeMae: "",
-      convenioId: "",
-      numeroCarteira: "",
-      validadeCarteira: "",
-    },
+  } = useForm<FormularioPaciente>({ defaultValues: FORMULARIO_VAZIO });
+
+  // Identificação do CPF (somente no cadastro): a API informa apenas a situação.
+  const cpfDigitado = (watch("cpf") || "").replace(/\D/g, "");
+  const cpfCompleto = !isEditing && cpfDigitado.length === 11 && cpfValido(cpfDigitado);
+  const { data: situacaoCpf, isFetching: verificandoCpf } = useQuery({
+    queryKey: ["paciente-situacao-cpf", cpfDigitado],
+    queryFn: () => verificarCpfPaciente(cpfDigitado),
+    enabled: cpfCompleto,
+    staleTime: 0,
+    gcTime: 0,
   });
+  const situacaoAtual = cpfCompleto ? situacaoCpf : undefined;
+
+  // Trocar o CPF desfaz a opção de vincular.
+  useEffect(() => {
+    if (situacaoAtual !== "CADASTRADO") setVinculando(false);
+  }, [situacaoAtual]);
 
   useEffect(() => {
     if (pacienteData) {
       if (pacienteData.cep) {
         ultimoCepConsultado.current = pacienteData.cep.replace(/\D/g, "");
       }
-      reset({
-        nome: pacienteData.nome || "",
-        email: pacienteData.email || "",
-        telefone: pacienteData.telefone || "",
-        whatsapp: pacienteData.whatsapp || "",
-        sexo: pacienteData.sexo || undefined,
-        dataNascimento: pacienteData.dataNascimento
-          ? pacienteData.dataNascimento.split("T")[0]
-          : "",
-        identidade: pacienteData.identidade || "",
-        ufIdentidade: pacienteData.ufIdentidade || "",
-        orgaoExpedidor: pacienteData.orgaoExpedidor || "",
-        cpf: pacienteData.cpf || "",
-        cep: pacienteData.cep || "",
-        endereco: pacienteData.endereco || "",
-        bairro: pacienteData.bairro || "",
-        municipio: pacienteData.municipio || "",
-        uf: pacienteData.uf || "",
-        profissao: pacienteData.profissao || "",
-        escolaridade: pacienteData.escolaridade || "",
-        nomeMae: pacienteData.nomeMae || "",
-        convenioId: pacienteData.convenioId || "",
-        numeroCarteira: pacienteData.numeroCarteira || "",
-        validadeCarteira: pacienteData.validadeCarteira
-          ? pacienteData.validadeCarteira.split("T")[0]
-          : "",
-      });
+      reset(paraFormulario(pacienteData));
     }
   }, [pacienteData, reset]);
 
@@ -142,22 +167,75 @@ export function PacienteFormPage() {
   }
 
   const mutation = useMutation({
-    mutationFn: async (data: CreatePacienteInput) => {
-      if (isEditing) {
-        return editarPaciente(id!, data);
+    mutationFn: async (payload: PayloadFormulario) => {
+      switch (payload.modo) {
+        case "edicao":
+          await editarPaciente(id!, payload.dados);
+          return null;
+        case "vinculo":
+          return vincularPacienteExistente(payload.dados);
+        case "novo":
+          await criarPaciente(payload.dados);
+          return null;
       }
-      return criarPaciente(data);
     },
-    onSuccess: () => {
+    onSuccess: (vinculacao) => {
       queryClient.invalidateQueries({ queryKey: ["pacientes"] });
+      if (vinculacao) {
+        setVinculado({ pacienteId: vinculacao.paciente.id, consentimento: vinculacao.consentimento });
+        return;
+      }
       navigate("/pacientes");
     },
+    onError: (error) => {
+      // CPF cadastrado por outra clínica entre a consulta e o envio: oferece a vinculação.
+      if (ehCpfJaCadastrado(error)) {
+        queryClient.invalidateQueries({ queryKey: ["paciente-situacao-cpf", cpfDigitado] });
+      }
+    },
   });
+
+  function enviar(valores: FormularioPaciente) {
+    clearErrors();
+    const resultado = validarFormularioPaciente(modo, valores);
+    if (!resultado.ok) {
+      for (const { campo, mensagem } of resultado.erros) setError(campo, { message: mensagem });
+      return;
+    }
+    mutation.mutate(resultado.payload);
+  }
+
+  // CPF de outra identidade: o cadastro de paciente novo fica bloqueado.
+  const cadastroBloqueado = modo === "novo" && (situacaoAtual === "CADASTRADO" || situacaoAtual === "JA_VINCULADO");
+  const titulo = isEditing ? "Editar Paciente" : vinculando ? "Vincular Paciente Existente" : "Novo Paciente";
+
+  if (vinculado) {
+    const mensagem = mensagemSolicitacao(vinculado.consentimento);
+    return (
+      <div>
+        <div className={styles.header}>
+          <h2>Paciente vinculado</h2>
+        </div>
+        <div className={styles.card}>
+          <div className={styles.avisoSucesso}>O paciente foi vinculado à sua clínica com os dados informados.</div>
+          {mensagem && <p className={styles.nota}>{mensagem}</p>}
+          <div className={styles.footer}>
+            <button type="button" className={styles.cancelBtn} onClick={() => navigate("/pacientes")}>
+              Ir para pacientes
+            </button>
+            <button type="button" className={styles.submitBtn} onClick={() => navigate(`/pacientes/${vinculado.pacienteId}`)}>
+              Abrir prontuário
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div>
       <div className={styles.header}>
-        <h2>{isEditing ? "Editar Paciente" : "Novo Paciente"}</h2>
+        <h2>{titulo}</h2>
         <button
           className={styles.voltarBtn}
           onClick={() => navigate("/pacientes")}
@@ -168,19 +246,13 @@ export function PacienteFormPage() {
       </div>
 
       <div className={styles.card}>
-        {mutation.error && (
+        {mutation.error && !ehCpfJaCadastrado(mutation.error) && (
           <div className={styles.apiError}>
-            {(mutation.error as any).response?.data?.message ||
-              "Erro ao salvar"}
+            {mensagemErroApi(mutation.error, "Erro ao salvar")}
           </div>
         )}
 
-        <form
-          onSubmit={handleSubmit(
-            (data) => mutation.mutate(data),
-            (formErrors) => console.warn("Erros de validação:", formErrors)
-          )}
-        >
+        <form onSubmit={handleSubmit(enviar)}>
           <div className={styles.section}>
             <h3>Dados Pessoais</h3>
             <div className={styles.grid}>
@@ -244,24 +316,28 @@ export function PacienteFormPage() {
                   <span className={styles.error}>{String(errors.whatsapp.message)}</span>
                 )}
               </div>
-              <div className={styles.field}>
-                <label>Sexo</label>
-                <select {...register("sexo")}>
-                  <option value="">Selecione</option>
-                  <option value="MASCULINO">Masculino</option>
-                  <option value="FEMININO">Feminino</option>
-                </select>
-                {errors.sexo?.message && (
-                  <span className={styles.error}>{String(errors.sexo.message)}</span>
-                )}
-              </div>
-              <div className={styles.field}>
-                <label>Data de Nascimento</label>
-                <input type="date" {...register("dataNascimento")} />
-                {errors.dataNascimento?.message && (
-                  <span className={styles.error}>{String(errors.dataNascimento.message)}</span>
-                )}
-              </div>
+              {modo === "novo" && (
+                <>
+                  <div className={styles.field}>
+                    <label>Sexo</label>
+                    <select {...register("sexo")}>
+                      <option value="">Selecione</option>
+                      <option value="MASCULINO">Masculino</option>
+                      <option value="FEMININO">Feminino</option>
+                    </select>
+                    {errors.sexo?.message && (
+                      <span className={styles.error}>{String(errors.sexo.message)}</span>
+                    )}
+                  </div>
+                  <div className={styles.field}>
+                    <label>Data de Nascimento</label>
+                    <input type="date" {...register("dataNascimento")} />
+                    {errors.dataNascimento?.message && (
+                      <span className={styles.error}>{String(errors.dataNascimento.message)}</span>
+                    )}
+                  </div>
+                </>
+              )}
               <div className={styles.field}>
                 <label>Profissão</label>
                 <input {...register("profissao")} />
@@ -280,27 +356,34 @@ export function PacienteFormPage() {
           <div className={styles.section}>
             <h3>Documentos</h3>
             <div className={styles.grid}>
-              <div className={styles.field}>
-                <label>CPF *</label>
-                <Controller
-                  control={control}
-                  name="cpf"
-                  render={({ field }) => (
-                    <PatternFormat
-                      value={field.value || ""}
-                      onValueChange={(values) => {
-                        field.onChange(values.value);
-                      }}
-                      placeholder="000.000.000-00"
-                      format="###.###.###-##"
-                      onBlur={field.onBlur}
-                    />
+              {!isEditing && (
+                <div className={styles.field}>
+                  <div className={styles.labelWithStatus}>
+                    <label>CPF *</label>
+                    {verificandoCpf && <span className={styles.cepLoading}>Verificando CPF...</span>}
+                  </div>
+                  <Controller
+                    control={control}
+                    name="cpf"
+                    render={({ field }) => (
+                      <PatternFormat
+                        value={field.value || ""}
+                        onValueChange={(values) => {
+                          field.onChange(values.value);
+                        }}
+                        placeholder="000.000.000-00"
+                        format="###.###.###-##"
+                        onBlur={field.onBlur}
+                        // O CPF localiza a identidade a vincular: não pode mudar nesse fluxo.
+                        disabled={vinculando}
+                      />
+                    )}
+                  />
+                  {errors.cpf?.message && (
+                    <span className={styles.error}>{String(errors.cpf.message)}</span>
                   )}
-                />
-                {errors.cpf?.message && (
-                  <span className={styles.error}>{String(errors.cpf.message)}</span>
-                )}
-              </div>
+                </div>
+              )}
               <div className={styles.field}>
                 <label>Identidade</label>
                 <input {...register("identidade")} />
@@ -318,7 +401,38 @@ export function PacienteFormPage() {
                 />
               </div>
             </div>
+
+            {modo === "novo" && situacaoAtual === "CADASTRADO" && (
+              <div className={styles.avisoInfo}>
+                <strong>Este CPF já está cadastrado no NutriSaaS.</strong> Deseja vincular o paciente
+                existente à sua clínica? Você informará os dados cadastrais que sua clínica vai manter;
+                os dados cadastrados por outras clínicas não são exibidos.
+                <div className={styles.acoesInline}>
+                  <button type="button" className={styles.submitBtn} onClick={() => setVinculando(true)}>
+                    Vincular paciente existente
+                  </button>
+                </div>
+              </div>
+            )}
+            {modo === "novo" && situacaoAtual === "JA_VINCULADO" && (
+              <div className={styles.avisoInfo}>
+                <strong>Este paciente já está cadastrado na sua clínica.</strong>
+                <div className={styles.acoesInline}>
+                  <button type="button" className={styles.cancelBtn} onClick={() => navigate("/pacientes")}>
+                    Ver pacientes
+                  </button>
+                </div>
+              </div>
+            )}
+            {vinculando && (
+              <p className={styles.nota}>
+                Sexo e data de nascimento pertencem ao cadastro global do paciente e não podem ser
+                alterados pela sua clínica. Preencha abaixo os dados cadastrais que sua clínica vai manter.
+              </p>
+            )}
           </div>
+
+          {isEditing && pacienteData && <IdentidadeGlobalSection paciente={pacienteData} />}
 
           <div className={styles.section}>
             <h3>Endereço</h3>
@@ -407,24 +521,28 @@ export function PacienteFormPage() {
             </div>
           </div>
 
+          {isEditing && id && <CompartilhamentoHistoricoSection pacienteId={id} />}
+
           <div className={styles.footer}>
             <button
               type="button"
               className={styles.cancelBtn}
-              onClick={() => navigate("/pacientes")}
+              onClick={() => (vinculando ? setVinculando(false) : navigate("/pacientes"))}
             >
               Cancelar
             </button>
             <button
               type="submit"
               className={styles.submitBtn}
-              disabled={mutation.isPending}
+              disabled={mutation.isPending || cadastroBloqueado || verificandoCpf}
             >
               {mutation.isPending
                 ? "Salvando..."
                 : isEditing
                   ? "Salvar"
-                  : "Cadastrar"}
+                  : vinculando
+                    ? "Vincular à minha clínica"
+                    : "Cadastrar"}
             </button>
           </div>
         </form>

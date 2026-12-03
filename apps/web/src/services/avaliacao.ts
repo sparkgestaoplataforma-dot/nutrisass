@@ -17,6 +17,9 @@ export interface Avaliacao {
   scoreTotal: number;
   pacienteId: string;
   questionarioId: string;
+  /** Clínica de origem (avaliações de outras clínicas chegam com o consentimento do paciente). */
+  clinicaId: string;
+  clinica?: { nome: string } | null;
   regraInterpretacao?: string | null;
   questionario?: {
     regras: RegraInterpretacao[];
@@ -62,8 +65,11 @@ export interface Avaliacoes {
 }
 
 
-export async function getAvaliacoesPorId(Id: string) {
-  const response = await api.get<ApiResponse<Avaliacao & { dataRealizacaoFormatada?: string }>>(`/avaliacoes/${Id}`);
+/** Informar o paciente permite ler avaliações dele feitas em outras clínicas (com consentimento). */
+export async function getAvaliacoesPorId(Id: string, pacienteId?: string) {
+  const response = await api.get<ApiResponse<Avaliacao & { dataRealizacaoFormatada?: string }>>(`/avaliacoes/${Id}`, {
+    params: pacienteId ? { pacienteId } : undefined,
+  });
   
   if (response.data.data) {
     response.data.data.dataRealizacaoFormatada = formatarDataBrasilia(response.data.data.dataRealizacao);
@@ -72,9 +78,11 @@ export async function getAvaliacoesPorId(Id: string) {
   return response.data;
 }
 
-export async function getAvaliacaoComRespostas(Id: string) {
+/** Informar o paciente permite ler avaliações dele feitas em outras clínicas (com consentimento). */
+export async function getAvaliacaoComRespostas(Id: string, pacienteId?: string) {
   const response = await api.get<ApiResponse<AvaliacaoComRespostas & { dataRealizacaoFormatada?: string }>>(
     `/avaliacoes/${Id}/questionario`,
+    { params: pacienteId ? { pacienteId } : undefined },
   );
 
   if (response.data.data) {

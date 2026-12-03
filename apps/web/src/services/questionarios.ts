@@ -1,5 +1,9 @@
 import axios from "axios";
-import type { ApiResponse, PaginatedResponse } from "@nutricao/shared";
+import type {
+  ApiResponse,
+  CreatePacienteQuestionarioAvaliacaoInput,
+  PaginatedResponse,
+} from "@nutricao/shared";
 import { api } from "@/services/api";
 
 const publicApi = axios.create({
@@ -58,16 +62,15 @@ export async function buscarQuestionario(questionarioId: string) {
   return data.data as QuestionarioDetalhe;
 }
 
+/** Respostas + resposta ao termo de compartilhamento (quando ainda não aceito). */
 export async function enviarRespostasQuestionario(
   pacienteId: string,
   questionarioId: string,
-  respostas: RespostaPayload[],
+  payload: CreatePacienteQuestionarioAvaliacaoInput,
 ) {
   const { data } = await publicApi.post<ApiResponse<unknown>>(
     `/pacientes/${pacienteId}/questionarios/${questionarioId}/avaliacoes`,
-    {
-      respostas,
-    },
+    payload,
   );
 
   return data;
