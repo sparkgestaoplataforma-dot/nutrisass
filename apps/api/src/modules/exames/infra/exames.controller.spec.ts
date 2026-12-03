@@ -59,7 +59,7 @@ describe("exames.controller", () => {
       await listarExamesBase(req(), res());
 
       expect(prismaMock.exameBase.findMany).toHaveBeenCalledWith({
-        where: { clinicaId: CLINICA },
+        where: { clinicaId: CLINICA, ativo: true },
         orderBy: { nome: "asc" },
       });
       expect(mockRes.json).toHaveBeenCalledWith({

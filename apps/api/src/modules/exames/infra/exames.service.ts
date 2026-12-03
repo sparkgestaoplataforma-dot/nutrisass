@@ -6,6 +6,7 @@ import type {
 } from '@nutricao/shared';
 import { prisma, type Prisma } from '@/shared/providers/prisma';
 import { AppError } from '@/shared/middlewares/errorHandler';
+import { apagarOuOcultar } from '@/shared/utils/apagar-ou-ocultar';
 import {
   escopoLeituraHistorico,
   garantirPacienteVinculado,
@@ -31,7 +32,8 @@ export async function listarExamesBase(
   },
 ) {
   const { tipo, search, page = 1, limit } = params;
-  const where: Prisma.ExameBaseWhereInput = { clinicaId };
+  // Exames ocultos (excluídos) não aparecem no catálogo (SAASN-184).
+  const where: Prisma.ExameBaseWhereInput = { clinicaId, ativo: true };
   if (tipo === 'base') where.isBase = true;
   if (tipo === 'custom') where.isBase = false;
 
@@ -68,7 +70,14 @@ export async function criarExameBase(clinicaId: string, dados: CreateExameBaseIn
   const existente = await prisma.exameBase.findFirst({
     where: { clinicaId, codigo: dados.codigo },
   });
-  if (existente) throw new AppError('Código de exame já existe', 409);
+  if (existente?.ativo) throw new AppError('Código de exame já existe', 409);
+  if (existente) {
+    // Código de um exame oculto: reativa o mesmo registro (o código é único por clínica).
+    return prisma.exameBase.update({
+      where: { id: existente.id },
+      data: { ...dados, ativo: true },
+    });
+  }
 
   return prisma.exameBase.create({
     data: { ...dados, clinicaId, isBase: false },
@@ -80,7 +89,7 @@ export async function editarExameBase(
   clinicaId: string,
   dados: UpdateExameBaseInput,
 ) {
-  const existente = await prisma.exameBase.findFirst({ where: { id, clinicaId } });
+  const existente = await prisma.exameBase.findFirst({ where: { id, clinicaId, ativo: true } });
   if (!existente) throw new AppError('Exame não encontrado', 404);
   if (existente.isBase) throw new AppError('Exames base não podem ser editados', 403);
 
@@ -89,11 +98,15 @@ export async function editarExameBase(
 }
 
 export async function excluirExameBase(id: string, clinicaId: string) {
-  const existente = await prisma.exameBase.findFirst({ where: { id, clinicaId } });
+  const existente = await prisma.exameBase.findFirst({ where: { id, clinicaId, ativo: true } });
   if (!existente) throw new AppError('Exame não encontrado', 404);
   if (existente.isBase) throw new AppError('Exames base não podem ser excluídos', 403);
 
-  await prisma.exameBase.delete({ where: { id } });
+  // Sem uso é apagado; com solicitações já feitas é só ocultado.
+  await apagarOuOcultar(
+    () => prisma.exameBase.delete({ where: { id } }),
+    () => prisma.exameBase.update({ where: { id }, data: { ativo: false } }),
+  );
 }
 
 // ==========================================
