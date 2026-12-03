@@ -6,6 +6,7 @@ import type {
 } from '@nutricao/shared';
 import { prisma, type Prisma } from '@/shared/providers/prisma';
 import { AppError } from '@/shared/middlewares/errorHandler';
+import { apagarOuOcultar } from '@/shared/utils/apagar-ou-ocultar';
 import {
   escopoLeituraHistorico,
   garantirPacienteVinculado,
@@ -101,8 +102,11 @@ export async function excluirExameBase(id: string, clinicaId: string) {
   if (!existente) throw new AppError('Exame não encontrado', 404);
   if (existente.isBase) throw new AppError('Exames base não podem ser excluídos', 403);
 
-  // Apenas oculta: solicitações de exame já feitas continuam apontando para ele.
-  await prisma.exameBase.update({ where: { id }, data: { ativo: false } });
+  // Sem uso é apagado; com solicitações já feitas é só ocultado.
+  await apagarOuOcultar(
+    () => prisma.exameBase.delete({ where: { id } }),
+    () => prisma.exameBase.update({ where: { id }, data: { ativo: false } }),
+  );
 }
 
 // ==========================================

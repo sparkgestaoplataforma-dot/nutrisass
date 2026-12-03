@@ -6,15 +6,47 @@ import * as alimentosService from "@/modules/alimentos/infra/alimentos.service";
 
 /**
  * SAASN-184: excluir convênio, exame base ou alimento da clínica apenas o oculta
- * (`ativo = false`). Agendamentos, fichas, solicitações de exame e planos alimentares
+ * (`ativo = false`) quando está em uso; sem uso, é apagado de verdade. Agendamentos, fichas, solicitações de exame e planos alimentares
  * que já o referenciam continuam íntegros; nada é apagado do banco.
  */
 const CLINICA = "11111111-1111-4111-8111-111111111111";
 const ID = "55555555-5555-4555-8555-555555555555";
+const EM_USO = Object.assign(new Error("Foreign key constraint violated"), { code: "P2003" });
 
 describe("exclusão preserva o histórico (SAASN-184)", () => {
+  describe("cadastro sem uso é apagado de verdade", () => {
+    it("convênio sem uso: delete e nada de ocultar", async () => {
+      prismaMock.convenio.findFirst.mockResolvedValue({ id: ID, clinicaId: CLINICA } as never);
+      await conveniosService.excluirConvenio(ID, CLINICA);
+      expect(prismaMock.convenio.delete).toHaveBeenCalledWith({ where: { id: ID } });
+      expect(prismaMock.convenio.update).not.toHaveBeenCalled();
+    });
+
+    it("exame sem uso: delete e nada de ocultar", async () => {
+      prismaMock.exameBase.findFirst.mockResolvedValue({ id: ID, clinicaId: CLINICA, isBase: false } as never);
+      await examesService.excluirExameBase(ID, CLINICA);
+      expect(prismaMock.exameBase.delete).toHaveBeenCalledWith({ where: { id: ID } });
+      expect(prismaMock.exameBase.update).not.toHaveBeenCalled();
+    });
+
+    it("alimento sem uso: delete e nada de ocultar", async () => {
+      prismaMock.alimento.findFirst.mockResolvedValue({ id: ID, clinicaId: CLINICA } as never);
+      await alimentosService.excluir(ID, CLINICA);
+      expect(prismaMock.alimento.delete).toHaveBeenCalledWith({ where: { id: ID } });
+      expect(prismaMock.alimento.update).not.toHaveBeenCalled();
+    });
+
+    it("erro que não é de FK em uso é repassado, sem ocultar", async () => {
+      prismaMock.convenio.findFirst.mockResolvedValue({ id: ID, clinicaId: CLINICA } as never);
+      prismaMock.convenio.delete.mockRejectedValue(new Error("conexão caiu"));
+      await expect(conveniosService.excluirConvenio(ID, CLINICA)).rejects.toThrow("conexão caiu");
+      expect(prismaMock.convenio.update).not.toHaveBeenCalled();
+    });
+  });
+
   describe("convênio", () => {
-    it("excluir oculta o convênio (ativo=false) em vez de apagar", async () => {
+    it("excluir o convênio em uso (FK recusa com P2003) só oculta (ativo=false)", async () => {
+      prismaMock.convenio.delete.mockRejectedValue(EM_USO);
       prismaMock.convenio.findFirst.mockResolvedValue({ id: ID, clinicaId: CLINICA } as never);
 
       await conveniosService.excluirConvenio(ID, CLINICA);
@@ -26,7 +58,7 @@ describe("exclusão preserva o histórico (SAASN-184)", () => {
         where: { id: ID },
         data: { ativo: false },
       });
-      expect(prismaMock.convenio.delete).not.toHaveBeenCalled();
+      expect(prismaMock.convenio.delete).toHaveBeenCalledWith({ where: { id: ID } });
     });
 
     it("excluir/editar convênio já oculto responde 404", async () => {
@@ -48,7 +80,8 @@ describe("exclusão preserva o histórico (SAASN-184)", () => {
   });
 
   describe("exame base", () => {
-    it("excluir oculta o exame (ativo=false) em vez de apagar", async () => {
+    it("excluir o exame em uso (FK recusa com P2003) só oculta (ativo=false)", async () => {
+      prismaMock.exameBase.delete.mockRejectedValue(EM_USO);
       prismaMock.exameBase.findFirst.mockResolvedValue({ id: ID, clinicaId: CLINICA, isBase: false } as never);
 
       await examesService.excluirExameBase(ID, CLINICA);
@@ -57,7 +90,7 @@ describe("exclusão preserva o histórico (SAASN-184)", () => {
         where: { id: ID, clinicaId: CLINICA, ativo: true },
       });
       expect(prismaMock.exameBase.update).toHaveBeenCalledWith({ where: { id: ID }, data: { ativo: false } });
-      expect(prismaMock.exameBase.delete).not.toHaveBeenCalled();
+      expect(prismaMock.exameBase.delete).toHaveBeenCalledWith({ where: { id: ID } });
     });
 
     it("exame do catálogo base continua sem poder ser excluído (403)", async () => {
@@ -100,7 +133,8 @@ describe("exclusão preserva o histórico (SAASN-184)", () => {
   });
 
   describe("alimento", () => {
-    it("excluir oculta o alimento (ativo=false) em vez de apagar", async () => {
+    it("excluir o alimento em uso (FK recusa com P2003) só oculta (ativo=false)", async () => {
+      prismaMock.alimento.delete.mockRejectedValue(EM_USO);
       prismaMock.alimento.findFirst.mockResolvedValue({ id: ID, clinicaId: CLINICA } as never);
 
       await alimentosService.excluir(ID, CLINICA);
@@ -109,7 +143,7 @@ describe("exclusão preserva o histórico (SAASN-184)", () => {
         where: { id: ID, clinicaId: CLINICA, ativo: true },
       });
       expect(prismaMock.alimento.update).toHaveBeenCalledWith({ where: { id: ID }, data: { ativo: false } });
-      expect(prismaMock.alimento.delete).not.toHaveBeenCalled();
+      expect(prismaMock.alimento.delete).toHaveBeenCalledWith({ where: { id: ID } });
     });
 
     it("a busca de alimentos mostra só os ativos", async () => {

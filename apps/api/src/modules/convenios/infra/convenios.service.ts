@@ -1,5 +1,6 @@
 import { prisma } from '@/shared/providers/prisma';
 import { AppError } from '@/shared/middlewares/errorHandler';
+import { apagarOuOcultar } from '@/shared/utils/apagar-ou-ocultar';
 
 function normalizeText(str: string): string {
   return (str || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
@@ -68,7 +69,10 @@ export async function excluirConvenio(id: string, clinicaId: string) {
   const existente = await prisma.convenio.findFirst({ where: { id, clinicaId, ativo: true } });
   if (!existente) throw new AppError('Convênio não encontrado', 404);
 
-  // Apenas oculta: fichas e agendamentos (inclusive guias TISS) continuam com o convênio.
-  await prisma.convenio.update({ where: { id }, data: { ativo: false } });
+  // Sem uso é apagado; em uso (fichas, agendamentos, guias TISS) é só ocultado.
+  await apagarOuOcultar(
+    () => prisma.convenio.delete({ where: { id } }),
+    () => prisma.convenio.update({ where: { id }, data: { ativo: false } }),
+  );
 }
 

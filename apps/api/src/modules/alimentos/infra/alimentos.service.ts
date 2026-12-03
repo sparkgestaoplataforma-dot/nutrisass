@@ -1,6 +1,7 @@
 import { prisma, type Prisma } from "@/shared/providers/prisma";
 import { AppError } from "@/shared/middlewares/errorHandler";
 import { AlimentoInput } from "@nutricao/shared";
+import { apagarOuOcultar } from "@/shared/utils/apagar-ou-ocultar";
 
 export async function pegarAlimentos(
   clinicaId: string,
@@ -185,11 +186,12 @@ export async function excluir(id: string, clinicaId: string) {
     );
   }
 
-  // Apenas oculta: planos alimentares já montados continuam com o alimento e as medidas.
-  await prisma.alimento.update({
-    where: { id },
-    data: { ativo: false },
-  });
+  // Sem uso é apagado (medidas caseiras vão junto); se o alimento ou alguma medida
+  // estiver em plano alimentar, o banco recusa e ele é só ocultado.
+  await apagarOuOcultar(
+    () => prisma.alimento.delete({ where: { id } }),
+    () => prisma.alimento.update({ where: { id }, data: { ativo: false } }),
+  );
 
   return { message: "Alimento excluído com sucesso" };
 }
