@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import { ZodError } from 'zod';
 import type { CodigoErro } from '@nutricao/shared';
+import { respostaErroPrisma } from '@/shared/utils/prisma-errors';
 
 export class AppError extends Error {
   constructor(
@@ -34,6 +35,11 @@ export function errorHandler(
       message: 'Erro de validação',
       errors: err.flatten().fieldErrors,
     });
+  }
+
+  const prisma = respostaErroPrisma(err);
+  if (prisma) {
+    return res.status(prisma.status).json({ success: false, message: prisma.message });
   }
 
   console.error('Unexpected error:', err);
