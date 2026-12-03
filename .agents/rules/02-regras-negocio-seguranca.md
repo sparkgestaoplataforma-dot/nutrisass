@@ -70,9 +70,22 @@
    - Toda rota `POST`, `PUT` ou `PATCH` que receba corpo (`req.body`) **deve** possuir middleware `validate(schema)` com schema definido em `@nutricao/shared`. É proibido passar `req.body` não validado para Services/Prisma.
    - `clinicaId`, `usuarioId` (responsável pelo registro) e `perfil` **nunca** vêm do corpo: são sempre extraídos da sessão.
 3. **Integridade, Transações e Erros do Prisma**:
-   - Validações seguidas de escrita sujeitas a condição de corrida (ex.: checagem de conflito de horário em `Agendamento` ou checagem de limite de cota `assertQuota`) devem executar dentro de `prisma.$transaction`.
+   - Validações seguidas de escrita sujeitas a condição de corrida (ex.: checagem de conflito de horário em `Agendamento` ou checagem de limite de cota `assertQuota`) devem executar dentro de `prisma.$transaction` **com a linha-pai bloqueada** (`SELECT ... FOR UPDATE` via `tx.$queryRaw`) antes da checagem — só a transação não impede duas requisições simultâneas de passarem juntas. Ao bloquear mais de uma linha, ordene os IDs (evita deadlock). Referências: `comProfissionaisBloqueados` (`agenda.service.ts`), `bloquearIdentidade` (`pacientes.service.ts`).
    - CPF (`Usuario.cpf` e `Paciente.cpf`) é normalizado (apenas dígitos, `cpf.schema.ts`) e **único globalmente** quando informado; colisão de unicidade (`P2002`) vira `409`.
-   - O `errorHandler` global deve capturar `PrismaClientKnownRequestError` (`P2002` → `409 Conflito`, `P2003` → `400/409 Vínculo inválido`, `P2025` → `404 Não encontrado`) sem expor stack/SQL ao cliente.
+   - O `errorHandler` global captura `PrismaClientKnownRequestError` (`P2002` → `409`, `P2003` → `400`, `P2025` → `404`) com mensagem genérica, sem expor stack/SQL/`meta` (`respostaErroPrisma` em `shared/utils/prisma-errors.ts`). Mensagens específicas (ex.: CPF já cadastrado) continuam sendo `AppError` lançados no Service.
+4. **Rotas Públicas e Rate Limit**:
+   - Toda rota sem `authMiddleware` (login, refresh, onboarding, recuperação de senha, questionário público, consentimento) **deve** ter um limiter de `shared/middlewares/rateLimiter.ts`, com instância própria por rota (contagens não se somam).
+   - Login conta só tentativas falhas (`skipSuccessfulRequests`). Os limiters dependem do IP real: em produção atrás de proxy, `app.set('trust proxy', …)` precisa estar configurado conforme a topologia do deploy.
+
+## 4.1 Exclusão Preserva o Histórico Clínico
+1. **Nunca apague (hard delete) registro que possa ser referenciado por histórico.** O prontuário tem guarda legal (CFN) e o histórico de agendamentos/guias TISS, exames e planos precisa continuar íntegro.
+   - **Paciente / Usuário**: "excluir" = encerrar o vínculo (`ClinicaPaciente` / `ClinicaUsuario` com `status: INATIVO`). A identidade global nunca é apagada.
+   - **Convênio, Exame Base, Alimento, Medida Caseira**: "excluir" = ocultar (`ativo: false`).
+2. **Ocultos somem das listagens e buscas** (`where: { ..., ativo: true }` / vínculo `ATIVO`), e editar/excluir um oculto responde `404`. Continuam **válidos como referência** em registros já existentes (editar agendamento ou plano antigo não pode falhar por isso) e na leitura por id usada pelo histórico.
+3. **Medidas caseiras na edição do alimento**: mantenha as iguais (nome + gramas), crie as novas ou com gramas alterados e oculte as removidas — planos antigos recalculam macros a partir dos gramas da medida referenciada.
+4. **Recriar com chave única de um oculto** (ex.: código do exame por clínica) reativa o mesmo registro em vez de responder `409`.
+5. **FKs de histórico com `onDelete: Restrict`** no `schema.prisma` (nunca `SetNull` implícito, que apaga a referência em silêncio). `Cascade` só para filhos que não existem sem o pai (ex.: itens de uma solicitação).
+6. **LGPD — pedido de eliminação do titular**: ocultar não basta; o caminho é **anonimizar** os dados pessoais mantendo o histórico clínico (SAASN-195).
 
 ## 5. Regras de Negócio Nutricionais e Datas
 1. **Medidas Caseiras no Plano Alimentar**:

@@ -13,10 +13,10 @@ Siga este fluxo padronizado sempre que o usuário pedir para implementar uma iss
 
 ## Passo 1 — Leitura no DockNotes e Trava de Responsável
 1. Siga `.agents/skills/docknotes-board/SKILL.md` (**Fluxo 2**, via MCP `docknotes`):
-   - Localize o card `SAASN-XX` com `get_board` (campo `number`) e leia-o com `get_work_item` (descrição, tipo, prioridade, datas e `assignees`).
-   - Se precisar de `Comentários`, `Sub-tasks` ou `Checklists` (o MCP não os retorna), peça ao usuário para colá-los no chat.
+   - Localize o card `SAASN-XX` com `get_board` (campo `number`) e leia-o com `search_work_items` pelo título (descrição, tipo, prioridade, `assignees`, checklists). `get_work_item` volta vazio no MCP atual.
+   - Se precisar de `Comentários` ou `Sub-tasks` (o MCP não os retorna), peça ao usuário para colá-los no chat.
    - **Valide o Responsável**: Confirme que `Jeffson Luiz Oliveira de Lima Santos` está em `assignees`. Caso contrário, interrompa e avise o usuário.
-   - **Mova para `Fazendo`**: `move_work_item(id, columnName: "Fazendo")`.
+   - **Mova para `Fazendo`**: `move_work_item(id, columnId: <coluna "Fazendo" do get_board>)` (com `columnName` o MCP dá 404).
 
 ## Passo 2 — Diagnóstico Rápido no Código (Se o Card Antigo Não Estiver "Mastigado")
 - Se o card já tiver o contrato completo da skill `especificar-task`, siga-o diretamente.
