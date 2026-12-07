@@ -32,6 +32,13 @@ Execute todos os passos abaixo antes de concluir uma entrega ou abrir um Pull Re
    - Possui o guard adequado (`clinicalGuard`, `roleGuard`, `featureGuard` ou `superAdminMiddleware`)?
    - Todas as FKs recebidas no `body` validam pertença à `clinicaId` no Service?
    - Se tocou em `/api/backoffice/*`, garante que nenhum dado clínico nominal de paciente é retornado (LGPD)?
+   - Rota pública nova (sem `authMiddleware`) tem rate limiter próprio (regra 02, item 4.4)?
+   - Algum `.delete(`/`deleteMany(` novo em registro que pode ser referenciado por histórico? Deve ocultar (`ativo: false` / vínculo `INATIVO`), nunca apagar (regra 02, seção 4.1).
+6. **Migrations Prisma novas**:
+   ```bash
+   git diff --name-only origin/develop...HEAD -- apps/api/prisma/migrations/
+   ```
+   Para cada migration nova: leia o `migration.sql` (nada de `DROP`/`SET NULL` inesperado em dados históricos) e aplique-a com `npx prisma migrate deploy` + seed em um **Postgres descartável** (ex.: `docker run ... postgres:16-alpine` em outra porta), nunca no banco local de desenvolvimento do usuário. Relacionamentos novos devem declarar `onDelete` explicitamente.
 5. **Espelho de Skills (`.agents/skills/` ≡ `.claude/skills/`)**:
    ```bash
    diff -rq .agents/skills .claude/skills

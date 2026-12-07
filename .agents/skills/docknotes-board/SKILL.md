@@ -72,16 +72,16 @@ Se algum ID deixar de funcionar, redescubra com `list_workspaces` → `list_proj
 | :--- | :--- |
 | `list_workspaces` / `list_projects(workspaceId)` | Descobrir IDs. |
 | `get_board(projectId)` | Colunas (`columnId`, `isDone`) + itens resumidos (`id`, `number`, `title`, `type`, `priority`). |
-| `search_work_items(projectId, query)` | Busca **apenas no título**. |
-| `get_work_item(itemId)` | Detalhes: descrição em Markdown, `assignees`, `labels`, datas, coluna. |
+| `search_work_items(projectId, query)` | Busca **apenas no título**, mas devolve o card **completo**: descrição (blocos), `assignees`, `labels`, `checklists`, `links`, coluna, `sprintId`, `customFields`. **Use esta para ler cards.** |
+| `get_work_item(itemId)` | ⚠️ Em `0.1.x` volta vazio (`assignees: []`, `descriptionMarkdown: ""`). Não confie; leia via `search_work_items`. |
 | `create_work_item(projectId, title, type, priority?, descriptionMarkdown?, storyPoints?)` | Cria o card na coluna default (`Backlog`). |
 | `update_work_item(itemId, ...)` | Título, tipo, prioridade, descrição (sobrescreve), story points, `startDate`/`dueDate` (ISO). |
-| `move_work_item(itemId, columnName \| columnId)` | Move entre colunas. |
+| `move_work_item(itemId, columnId)` | Move entre colunas. ⚠️ Passe sempre `columnId` (de `get_board`): com `columnName` responde 404 (`/projects/undefined/columns`). |
 | `add_comment(itemId, text)` | Comentário no card. |
 
 ### Limitações Conhecidas (o MCP **não** faz)
 - Definir/alterar **Responsáveis**, **Participantes**, **Sprint** ou **Labels**.
-- Ler **Comentários & Atividade**, **Sub-tasks** e **Checklists** do card (`get_work_item` não os retorna).
+- Ler **Comentários & Atividade** e **Sub-tasks** do card (checklists vêm em `search_work_items`).
 - Buscar pelo código `SAASN-XX` diretamente.
 
 Nesses casos, **peça ao humano** para ajustar/colar a informação pela UI do DockNotes. Automação de navegador (Claude in Chrome / subagente `browser` do Antigravity) só como último recurso e **com pedido explícito do usuário**. Nunca invente o conteúdo de um card que não foi lido.
@@ -106,10 +106,10 @@ Use somente **após** a especificação (`especificar-task`) estar **aprovada pe
 ## Fluxo 2 — Ler Contexto e Iniciar Tarefa (`SAASN-XX`)
 
 1. **Localizar o card**: `get_board(projectId)` e encontre o item com `number == XX` (ou `search_work_items` pelo título). Guarde o `id` (cuid).
-2. **Ler detalhes**: `get_work_item(id)` → título, tipo, prioridade, coluna atual, datas, `assignees` e `descriptionMarkdown`.
-   - Se o card tiver comentários/checklists relevantes (ou a descrição for curta demais), peça ao usuário para colar esse conteúdo — o MCP não os retorna.
+2. **Ler detalhes**: `search_work_items(projectId, <trecho do título>)` → título, tipo, prioridade, coluna, `assignees`, `checklists` e a descrição (array de blocos; leia os `text`). Não use `get_work_item` (volta vazio).
+   - Se o card tiver comentários relevantes (ou a descrição for curta demais), peça ao usuário para colar esse conteúdo — o MCP não os retorna.
 3. **Trava de Responsável**: siga a regra 1 abaixo usando o campo `assignees`.
-4. **Iniciar**: `move_work_item(id, columnName: "Fazendo")`.
+4. **Iniciar**: `move_work_item(id, columnId: <id da coluna "Fazendo" em get_board>)`.
 
 ### Regras Inegociáveis de Governança no Board
 1. **Verificação Obrigatória de Responsável**:

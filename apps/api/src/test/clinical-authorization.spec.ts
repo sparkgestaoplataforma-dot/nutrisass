@@ -16,6 +16,7 @@ import { pacientesRoutes } from "@/modules/pacientes/infra/pacientes.routes";
 import { agendaRoutes } from "@/modules/agenda/infra/agenda.routes";
 import { relatoriosRoutes } from "@/modules/relatorios/infra/relatorios.routes";
 import { dashboardRoutes } from "@/modules/dashboard/infra/dashboard.routes";
+import { alimentosRoutes } from "@/modules/alimentos/infra/alimentos.routes";
 
 // Evita conexão real com o Redis. `sessoes` simula o refresh token VIGENTE de cada
 // sessão: o authMiddleware só aceita access tokens do contexto (`ctx`) registrado.
@@ -62,6 +63,7 @@ beforeAll(async () => {
   app.use("/api/agendamentos", agendaRoutes);
   app.use("/api/relatorios", relatoriosRoutes);
   app.use("/api/dashboard", dashboardRoutes);
+  app.use("/api/alimentos", alimentosRoutes);
   app.use(errorHandler);
 
   await new Promise<void>((resolve) => {
@@ -557,6 +559,49 @@ const clinicalEndpoints: ClinicalEndpoint[] = [
     },
     effect: () => db.solicitacaoExameItem.update,
     dbCalls: () => [db.solicitacaoExameItem.findFirst, db.solicitacaoExameItem.update],
+  },
+];
+
+/** Escrita de alimentos da clínica (SAASN-183): mesma regra do clinicalGuard, sem paciente. */
+const alimentosEndpoints: ClinicalEndpoint[] = [
+  // ----- Alimentos da clínica (escrita; leitura segue liberada a todos os perfis) -----
+  {
+    name: "POST /alimentos",
+    kind: "create",
+    method: "POST",
+    path: "/api/alimentos",
+    body: { nome: "Tapioca" },
+    expectedStatus: 201,
+    arrange: () => {
+      mockValue(db.alimento.create, { id: RECURSO_ID });
+    },
+    effect: () => db.alimento.create,
+    dbCalls: () => [db.alimento.create],
+  },
+  {
+    name: "PUT /alimentos/:id",
+    method: "PUT",
+    path: `/api/alimentos/${RECURSO_ID}`,
+    body: { nome: "Tapioca com coco" },
+    expectedStatus: 200,
+    arrange: () => {
+      mockOwned(db.alimento.findFirst, { id: RECURSO_ID, clinicaId: CLINICA_A });
+      mockValue(db.alimento.update, { id: RECURSO_ID });
+    },
+    effect: () => db.alimento.update,
+    dbCalls: () => [db.alimento.findFirst, db.alimento.update],
+  },
+  {
+    name: "DELETE /alimentos/:id",
+    method: "DELETE",
+    path: `/api/alimentos/${RECURSO_ID}`,
+    expectedStatus: 200,
+    arrange: () => {
+      mockOwned(db.alimento.findFirst, { id: RECURSO_ID, clinicaId: CLINICA_A });
+      mockValue(db.alimento.delete, { id: RECURSO_ID });
+    },
+    effect: () => db.alimento.delete,
+    dbCalls: () => [db.alimento.findFirst, db.alimento.delete],
   },
 ];
 
@@ -1576,5 +1621,36 @@ describe("autorização clínica (HTTP)", () => {
       expect(resPlanoPaciente.status).toBe(200);
       expect(db.planoAlimentar.delete).toHaveBeenCalledTimes(1);
     });
+  });
+});
+
+describe("alimentos da clínica: escrita restrita a perfis clínicos (SAASN-183)", () => {
+  describe.each(alimentosEndpoints)("$name", (endpoint) => {
+    const request = (token?: string) => call(endpoint.method, endpoint.path, token, endpoint.body);
+
+    it("retorna 403 para SECRETARIA em clínica e não toca o banco", async () => {
+      endpoint.arrange();
+      const res = await request(tokenFor("SECRETARIA", "CLINICA"));
+      expect(res.status).toBe(403);
+      endpoint.dbCalls().forEach((fn) => expect(fn).not.toHaveBeenCalled());
+    });
+
+    it.each<[Perfil, TipoClinica]>([
+      ["NUTRICIONISTA", "CLINICA"],
+      ["ADMIN", "CLINICA"],
+      ["SECRETARIA", "AUTONOMO"],
+    ])("permite %s em %s", async (perfil, tipo) => {
+      endpoint.arrange();
+      const res = await request(tokenFor(perfil, tipo));
+      expect(res.status).toBe(endpoint.expectedStatus);
+      expect(endpoint.effect()).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it("GET /alimentos continua liberado para SECRETARIA (consulta no plano alimentar)", async () => {
+    mockValue(db.alimento.count, 0);
+    mockValue(db.alimento.findMany, []);
+    const res = await call("GET", "/api/alimentos", tokenFor("SECRETARIA", "CLINICA"));
+    expect(res.status).toBe(200);
   });
 });
