@@ -53,7 +53,7 @@ Ao gerar cada task, apresente os **Metadados do DockNotes** seguidos do **Corpo 
 - **Zod (`@nutricao/shared`)**: <Schemas de params/query/body e tipos inferidos>
 
 ## Matriz de Segurança, Multi-Tenancy e Plano
-- **Guard e Perfis permitidos**: <Ex.: `authMiddleware` + `roleGuard('ADMIN')` | `clinicalGuard` | `superAdminMiddleware`>
+- **Guard e Perfis permitidos**: <Ex.: `authMiddleware` + `roleGuard('ADMIN')` | `clinicalGuard` | `operadorMiddleware`>
 - **Isolamento `clinicaId` e FKs do Payload**: <Ex.: validar `id` da rota + validar `convenioId` e `nutricionistaId` pertencentes à `clinicaId` retornando `404` se inválido>
 - **Entitlements / Cotas**: <Nenhuma trava OU `featureGuard('...')` / `assertQuota(tx, clinicaId, '...', count)`>
 - **LGPD / Status de Conta**: <Observações de não-vazamento clínico para `SECRETARIA` ou `/backoffice`>
