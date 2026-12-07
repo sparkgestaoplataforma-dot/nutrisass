@@ -586,6 +586,8 @@ const alimentosEndpoints: ClinicalEndpoint[] = [
     expectedStatus: 200,
     arrange: () => {
       mockOwned(db.alimento.findFirst, { id: RECURSO_ID, clinicaId: CLINICA_A });
+      // A edição grava alimento e medidas caseiras numa transação (SAASN-184).
+      db.$transaction.mockImplementation(async (callback: any) => callback(prismaMock));
       mockValue(db.alimento.update, { id: RECURSO_ID });
     },
     effect: () => db.alimento.update,
