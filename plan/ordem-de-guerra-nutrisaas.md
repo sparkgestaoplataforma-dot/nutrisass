@@ -1,165 +1,276 @@
 # NutriSaaS — Ordem de Guerra, Arquitetura Modular e Esteira de IA
 
-Este documento consolida todas as decisões estratégicas, de produto, segurança e arquitetura definidas para transformar o **NutriSaaS** em um SaaS modular escalável, mantendo uma linha de produção de tarefas determinística para agentes de IA (**Antigravity** e **Claude Code**) integrada ao **DockNotes**.
+Este documento consolida as decisões estratégicas, de produto, segurança e arquitetura para transformar o **NutriSaaS** em um SaaS modular escalável, com uma linha de produção de tarefas determinística para agentes de IA (**Antigravity** e **Claude Code**) integrada ao **DockNotes**.
+
+> [!NOTE]
+> **Última sincronização: 2026-12-07** — interrogatório de atualização do plano (perfil `PROPRIETARIO`, planos Gratuito/Plus/Pro, Operador da Plataforma, renome `AceiteTermo` e período de adaptação). As tasks atômicas (1 PR cada) estão em **`plan/backlog-fases-1-a-4.md`**. Para conferir se este plano ficou para trás em relação às regras, aos PRs e ao board, use a skill `sincronizar-plano`.
 
 ---
 
-## 1. Estratégia de Produto e Psicologia de Preços
+## 1. Estratégia de Produto e Preços
 
-### 1.1. Ancoragem Reversa ("Efeito Comprador Esperto")
-Em vez de empurrar todos para um plano intermediário fixo, a vitrine utiliza **3 opções** onde o **Plano Completo / VIP** tem ticket propositalmente alto para servir de âncora de valor:
-1. **Plano Personalizável (Começa em R$ 0/mês)**: Entrega toda a operação essencial de consultório gratuitamente e permite somar *Add-ons* sob demanda. A interface exibe em tempo real: *"Você está economizando R$ X/mês em relação ao Plano Completo!"*.
-2. **Plano Completo (Pro)**: Destrava todas as cotas e módulos operacionais por um valor cheio único (para clínicas maiores que não querem escolher item a item). Se a soma de *Add-ons* escolhidos no Personalizável encostar no valor do Pro, o *Teto Inteligente* sugere a troca automática.
-3. **Plano VIP / Premium (Âncora Superior)**: Tudo do Completo + diferenciais leves de atendimento (suporte prioritário via WhatsApp, onboarding/migração assistida, acesso antecipado a novas features/IA).
+### 1.1. Vitrine: Gratuito, Plus e Pro
+A vitrine tem **3 planos** e o **Pro é a âncora de preço** (o antigo VIP saiu):
 
-### 1.2. Matriz do Plano Gratuito vs. Add-ons
-
-| Recurso / Módulo | No Plano Gratuito (R$ 0) | Modelo do Add-on Pago | Tipo Técnico |
+| Plano | Código | Preço/mês | Para quem |
 | :--- | :--- | :--- | :--- |
-| **Modo `AUTONOMO` / `CLINICA`** | Livre escolha na UI | — | Preferência de UX |
-| **Pacientes Cadastrados** | **Ilimitados** | — | Livre (foco em adoção/dados) |
-| **Consultas, Medidas, Evoluções, Planos de Paciente, Exames e Convênios/TISS** | **Ilimitados** | — | Livre (nunca trava consulta) |
-| **Assentos Clínicos (vínculos `ClinicaUsuario` ATIVOS `ADMIN` + `NUTRICIONISTA`)** | Até **1** profissional | Pacote multiplicável (ex.: `+5 profissionais` por `1x, 2x...`) | `QUOTA_PACK` (`max_profissionais_clinicos`) |
-| **Assentos Administrativos (vínculos `ClinicaUsuario` ATIVOS `SECRETARIA`)** | Até **1** secretária | Pacote multiplicável (ex.: `+5 secretárias` por `1x, 2x...`) | `QUOTA_PACK` (`max_secretarias`) |
-| **Templates de Plano Alimentar (`isTemplate`)** | Até **2** modelos | Destrava **Templates Ilimitados** | `QUOTA_UNLIMITED` (`max_templates_plano`) |
-| **Questionários Personalizados** | Até **1** (padrão do onboarding) | Destrava **Questionários Ilimitados** | `QUOTA_UNLIMITED` (`max_questionarios`) |
-| **Meus Alimentos / Suplementos Próprios** | TACO livre + até **10** próprios | Destrava **Catálogo Próprio Ilimitado** | `QUOTA_UNLIMITED` (`max_alimentos_custom`) |
-| **Relatórios Gerenciais** | Limitado aos **últimos 30 dias** | Destrava **Histórico Completo & Impressão** | `FEATURE_FLAG` (`relatorios_completos`) |
-| **Módulos Futuros (`SAASN-36` Logo, `SAASN-163` Envio Medidas, Chatbot)** | Desativados (ou marca d'água NutriSaaS) | Vendidos individualmente como *Add-on* | `FEATURE_FLAG` |
+| **Gratuito** | `GRATUITO` | R$ 0,00 | Toda a operação essencial do consultório, sem travar atendimento. |
+| **Plus** | `PLUS` | R$ 39,90 | Nutricionista autônomo produtivo: libera toda a produtividade. |
+| **Pro** | `PRO` | R$ 109,90 | Clínica com equipe: mais assentos, todos os módulos e suporte prioritário. |
+
+- **Add-ons valem em cima de qualquer plano**, inclusive o Gratuito: o usuário gratuito vai adicionando aos poucos só o que quer e paga por isso.
+- **Teto Inteligente**: quando a soma dos add-ons chega ao preço do plano seguinte, a tela sugere a troca de plano.
+- **Add-on redundante**: ao mudar de plano, os add-ons que o plano novo já inclui são removidos automaticamente e saem da cobrança. Pacotes de assento continuam somando.
+- **Sem trial** por enquanto (o Gratuito cumpre esse papel). Revisitar depois da decisão do gateway.
+- **Venda antes do gateway**: Plus e Pro ficam ativos na vitrine; o botão "Contratar" abre o WhatsApp comercial e a ativação é manual (migration/banco até a Fase 3, painel do operador depois). Os **add-ons ficam desativados** (`ativo = false`) até existir gateway (Fase 4).
+
+### 1.2. O Que Cada Plano Inclui
+
+| Limite / recurso | Chave técnica | Gratuito | Plus | Pro |
+| :--- | :--- | :---: | :---: | :---: |
+| Profissionais clínicos (vínculos ATIVOS `PROPRIETARIO` + `ADMIN` + `NUTRICIONISTA`) | `max_profissionais_clinicos` | 1 | 1 | 5 |
+| Secretárias (vínculos ATIVOS `SECRETARIA`) | `max_secretarias` | 1 | 1 | 3 |
+| Templates de plano alimentar (`isTemplate`) | `max_templates_plano` | 2 | ilimitado | ilimitado |
+| Questionários personalizados | `max_questionarios` | 1 | ilimitado | ilimitado |
+| Alimentos próprios (TACO sempre livre) | `max_alimentos_custom` | 10 | ilimitado | ilimitado |
+| Relatórios gerenciais completos e impressão | `relatorios_completos` | últimos 30 dias | ✅ | ✅ |
+| Módulos futuros (`SAASN-36` logo, `SAASN-163` envio de medidas, chatbot) | uma `FEATURE_FLAG` por módulo | ❌ | ❌ | ✅ |
+| Suporte prioritário no WhatsApp | — (operacional) | ❌ | ❌ | ✅ |
+
+**Sempre livres e ilimitados, em qualquer plano**: escolha do modo `AUTONOMO`/`CLINICA`, pacientes, consultas/agendamentos, evoluções, medidas, planos alimentares de pacientes, exames, convênios/TISS e o **compartilhamento de histórico entre clínicas** (solicitação do termo, leitura do histórico compartilhado e e-mails de consentimento). O uso do provedor de e-mail (Resend) só é acompanhado no painel do operador.
+
+### 1.3. Add-ons Disponíveis por Plano
+
+| Add-on | Tipo técnico | Gratuito | Plus | Pro |
+| :--- | :--- | :---: | :---: | :---: |
+| Pacote de profissionais (+5, multiplicável) | `QUOTA_PACK` (`max_profissionais_clinicos`) | compra | compra | compra |
+| Pacote de secretárias (+5, multiplicável) | `QUOTA_PACK` (`max_secretarias`) | compra | compra | compra |
+| Templates ilimitados | `QUOTA_UNLIMITED` (`max_templates_plano`) | compra | incluído | incluído |
+| Questionários ilimitados | `QUOTA_UNLIMITED` (`max_questionarios`) | compra | incluído | incluído |
+| Alimentos ilimitados | `QUOTA_UNLIMITED` (`max_alimentos_custom`) | compra | incluído | incluído |
+| Relatórios completos | `FEATURE_FLAG` (`relatorios_completos`) | compra | incluído | incluído |
+| Cada módulo futuro | `FEATURE_FLAG` | compra | compra | incluído |
+
+> [!WARNING]
+> **Decisão futura — ATENÇÃO**: o padrão hoje é o pacote de **+5** assentos. A intenção é que o proprietário possa adicionar **a quantidade exata** que quiser, com preço por unidade e **desconto por volume** (ex.: +1 nutricionista R$ 5,00; pacote com +5 por R$ 15,00), e que esses pacotes sejam **criados e editados pelo Operador da Plataforma no painel `/backoffice`**. O modelo de dados já guarda `quantidade` e preço unitário contratado em `AssinaturaAddon`, para que a mudança não exija refazer o banco. Decidir antes da Fase 4 (gateway), junto com o preço de cada add-on.
 
 ---
 
-## 2. Arquitetura Técnica dos 4 Pilares
+## 2. Perfis e Permissões
 
-### 2.1. Motor de *Entitlements* (Sem `if (plano === 'PRO')` espalhado)
-O código de negócio **nunca** consulta o nome do plano; ele consulta o objeto calculado `ClinicaEntitlements` (cacheado no Redis em `entitlements:${clinicaId}` e invalidado em mudanças de assinatura/override):
+### 2.1. Perfis dentro da Clínica (`ClinicaUsuario.perfil`)
+
+| Perfil | Papel |
+| :--- | :--- |
+| `PROPRIETARIO` | Dono e responsável financeiro da clínica. Pode tudo dentro da clínica dele. É profissional clínico e ocupa 1 assento de `max_profissionais_clinicos`. |
+| `ADMIN` | Gestor operacional delegado pelo proprietário. Acesso clínico completo. |
+| `NUTRICIONISTA` | Profissional clínico. |
+| `SECRETARIA` | Recepção/administrativo. Sem acesso clínico. |
+
+### 2.2. Matriz de Permissões (modo `CLINICA`)
+
+| Ação | PROPRIETARIO | ADMIN | NUTRICIONISTA | SECRETARIA |
+| :--- | :---: | :---: | :---: | :---: |
+| Editar dados da clínica (`PUT /clinica`) | ✅ | ❌ | ❌ | ❌ |
+| Trocar o modo CLINICA/AUTONOMO (`PUT /clinica/tipo`) | ✅ | ❌ | ❌ | ❌ |
+| Plano, add-ons e faturas (`/assinaturas`, parte financeira) | ✅ | ❌ | ❌ | ❌ |
+| Ver limites e uso (`GET /assinaturas/meus-limites`) | ✅ | ✅ | ✅ | ✅ |
+| Transferir a propriedade | ✅ | ❌ | ❌ | ❌ |
+| Conceder/retirar o perfil `ADMIN`; editar ou excluir um ADMIN | ✅ | ❌ | ❌ | ❌ |
+| Criar/editar/excluir NUTRICIONISTA | ✅ | ✅ | ❌ | ❌ |
+| Criar/editar SECRETARIA | ✅ | ✅ | ❌ | ✅ |
+| Excluir SECRETARIA | ✅ | ✅ | ❌ | ❌ |
+| Convênios: criar, editar, excluir | ✅ | ✅ | ❌ | ❌ (só leitura) |
+| Catálogos clínicos (alimentos, exames base, questionários) | ✅ | ✅ | ✅ | ❌ |
+| Dados clínicos (`clinicalGuard`) | ✅ | ✅ | ✅ | ❌ |
+
+- **Ninguém** mexe no vínculo do proprietário (inativar, excluir, trocar perfil). Ele mesmo só edita os próprios dados pessoais; o perfil só muda por **transferência**.
+- A regra da `SECRETARIA` não muda (SAASN-175): só cria e edita usuários `SECRETARIA`, nunca concede perfil clínico nem edita um usuário clínico.
+
+### 2.3. Regras do Proprietário
+1. **Exatamente um por clínica**: garantido por índice único parcial no banco (`clinica_usuario (clinica_id) WHERE perfil = 'PROPRIETARIO'`). Sócios entram como `ADMIN`.
+2. **Sempre ATIVO**: o vínculo do proprietário nunca é inativado — nem manualmente, nem pelo downgrade de plano, nem pelo período de adaptação.
+3. **Modo `AUTONOMO`**: o único vínculo ativo é o do proprietário. Trocar de modo **não altera o perfil** dele; voltar para `AUTONOMO` exige que o único vínculo ativo restante seja o do proprietário.
+4. **Transferência**: feita pelo **próprio proprietário** (para alguém com vínculo ATIVO na clínica) ou por um **Operador da Plataforma** (casos de suporte: dono que saiu, faleceu ou perdeu o acesso), sempre em `$transaction` com a clínica bloqueada e, no caso do operador, com registro no `BackofficeAuditLog`. Quem recebe vira `PROPRIETARIO`; o antigo dono vira `ADMIN`.
+5. **Fim da regra do "último ADMIN"**: como toda clínica sempre tem o proprietário, as travas "não rebaixar/excluir o último ADMIN" e "não excluir o único usuário" deixam de existir. A clínica pode ficar sem nenhum `ADMIN`. O **SAASN-197** (corrida na exclusão do último ADMIN) foi substituído pela Fase 0.3a.
+6. **Criar nova clínica**: um usuário que já tem conta pode criar uma clínica nova pela tela de seleção de clínica; ele vira `PROPRIETARIO` dela e a clínica nasce no Gratuito. Sem limite de clínicas por pessoa por enquanto (o painel do operador acompanha abusos).
+
+### 2.4. Operador da Plataforma (antigo "Super Admin")
+- É o **dono do SaaS e a equipe dele** (Jeffson, Talles, Kevin), fora de qualquer clínica. Não confundir com o `PROPRIETARIO` (que manda só na própria clínica).
+- Tabela própria `OperadorPlataforma`, painel `/backoffice`, JWT dedicado (`aud: 'backoffice'`).
+- Pode haver **vários operadores**, cada um com o próprio login e todas as ações registradas no `BackofficeAuditLog` em nome de quem fez. Por enquanto todos têm os mesmos poderes (níveis de acesso entre operadores ficam para depois).
+
+### 2.5. Glossário
+- **Assinatura** = relação comercial da clínica com o NutriSaaS (plano, add-ons, faturas): `AssinaturaClinica`, `AssinaturaAddon`, `StatusAssinatura`, módulo `assinaturas`.
+- **Aceite de termo** = decisão do paciente sobre o termo de compartilhamento de histórico: `AceiteTermo`, `StatusAceiteTermo` (renomeados de `AssinaturaTermo`/`StatusAssinaturaTermo` na Fase 0.3b). **Nunca** use "assinatura" para termos.
+- **Proprietário** = dono de uma clínica. **Operador da Plataforma** = dono/equipe do SaaS.
+
+---
+
+## 3. Arquitetura Técnica
+
+### 3.1. Motor de *Entitlements* (sem `if (plano === 'PRO')` espalhado)
+O código de negócio **nunca** consulta o nome do plano; ele consulta o objeto calculado `ClinicaEntitlements` (cacheado no Redis em `entitlements:${clinicaId}` e invalidado em mudanças de assinatura/cortesia):
 
 ```mermaid
 flowchart LR
-    P["Plano Base (Free / Pro / VIP)"] --> E["Motor de Entitlements"]
+    P["Plano Base (Gratuito / Plus / Pro)"] --> E["Motor de Entitlements"]
     A["Add-ons Ativos (AssinaturaAddon)"] --> E
-    O["Cortesias / Overrides (SuperAdmin)"] --> E
-    E --> FG["featureGuard('codigo') nas Routes"]
+    O["Cortesias (ClinicaEntitlementOverride)"] --> E
+    E --> FG["featureGuard('chave') nas Routes"]
     E --> AQ["assertQuota(tx, clinicaId, 'chave') nos Services"]
     E --> HOOK["useEntitlements() no React"]
 ```
 
-- **Backend**:
-  - Módulo novo em `apps/api/src/modules/assinaturas/` (não usar o nome `modulos`, que já pertence às seções de questionários em `apps/api/src/modules/modulos/infra/modulos.routes.ts`).
-  - `featureGuard(featureKey)` em `apps/api/src/shared/middlewares/featureGuard.ts`: retorna `402` (`code: 'FEATURE_LOCKED'`) quando a feature não está habilitada.
-  - `assertQuota(tx, clinicaId, quotaKey, currentCount)` dentro de `$transaction` nos `*.service.ts`: retorna `402` (`code: 'QUOTA_EXCEEDED'`) quando `currentCount >= limit`.
+- Módulo em `apps/api/src/modules/assinaturas/` (o nome `modulos` já pertence às seções de questionários).
+- `featureGuard(chave)` em `apps/api/src/shared/middlewares/featureGuard.ts`: responde `402` com `codigo: 'FEATURE_LOCKED'`.
+- `assertQuota(tx, clinicaId, chave, incremento = 1)` dentro de `$transaction` nos `*.service.ts`: trava a linha da clínica, conta o uso atual pelo contador único do módulo `assinaturas` e responde `402` com `codigo: 'QUOTA_EXCEEDED'` quando `uso + incremento > limite`.
+- **Cortesias** (`ClinicaEntitlementOverride`): concedidas pelo Operador da Plataforma, **substituem** o valor do plano em cada chave (a mais recente vence; ex.: plano dá 2 templates e a cortesia dá 10 → 10). Têm `validoAte` com data ou **nulo = indeterminada** (vale até o operador remover).
 
-### 2.2. Máquina de Estados da Assinatura, Cobrança Consolidada e Tolerância
+### 3.2. Assinatura, Cobrança e Downgrade Suave
 
 ```mermaid
 stateDiagram-v2
-    [*] --> GRATUITO: Onboarding da Clínica
-    GRATUITO --> ATIVA: Contrata Plano ou Add-ons (1ª Fatura Paga)
-    ATIVA --> ATIVA: Renovação Mensal Consolidada / Adição Pro-rata
-    ATIVA --> EM_TOLERANCIA: Vencimento não pago (Padrão: 3 dias)
-    EM_TOLERANCIA --> ATIVA: Pagamento compensado dentro do prazo
-    EM_TOLERANCIA --> GRATUITO: Fim da tolerância -> Congelamento Suave
-    ATIVA --> CANCELAMENTO_AGENDADO: Remove Plano/Add-on (mantém até fim do ciclo)
-    CANCELAMENTO_AGENDADO --> GRATUITO: Fim do ciclo pago -> Congelamento Suave
+    [*] --> GRATUITO: Onboarding da clínica
+    GRATUITO --> ATIVA: Contrata Plus/Pro ou add-ons
+    ATIVA --> ATIVA: Renovação mensal consolidada / adição pro-rata
+    ATIVA --> EM_TOLERANCIA: Vencimento não pago (3 dias)
+    EM_TOLERANCIA --> ATIVA: Pagamento compensado no prazo
+    EM_TOLERANCIA --> GRATUITO: Fim da tolerância -> downgrade suave
+    ATIVA --> CANCELAMENTO_AGENDADO: Remove plano/add-on (mantém até o fim do ciclo)
+    CANCELAMENTO_AGENDADO --> GRATUITO: Fim do ciclo pago -> downgrade suave
 ```
 
-1. **Fatura Única Mensal Consolidada**: Todos os *add-ons* ativos da clínica compõem uma única fatura mensal (`Fatura` + `FaturaItem`), evitando perda de margem com taxas por transação em itens baratos.
-2. **Alteração no Meio do Ciclo**:
-   - **Adição de Add-on**: Cobra imediatamente apenas o valor proporcional (*pro-rata*) dos dias restantes até o próximo vencimento e libera na confirmação.
-   - **Remoção de Add-on**: Marca `removerNoFimDoCiclo = true`, mantendo o benefício até o fim do período já pago e retirando-o da fatura seguinte.
-3. **Tolerância e Congelamento Suave (Sem Perda de Dados / Conformidade CFN)**:
-   - Ao atrasar o pagamento, a assinatura entra em `EM_TOLERANCIA` por **3 dias** (configurável), exibindo banner de aviso ao `ADMIN` da clínica.
-   - Esgotado o prazo sem pagamento, aplica-se o downgrade automático para o Gratuito:
-     - **Vínculos excedentes**: `ClinicaUsuario.status = INATIVO` (`motivoInativacao = DOWNGRADE_PLANO`) nos vínculos além de `1 clínico + 1 secretária`, do mais recente para o mais antigo, mantendo sempre ativo o proprietário (`Clinica.proprietarioUsuarioId`). O `Usuario` global, seus vínculos em outras clínicas e 100% do histórico (`Agendamento`, `PlanoAlimentar`, etc.) ficam intactos. Ao regularizar o pagamento, só os vínculos `DOWNGRADE_PLANO` são reativados automaticamente.
-     - **Templates, Questionários e Alimentos já criados**: Permanecem disponíveis para leitura/uso, bloqueando apenas **novas criações** até caber na cota ou reativar o *add-on*.
-4. **Gateway Desacoplado (`PaymentProvider`)**: Porta agnóstica pronta para receber **Asaas** ou **Stripe** na Fase 4, permitindo operar desde a Fase 3 via ativação/cortesia no Super Admin.
+1. **Fatura única mensal consolidada** (`Fatura` + `FaturaItem`): plano + todos os add-ons da clínica, para não perder margem com taxas por transação em itens baratos.
+2. **Meio do ciclo**: adicionar add-on cobra o *pro-rata* dos dias restantes; remover marca `removerNoFimDoCiclo = true` e mantém o benefício até o fim do período pago.
+3. **Downgrade suave** (redução **causada pela clínica**: cancelou ou não pagou): ao cair para o Gratuito, os vínculos que passam da cota recebem `ClinicaUsuario.status = INATIVO` com `motivoInativacao = DOWNGRADE_PLANO`, do mais recente para o mais antigo, **nunca o proprietário**. O `Usuario` global, os vínculos em outras clínicas e 100% do histórico ficam intactos. Templates, questionários e alimentos já criados continuam utilizáveis; só **novas criações** acima da cota são bloqueadas. Ao voltar a pagar, só os vínculos `DOWNGRADE_PLANO` são reativados automaticamente. Isso fecha a brecha "assina, adiciona profissionais, cancela e continua usando": não há prazo extra para quem cancela.
+4. **Gateway desacoplado (`PaymentProvider`)**: Asaas ou Stripe, decidido no spike **SAASN-198**; a Fase 4 só começa depois dele.
+5. **Grandfathering de preço**: editar o preço de um plano ou add-on afeta só contratações novas; assinaturas existentes preservam `precoContratadoCentavos` / `precoUnitarioContratadoCentavos`.
 
-### 2.3. Modelagem de Banco de Dados Prevista (`schema.prisma`)
-- ~~Alteração em `Usuario`: adicionar `ativo`~~ — **substituído** pelo modelo de identidades globais (PR #16): o status já vive em `ClinicaUsuario.status` (`ATIVO`/`INATIVO`).
-- Alteração em `Clinica`: adicionar `proprietarioUsuarioId String` (FK `Usuario`) — dono e responsável financeiro da clínica; definido no onboarding e preenchido por *backfill* com o `ADMIN` ATIVO mais antigo. O vínculo do proprietário nunca pode ser inativado, excluído ou rebaixado.
-- Alteração em `ClinicaUsuario`: adicionar `motivoInativacao MotivoInativacao?` (enum `MANUAL | DOWNGRADE_PLANO`) e `inativadoEm DateTime?`, para distinguir inativação manual de congelamento por plano.
-- Novas tabelas de Assinatura/Catálogo:
+### 3.3. Período de Adaptação (redução que a clínica **não** causou)
+Vale quando um limite **diminui** para uma clínica que já o ultrapassa por decisão da plataforma: o operador reduziu o limite de um plano, ou uma **cortesia venceu ou foi removida**.
+1. A clínica ganha **60 dias**.
+2. O proprietário recebe e-mail no início e lembretes a **30, 7 e 1 dia** do fim.
+3. Durante o prazo, tudo que já existe continua funcionando; nada novo pode ser criado acima da cota.
+4. Antes do fim, o proprietário pode escolher quem sai (inativando manualmente).
+5. No fim, o downgrade suave inativa só os **assentos** excedentes (do mais recente para o mais antigo, nunca o proprietário). Templates, questionários e alimentos continuam utilizáveis.
+
+Como não há clínicas em produção, não existe transição para "clínicas antigas": o período de adaptação só é necessário quando o painel do operador (Fase 3) permitir reduzir limites e gerenciar cortesias.
+
+### 3.4. Modelagem de Banco Prevista (`schema.prisma`)
+- **Perfil**: `enum Perfil { PROPRIETARIO ADMIN NUTRICIONISTA SECRETARIA }` + índice único parcial de um proprietário por clínica (SQL na migration). A coluna `Clinica.proprietarioUsuarioId` **não** será criada (o proprietário vive no vínculo).
+- **Renome (Fase 0.3b)**: `AssinaturaTermo` → `AceiteTermo` (tabela `assinaturas_termos` → `aceites_termos`), `StatusAssinaturaTermo` → `StatusAceiteTermo`, relações `assinaturasTermos`/`solicitacoesTermos` → `aceitesTermos`/`solicitacoesAceites`.
+- **`ClinicaUsuario`**: `motivoInativacao MotivoInativacao?` (`MANUAL | DOWNGRADE_PLANO`) e `inativadoEm DateTime?`.
+- **Assinatura/catálogo**:
   - `Plano` (`id`, `codigo`, `nome`, `descricao`, `precoCentavos`, `ordemExibicao`, `destaqueAncora`, `quotasJson`, `featuresJson`, `ativo`)
   - `Addon` (`id`, `codigo`, `nome`, `descricao`, `precoCentavos`, `multiplicavel`, `efeitoJson`, `ativo`)
-  - `AssinaturaClinica` (`id`, `clinicaId @unique`, `planoId`, `precoContratadoCentavos`, `status`, `diaVencimento`, `inicioCicloAtual`, `fimCicloAtual`, `toleranciaAte`, `gatewayProvider`, `gatewayCustomerId`, `gatewaySubscriptionId`)
+  - `AssinaturaClinica` (`id`, `clinicaId @unique`, `planoId`, `precoContratadoCentavos`, `status StatusAssinatura`, `diaVencimento`, `inicioCicloAtual`, `fimCicloAtual`, `toleranciaAte`, `gatewayProvider`, `gatewayCustomerId`, `gatewaySubscriptionId`)
   - `AssinaturaAddon` (`id`, `assinaturaId`, `addonId`, `quantidade`, `precoUnitarioContratadoCentavos`, `removerNoFimDoCiclo`)
-  - `ClinicaEntitlementOverride` (`id`, `clinicaId`, `quotasOverrideJson`, `featuresOverrideJson`, `motivo`, `validoAte`, `criadoPorSuperAdminId`)
-  - `Fatura` e `FaturaItem` (histórico detalhado linha a linha para o `ADMIN` da clínica)
-- Novas tabelas de Backoffice:
-  - `SuperAdmin` (`id`, `nome`, `email @unique`, `senha`, `ativo`, `criadoEm`)
-  - `BackofficeAuditLog` (`id`, `superAdminId`, `acao`, `alvoTipo`, `alvoId`, `detalhesJson`, `ip`, `criadoEm`)
+  - `ClinicaEntitlementOverride` (`id`, `clinicaId`, `quotasOverrideJson`, `featuresOverrideJson`, `motivo`, `validoAte?`, `criadoPorOperadorId`)
+  - `Fatura` e `FaturaItem`
+- **Painel do operador (Fase 3)**: `OperadorPlataforma` (`id`, `nome`, `email @unique`, `senha`, `ativo`, `criadoEm`), `BackofficeAuditLog` (`id`, `operadorId`, `acao`, `alvoTipo`, `alvoId`, `detalhesJson`, `ip`, `criadoEm`) e o controle do período de adaptação (prazo e avisos enviados por clínica).
 
-### 2.4. Painel Super Admin (`/backoffice`) e Fronteira LGPD
-- **Backend (`/api/backoffice/*`)**: Módulo isolado em `apps/api/src/modules/backoffice/`, autenticado com `JWT_BACKOFFICE_SECRET` e claim obrigatória `aud: 'backoffice'` (tokens normais de `Usuario` são rejeitados na entrada). Toda mutação grava `BackofficeAuditLog`.
-- **Frontend (`/backoffice/*`)**: Rotas *lazy-loaded* (`React.lazy`) dentro de `apps/web`, com store de autenticação isolada (`backofficeAuthStore`), reaproveitando o design system sem pesar o bundle das clínicas.
-- **Blindagem LGPD/CFN**: Endpoints do `/api/backoffice` retornam apenas **contadores agregados** (`_count` de vínculos `ClinicaPaciente`, agendamentos, planos, templates e vínculos `ClinicaUsuario`) e dados cadastrais/financeiros da clínica — **jamais** retornam prontuários, evoluções, medidas, exames ou dietas nominais de pacientes.
-- **Grandfathering de Preços**: Editar o preço de um `Plano` ou `Addon` no `/backoffice` afeta apenas novas contratações; assinaturas ativas preservam `precoContratadoCentavos` / `precoUnitarioContratadoCentavos` até migração explícita.
+### 3.5. Painel do Operador (`/backoffice`) e Fronteira LGPD
+- **Backend (`/api/backoffice/*`)**: módulo isolado em `apps/api/src/modules/backoffice/`, autenticado com `JWT_BACKOFFICE_SECRET` e claim `aud: 'backoffice'` (`operadorMiddleware`; tokens de `Usuario` são recusados). Toda mutação grava `BackofficeAuditLog`.
+- **Frontend (`/backoffice/*`)**: rotas *lazy-loaded* em `apps/web`, com store de sessão (`backofficeAuthStore`) e cliente HTTP próprios.
+- **LGPD/CFN**: só **contadores agregados** (`_count` de `ClinicaPaciente`, agendamentos, planos, templates, vínculos) e dados cadastrais/financeiros da clínica. **Jamais** prontuários, evoluções, medidas, exames, dietas nominais ou em quais clínicas um paciente está vinculado.
+- **Catálogo editável**: planos e add-ons (inclusive os pacotes de assento) são criados e editados pelo operador, com *grandfathering*.
 
 ---
 
-## 3. Engenharia de IA e Linha de Produção no DockNotes
+## 4. Engenharia de IA e Linha de Produção no DockNotes
 
-### 3.1. Blindagem das Rules Existentes (`.agents/rules/02-regras-negocio-seguranca.md`)
-As seguintes regras passam a ser obrigatórias para qualquer agente:
-1. **Validação de FKs Secundárias do Payload**: Todo ID recebido em `req.body` (`nutricionistaId`, `convenioId`, `pacienteId`, `alimentoId`, `medidaCaseiraId`, `perguntaId`, `exameBaseId`) deve ter pertença comprovada à `clinicaId` (ou `clinicaId: null` para itens globais TACO) antes de salvar.
-2. **Matriz RBAC Explícita**:
-   - `SECRETARIA` em `CLINICA`: bloqueada em rotas clínicas (`clinicalGuard`) **e** em rotas de gestão (edição de `clinica`, `assinaturas`, CRUD de `alimentos`, CRUD de `convenios`). Em `usuarios`, **pode criar e editar**, mas nunca conceder/alterar `ADMIN`, alterar o próprio perfil ou excluir.
-   - `Clinica.ativa === false` ou vínculo `ClinicaUsuario.status !== ATIVO`: bloqueados no login, no refresh token e em toda requisição autenticada.
-3. **Proibição de Mutação sem Zod**: Toda rota `POST`, `PUT` ou `PATCH` com payload deve passar por `validate(schema)` (auditado via `grep` no `pre-pr-check`).
-4. **Checklist de Cota/Feature**: Todo novo recurso deve declarar explicitamente se exige `featureGuard` ou `assertQuota`.
+### 4.1. Regras Obrigatórias para Agentes
+Detalhadas em `.agents/rules/` (`01` a `05`) e no `AGENTS.md`:
+1. **FKs secundárias do payload** com pertença comprovada à `clinicaId` (anti-IDOR).
+2. **Matriz RBAC** explícita (regra 02; ganha o `PROPRIETARIO` na Fase 0.3a).
+3. **Zod obrigatório** em toda rota `POST`/`PUT`/`PATCH` com payload.
+4. **Checklist de cota/feature**: todo recurso novo declara se exige `featureGuard` ou `assertQuota`.
+5. **Regras de histórico, concorrência (`FOR UPDATE`) e exclusão que preserva histórico** (regra 02).
 
-### 3.2. Novas Skills em `.agents/skills/`
+### 4.2. Skills da Esteira (`.agents/skills/` ↔ `.claude/skills/`)
 
 ```mermaid
 flowchart TD
     IDEA["Ideia / Épico no Chat"] --> S1["Skill: especificar-task"]
     S1 --> APPROVE["Revisão e Aprovação do Humano"]
     APPROVE --> S2["Skill: docknotes-board (MCP: create_work_item no Backlog)"]
-    S2 --> BOARD["Execução > Sprint Ativa (Card atribuído ao Jeffson)"]
-    BOARD --> S3["Skill: executar-task (Move p/ Fazendo -> TDD Red/Green -> pre-pr-check -> PR)"]
-    S3 --> HUMAN_DONE["Humano revisa PR e move card p/ Concluído"]
+    S2 --> BOARD["Sprint Ativa (card atribuído)"]
+    BOARD --> S3["Skill: executar-task (Fazendo -> TDD -> pre-pr-check -> PR)"]
+    S3 --> HUMAN_DONE["Humano revisa o PR e move o card para Concluído"]
+    SYNC["Skill: sincronizar-plano"] -.->|"confere plano x regras x PRs x board"| IDEA
 ```
 
-1. **`.agents/skills/especificar-task/SKILL.md`**:
-   - Quebra qualquer feature/correção em tasks atômicas (1 PR por task) com o **Contrato de Task Mastigada**:
-     - Objetivo em 1 parágrafo
-     - Escopo fechado de arquivos permitidos
-     - Alterações exatas em `schema.prisma` e `@nutricao/shared`
-     - Matriz de Segurança da Task (`Perfis permitidos`, `FKs validadas por clinicaId`, `featureGuard/assertQuota`)
-     - Lista literal dos cenários `it('deve...')` para TDD (`200/201`, `400 Zod`, `402 Quota/Feature`, `403 Role`, `404 Cross-Tenant`)
-2. **`.agents/skills/docknotes-board/SKILL.md`**:
-   - Usa o servidor MCP oficial `docknotes` (pacote npm `docknotes-mcp`, token pessoal `dnt_live_...` configurado fora do repositório):
-   - **Criar Card**: `create_work_item` no projeto SAASN (Título, `type`, `priority`, descrição Markdown mastigada) + `update_work_item` para datas. Responsáveis/Participantes/Sprint ainda são ajustados pelo humano na UI (limitação do MCP `0.1.0`).
-   - **Ler e Iniciar Card**: `get_board` → `get_work_item` → **verifica obrigatoriamente se `Jeffson Luiz Oliveira de Lima Santos` está em `assignees`** (recusando execução caso seja exclusivo de outro membro sem ordem explícita) → `move_work_item` para **`Fazendo`** ao iniciar. **Nunca** move para `Concluído` (ação exclusiva do humano).
-3. **`.agents/skills/executar-task/SKILL.md`**:
-   - Orquestra o ciclo ponta a ponta: lê a issue via `docknotes-board` (e move para `Fazendo`) → cria branch GitFlow a partir da `develop` → executa TDD (`Red → Green → Refactor`) → roda `pre-pr-check` → entrega a descrição do PR via `gerar-descricao-pr`.
+- `especificar-task`, `docknotes-board`, `executar-task`, `criar-modulo-api`, `criar-calculo-nutricional`, `padronizar-modulo`, `pre-pr-check`, `gerar-descricao-pr`.
+- **`sincronizar-plano`** (nova): compara este plano e o backlog com as regras, o `AGENTS.md`, os PRs mergeados e o board, e lista o que ficou desatualizado.
+- **`aplicar-entitlements`** (prevista, criada na **F1.6**): passo a passo para aplicar `assertQuota`/`featureGuard` num módulo, repetido em 4 módulos na Fase 2.
 
 ---
 
-## 4. Ordem de Guerra (Sequência de Fases)
+## 5. Ordem de Guerra (Sequência de Fases)
 
 > [!IMPORTANT]
-> No DockNotes já existem o épico **`SAASN-84`** (*[F6] Planos de Assinatura + Pagamentos*) com as sub-tasks `SAASN-85`, `SAASN-86` e `SAASN-87`, além da fila de auditoria **`SAASN-171` a `SAASN-190`**. Reaproveitaremos e refinaremos esses cards existentes em vez de duplicá-los.
+> No DockNotes existem o épico **`SAASN-84`** (*[F6] Planos de Assinatura + Pagamentos*) com `SAASN-85`, `SAASN-86` e `SAASN-87`, a fila de auditoria **`SAASN-170` a `SAASN-197`** e o spike **`SAASN-198`** (gateway). Reaproveite e refine esses cards em vez de duplicá-los. Os cards da Fase 0.3 e da Fase 1 são criados depois do merge do PR de documentação deste plano; os das Fases 2 a 4, quando a fase anterior terminar.
 
-### Fase 0 — Blindagem de IA & Fechamento de Brechas de Segurança
-1. **Passo 0.1**: Atualizar `.agents/rules/02-regras-negocio-seguranca.md`, `AGENTS.md`, `CLAUDE.md`, `criar-modulo-api` e `pre-pr-check`, e criar as 3 novas skills (`especificar-task`, `docknotes-board`, `executar-task`).
-2. **Passo 0.2**: Executar na esteira os cards de segurança/qualidade atribuídos ao Jeffson (`SAASN-171` a `SAASN-190` — autenticação de `Clinica.ativa`, refresh token, RBAC de `SECRETARIA`, IDORs em FKs, validação Zod em `PUT`, `errorHandler` Prisma e máscaras/forms do Web). Parte desses cards é resolvida pelo PR #16 (identidades globais); antes de executar, triar cada card contra o código pós-merge do PR #16.
+### Fase 0 — Blindagem de IA e Brechas de Segurança *(status em 2026-12-07)*
+1. **Passo 0.1** ✅: rules, `AGENTS.md`, `CLAUDE.md`, `criar-modulo-api`, `pre-pr-check` e as skills `especificar-task`, `docknotes-board` e `executar-task` (PR #25).
+2. **Passo 0.2** — cards `SAASN-170` a `SAASN-197`:
+   - Mergeados: 183, 185, 186, 187 (PRs #20 a #23), 184 (#24), 196 (#26), 190 (#27) e 175 (#28). Resolvidos na develop pela triagem: 170–174, 176–182 e 189. Todos aguardam o humano mover para Concluído.
+   - Pendentes: 188 (parcial — `UsuariosConfig` com `zodResolver` e erros da API) e 195 (anonimização LGPD; pré-requisito da Fase 3).
+   - **SAASN-197**: substituído pela Fase 0.3a (a regra do "último ADMIN" deixa de existir).
+   - Infra antes de a develop ir para a `main`: `APP_WEB_URL`, `RESEND_API_KEY` e `EMAIL_REMETENTE` no back-prod; `TRUST_PROXY_HOPS=1` no back-stage.
+
+### Fase 0.3 — Proprietário da Clínica e Renome `AceiteTermo`
+1. **0.3a.1** Perfil `PROPRIETARIO` no schema (enum, índice único parcial, *backfill*), guards (`roleGuard` sempre deixa o proprietário passar; `clinicalGuard`; perfis de atendimento) e onboarding/troca de modo gravando o proprietário.
+2. **0.3a.2** Nova matriz de permissões: ADMIN rebaixado a gestor operacional, proprietário intocável, fim da regra do último ADMIN (API + web) + regra 02 e `AGENTS.md`.
+3. **0.3a.3** Transferência de propriedade pelo próprio proprietário (API + tela).
+4. **0.3b** Renome `AssinaturaTermo` → `AceiteTermo` (model, tabela, enum, relações, services, regras).
+5. **0.3c** "Criar nova clínica" para quem já tem conta (tela de seleção de clínica).
 
 ### Fase 1 — Fundação do Motor de *Entitlements* (`SAASN-85` expandido)
-1. Migration Prisma com `Plano`, `Addon`, `AssinaturaClinica`, `AssinaturaAddon`, `ClinicaEntitlementOverride`, `Fatura`, `FaturaItem` e `ClinicaUsuario.motivoInativacao`/`inativadoEm` e `Clinica.proprietarioUsuarioId` + *seed* dos 3 Planos (`Personalizável`, `Pro Completo`, `VIP Âncora`) e dos *Add-ons* iniciais.
-2. Backfill automático atribuindo assinatura `GRATUITO` e `proprietarioUsuarioId` (`ADMIN` ATIVO mais antigo) a todas as clínicas existentes, e integrando no `realizarOnboardingClinica` a criação da assinatura padrão e a gravação do proprietário.
-3. Implementação do `entitlements.service.ts` (cálculo Base + Add-ons + Overrides + cache Redis + máquina de estados com `EM_TOLERANCIA` de 3 dias e downgrade suave) + middlewares `featureGuard` e `assertQuota`.
-4. Endpoint `GET /api/assinaturas/meus-limites` + hook `useEntitlements()` no `apps/web`.
+**Pré-requisitos**: 0.3a.1 e 0.3b mergeados (a migration da F1.1 parte do schema com `PROPRIETARIO` e sem a palavra "assinatura" nos termos).
+1. **F1.1** Schema (`Plano`, `Addon`, `AssinaturaClinica`, `AssinaturaAddon`, `ClinicaEntitlementOverride`, `Fatura`, `FaturaItem`, `ClinicaUsuario.motivoInativacao`/`inativadoEm`) + catálogo inicial (Gratuito, Plus, Pro e add-ons desativados) inserido **pela migration** + chaves de cota/feature em `@nutricao/shared`.
+2. **F1.2** *Backfill* da assinatura `GRATUITO` (só para dev/stage/seed) + onboarding e "criar nova clínica" gravando a assinatura na mesma transação.
+3. **F1.3** Motor puro `calcularEntitlements` (plano + add-ons + cortesias) + `obterEntitlements` com cache Redis e invalidação.
+4. **F1.4** `featureGuard`, `assertQuota` e contadores de uso únicos.
+5. **F1.5** `GET /api/assinaturas/meus-limites` (limite + uso, todos os perfis, sem dado financeiro) + hook `useEntitlements()`.
+6. **F1.6** Skill `aplicar-entitlements` (espelhada em `.agents` e `.claude`).
 
-### Fase 2 — Travas nos Módulos Existentes & Vitrine "Monte seu Plano" (`SAASN-87`)
-1. Aplicar `assertQuota` em `usuarios`/`vinculos` (`1 clínico + 1 secretária` contados em vínculos `ClinicaUsuario` ATIVOS — na criação, reativação e troca de perfil), `planos-alimentares` (`2 templates`), `questionarios` (`1 questionário`) e `alimentos` (`10 customizados`), e `featureGuard` / filtro de 30 dias em `relatorios`.
-2. Construir a aba/página **Meu Plano & Assinatura** em Configurações com o construtor interativo de *Add-ons*, cálculo de economia em tempo real contra a âncora (*"Você economiza R$ X/mês"*), *Teto Inteligente* e modal global de upgrade ao bater em HTTP `402`.
+> A máquina de estados da cobrança (`EM_TOLERANCIA`, downgrade suave por cancelamento/inadimplência e reativação) fica na Fase 4 (F4.3). Na Fase 1 o motor só **lê** o status.
 
-### Fase 3 — Painel Super Admin (`/backoffice`)
-1. Backend `/api/backoffice/*` com `SuperAdmin` isolado, JWT dedicado, `BackofficeAuditLog` e zero exposição de prontuários (LGPD).
-2. Frontend `/backoffice/*` (*lazy-loaded*): Dashboard de métricas agregadas/MRR, listagem e ativação/suspensão de clínicas e usuários, editor de catálogo de Planos/Add-ons (com *grandfathering*) e concessão de Cortesias/Overrides manuais.
+### Fase 2 — Travas nos Módulos e Vitrine (`SAASN-87`)
+1. **F2.1** Cota de assentos em `usuarios` (criação, reativação e troca de categoria de perfil).
+2. **F2.2** Cotas de criação em `planos-alimentares` (templates), `questionarios` (nova versão não consome cota) e `alimentos`.
+3. **F2.3** Relatórios limitados a 30 dias sem `relatorios_completos` + `featureGuard('relatorios_completos')` na impressão/exportação.
+4. **F2.4** Modal global de upgrade ao receber `402`.
+5. **F2.5** API de catálogo (todos os perfis) e de "Minha Assinatura" (só `PROPRIETARIO`).
+6. **F2.6** Aba **Meu Plano & Assinatura** (só `PROPRIETARIO`): plano atual, uso das cotas, construtor de add-ons, *Teto Inteligente*; "Contratar" abre o WhatsApp comercial até a Fase 4.
 
-### Fase 4 — Gateway de Pagamento Consolidado (`SAASN-86`), Analytics e Novos Add-ons
-1. Adaptador `PaymentProvider` (Asaas ou Stripe) com webhooks assinados, geração de fatura mensal consolidada, cálculo *pro-rata* na adição de *add-on* e agendamento de remoção no fim do ciclo.
-2. Job diário de verificação de vencimentos (`ATIVA → EM_TOLERANCIA (3 dias) → GRATUITO` com congelamento suave e aviso no painel).
-3. Integração do Microsoft Clarity (modo *Strict* LGPD) e entrada de novos módulos pagos como *Add-ons* (`SAASN-36` Logo/Identidade, `SAASN-163` Envio de medidas, Chatbot).
+### Fase 3 — Painel do Operador da Plataforma (`/backoffice`)
+**Pré-requisito**: SAASN-195 (anonimização LGPD).
+1. **F3.1–F3.2** `OperadorPlataforma`, `BackofficeAuditLog`, bootstrap por CLI, `JWT_BACKOFFICE_SECRET` e `operadorMiddleware` (`aud: 'backoffice'`).
+2. **F3.3** Clínicas e usuários (só contadores agregados, suspensão, transferência de propriedade com auditoria).
+3. **F3.4** Assinaturas, catálogo (planos, add-ons e pacotes de assento editáveis) e cortesias com `validoAte` ou indeterminadas, com *grandfathering*.
+4. **F3.5** Dashboard de métricas (MRR, clínicas por plano, uso do provedor de e-mail).
+5. **F3.6–F3.7** Frontend `/backoffice/*` *lazy-loaded* com store e cliente HTTP próprios.
+6. **F3.8** Período de adaptação de 60 dias (job diário, avisos ao proprietário e `aplicarDowngradeSuave` ao fim), disparado por redução de limite de plano ou fim/remoção de cortesia.
+
+### Fase 4 — Gateway de Pagamento (`SAASN-86`), Analytics e Novos Add-ons
+1. **F4.0** Spike Asaas × Stripe — **SAASN-198** (Talles). O SAASN-154 ("Criar planos no Stripe") fica bloqueado por ele.
+2. **F4.1–F4.2** `PaymentProvider` com webhooks assinados e idempotentes, fatura mensal consolidada, *pro-rata*, remoção no fim do ciclo e remoção automática de add-on redundante na troca de plano.
+3. **F4.3** Job diário de vencimentos (`ATIVA → EM_TOLERANCIA (3 dias) → GRATUITO` e `CANCELAMENTO_AGENDADO → GRATUITO`) usando o `aplicarDowngradeSuave` da F3.8, e reativação automática dos vínculos `DOWNGRADE_PLANO`.
+4. **F4.4** Checkout, ativação dos add-ons (`ativo = true`) e histórico de faturas no web.
+5. **F4.5–F4.6** Microsoft Clarity (modo *Strict* LGPD) e novos add-ons (`SAASN-36` Logo/Identidade, `SAASN-163` Envio de medidas, Chatbot).
+
+---
+
+## 6. Decisões em Aberto
+
+| # | Decisão | Quando decidir |
+| :--- | :--- | :--- |
+| A1 | ⚠️ Add-on de assento por unidade com desconto por volume e pacotes editáveis no painel (seção 1.3) | Antes da Fase 4 |
+| A2 | Preço de cada add-on | Antes da Fase 4 (até lá ficam desativados) |
+| A3 | Gateway: Asaas ou Stripe | Spike SAASN-198 |
+| A4 | Trial (o SAASN-86 citava 14 dias) | Depois do SAASN-198 |
+| A5 | Níveis de acesso diferentes entre Operadores da Plataforma | Quando o time de operação crescer |
+| A6 | Limite de clínicas criadas por pessoa | Se o painel do operador mostrar abuso |
