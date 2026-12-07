@@ -10,8 +10,14 @@ export const socket: Socket = io(API_URL, {
   },
 });
 
+/** O socket entra nas salas da clínica ativa: só conecta com clínica selecionada. */
+function tokenDaClinicaAtiva(): string | null {
+  const { accessToken, user } = useAuthStore.getState();
+  return accessToken && user ? accessToken : null;
+}
+
 export function connectSocket(): void {
-  const token = useAuthStore.getState().accessToken;
+  const token = tokenDaClinicaAtiva();
   if (!token) return;
 
   socket.auth = { token };
@@ -27,22 +33,27 @@ export function disconnectSocket(): void {
   }
 }
 
-// Reconectar automaticamente quando o token mudar no store
+// Reconecta quando o token ou a clínica ativa mudam; desconecta sem clínica (seleção/logout).
 useAuthStore.subscribe((state, prevState) => {
-  const token = state.accessToken;
-  const prevToken = prevState.accessToken;
+  const naClinica = Boolean(state.accessToken && state.user);
+  const estavaNaClinica = Boolean(prevState.accessToken && prevState.user);
 
-  if (token && token !== prevToken) {
-    socket.auth = { token };
+  if (!naClinica) {
+    if (estavaNaClinica || socket.connected) socket.disconnect();
+    return;
+  }
+
+  const contextoMudou =
+    !estavaNaClinica ||
+    state.accessToken !== prevState.accessToken ||
+    state.user?.clinicaId !== prevState.user?.clinicaId;
+
+  if (contextoMudou) {
+    socket.auth = { token: state.accessToken };
     if (socket.connected) {
       socket.disconnect().connect();
     } else {
       socket.connect();
     }
-  }
-
-  // Desconectar no logout
-  if (!token && prevToken) {
-    socket.disconnect();
   }
 });

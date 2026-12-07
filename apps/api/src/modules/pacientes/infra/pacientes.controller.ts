@@ -1,7 +1,14 @@
 import { Request, Response } from "express";
-import { getClinicaId } from "@/shared/middlewares/auth";
+import { getClinicaId, getUsuarioId } from "@/shared/middlewares/auth";
 import * as service from "./pacientes.service";
-import { CreatePacienteQuestionarioAvaliacaoInput } from "@nutricao/shared";
+import * as consentimentos from "@/modules/consentimentos/infra/consentimentos.service";
+import type {
+  CreatePacienteQuestionarioAvaliacaoInput,
+  SituacaoCpfPacienteResponse,
+  UpdateIdentidadePacienteInput,
+  VerificarCpfPacienteInput,
+  VincularPacienteInput,
+} from "@nutricao/shared";
 
 export async function listar(req: Request, res: Response) {
   const clinicaId = getClinicaId(req);
@@ -34,6 +41,53 @@ export async function criar(req: Request, res: Response) {
   return res.status(201).json({ success: true, data: paciente });
 }
 
+/** Situação do CPF no cadastro (somente a situação: nenhum dado da identidade). */
+export async function verificarCpf(req: Request, res: Response) {
+  const clinicaId = getClinicaId(req);
+  const { cpf } = req.body as VerificarCpfPacienteInput;
+
+  const data: SituacaoCpfPacienteResponse = {
+    situacao: await service.verificarSituacaoCpf(clinicaId, cpf),
+  };
+  return res.json({ success: true, data });
+}
+
+/** Vincula um paciente existente (pelo CPF) à clínica da sessão, com a ficha desta clínica. */
+export async function vincular(req: Request, res: Response) {
+  const data = await service.vincularPacienteExistente(
+    getClinicaId(req),
+    getUsuarioId(req),
+    req.body as VincularPacienteInput,
+  );
+  return res.status(201).json({ success: true, data });
+}
+
+/** Correção controlada da identidade global (somente paciente exclusivo da clínica). */
+export async function corrigirIdentidade(req: Request<{ id: string }>, res: Response) {
+  const paciente = await service.corrigirIdentidadePaciente(
+    req.params.id,
+    getClinicaId(req),
+    req.body as UpdateIdentidadePacienteInput,
+  );
+  return res.json({ success: true, data: paciente });
+}
+
+/** Situação da autorização de compartilhamento do histórico para a clínica da sessão. */
+export async function situacaoCompartilhamento(req: Request<{ id: string }>, res: Response) {
+  const situacao = await consentimentos.situacaoCompartilhamento(req.params.id, getClinicaId(req));
+  return res.json({ success: true, data: { situacao } });
+}
+
+/** Solicita ao paciente (por e-mail) a autorização de compartilhamento do histórico. */
+export async function solicitarCompartilhamento(req: Request<{ id: string }>, res: Response) {
+  const data = await consentimentos.solicitarCompartilhamento(
+    req.params.id,
+    getClinicaId(req),
+    getUsuarioId(req),
+  );
+  return res.status(201).json({ success: true, data });
+}
+
 export async function editar(req: Request<{ id: string }>, res: Response) {
   const clinicaId = getClinicaId(req);
   const { id } = req.params;
@@ -46,7 +100,7 @@ export async function excluir(req: Request<{ id: string }>, res: Response) {
   const clinicaId = getClinicaId(req);
   const { id } = req.params;
 
-  await service.excluirPacienteClinica(id, clinicaId);
+  await service.encerrarVinculoPaciente(id, clinicaId);
   return res.json({ success: true, message: "Paciente excluído" });
 }
 

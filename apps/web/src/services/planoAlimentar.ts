@@ -88,7 +88,8 @@ export interface PlanoAlimentarAPI {
   observacoes: string | null;
   criadoEm: string;
   atualizadoEm: string;
-  clinica?: { nome: string; logomarca: string | null };
+  /** Clínica de origem (a listagem traz só o nome; a leitura por id traz também a logomarca). */
+  clinica?: { nome: string; logomarca?: string | null };
   usuario?: { nome: string; email: string; crn?: string | null };
   paciente?: { id: string; nome: string; dataNascimento?: string | Date | null };
   refeicoes: PlanoRefeicaoAPI[];
@@ -119,8 +120,14 @@ export async function listarModelosPlano() {
   return response.data;
 }
 
-export async function buscarPlano(id: string) {
-  const response = await api.get<ApiResponse<PlanoAlimentarAPI>>(`/planos-alimentares/${id}`);
+/**
+ * Plano por id. Informar o paciente permite visualizar planos dele criados em outras
+ * clínicas (somente leitura, se o paciente consentiu o compartilhamento).
+ */
+export async function buscarPlano(id: string, pacienteId?: string) {
+  const response = await api.get<ApiResponse<PlanoAlimentarAPI>>(`/planos-alimentares/${id}`, {
+    params: pacienteId ? { pacienteId } : undefined,
+  });
   return response.data;
 }
 

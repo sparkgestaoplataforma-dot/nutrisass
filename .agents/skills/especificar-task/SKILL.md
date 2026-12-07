@@ -28,8 +28,9 @@ Ao gerar cada task, apresente os **Metadados do DockNotes** seguidos do **Corpo 
 ```markdown
 ### Metadados DockNotes
 - **Título**: [<Escopo>] <Verbo no imperativo + entrega clara>
-- **Categoria**: Tarefa | Bug | Débito Técnico | Teste | Spike | Hotfix | História | Épico
+- **Categoria**: Tarefa | Bug | Débito Técnico | Teste | Spike | Hotfix | História | Épico | Sub-task
 - **Prioridade**: Crítica | Alta | Média | Baixa
+  *(No MCP `docknotes`, use os enums `type`/`priority` da tabela de mapeamento em `docknotes-board`.)*
 - **Responsáveis**: <Definido no prompt>
 - **Participantes**: <Opcional: Co-autor / Revisor / QA Tester>
 - **Data Início / Data Entrega**: <Definidas no prompt>
@@ -52,7 +53,7 @@ Ao gerar cada task, apresente os **Metadados do DockNotes** seguidos do **Corpo 
 - **Zod (`@nutricao/shared`)**: <Schemas de params/query/body e tipos inferidos>
 
 ## Matriz de Segurança, Multi-Tenancy e Plano
-- **Guard e Perfis permitidos**: <Ex.: `authMiddleware` + `roleGuard('ADMIN')` | `clinicalGuard` | `superAdminMiddleware`>
+- **Guard e Perfis permitidos**: <Ex.: `authMiddleware` + `roleGuard('ADMIN')` | `clinicalGuard` | `operadorMiddleware`>
 - **Isolamento `clinicaId` e FKs do Payload**: <Ex.: validar `id` da rota + validar `convenioId` e `nutricionistaId` pertencentes à `clinicaId` retornando `404` se inválido>
 - **Entitlements / Cotas**: <Nenhuma trava OU `featureGuard('...')` / `assertQuota(tx, clinicaId, '...', count)`>
 - **LGPD / Status de Conta**: <Observações de não-vazamento clínico para `SECRETARIA` ou `/backoffice`>
@@ -73,4 +74,5 @@ Arquivo(s): `<modulo>.service.spec.ts` / `<arquivo>.spec.ts`
 
 ## Passo Final — Revisão e Envio ao DockNotes
 1. Mostre a(s) task(s) especificada(s) ao usuário no chat para validação rápida (incluindo responsáveis, prioridade e datas).
-2. Assim que o usuário aprovar, utilize a skill `.agents/skills/docknotes-board/SKILL.md` para cadastrar cada card diretamente no **DockNotes**.
+2. Assim que o usuário aprovar, utilize a skill `.agents/skills/docknotes-board/SKILL.md` (**Fluxo 1**, via MCP `docknotes`) para cadastrar cada card no **DockNotes**.
+3. O MCP não define `Responsáveis`, `Participantes` nem `Sprint`: ao final, liste para o usuário o que ele precisa ajustar manualmente em cada card criado.

@@ -1,9 +1,25 @@
 import { APIRequestContext } from '@playwright/test';
 
-export async function loginAndGetToken(request: APIRequestContext): Promise<string> {
+/** Login do administrador do seed na clínica informada (ou na primeira disponível). */
+export async function loginAndGetToken(
+  request: APIRequestContext,
+  nomeClinica?: string,
+): Promise<string> {
+  return entrarNaClinicaViaApi(request, 'admin@nutricao.com', nomeClinica);
+}
+
+/**
+ * Login (sessão sem clínica) + seleção da clínica informada (ou da primeira
+ * disponível). Devolve o access token já no contexto da clínica.
+ */
+export async function entrarNaClinicaViaApi(
+  request: APIRequestContext,
+  email: string,
+  nomeClinica?: string,
+): Promise<string> {
   const response = await request.post('/api/auth/login', {
     data: {
-      email: 'admin@nutricao.com',
+      email,
       senha: '123456',
     }
   });
@@ -11,8 +27,21 @@ export async function loginAndGetToken(request: APIRequestContext): Promise<stri
     const errorBody = await response.text();
     throw new Error(`Failed to login in E2E setup. Status: ${response.status()}, Body: ${errorBody}`);
   }
-  const body = await response.json();
-  return body.data.accessToken;
+  const tokenSessao: string = (await response.json()).data.accessToken;
+
+  const clinicasRes = await request.get('/api/auth/clinicas', {
+    headers: { Authorization: `Bearer ${tokenSessao}` },
+  });
+  const { clinicas } = (await clinicasRes.json()).data as { clinicas: Array<{ clinicaId: string; nome: string }> };
+  const clinica = nomeClinica ? clinicas.find((c) => c.nome === nomeClinica) : clinicas[0];
+  if (!clinica) throw new Error(`Clínica não disponível para o usuário E2E: ${nomeClinica ?? '(primeira)'}`);
+
+  const selecao = await request.post('/api/auth/selecionar-clinica', {
+    headers: { Authorization: `Bearer ${tokenSessao}` },
+    data: { clinicaId: clinica.clinicaId },
+  });
+  if (!selecao.ok()) throw new Error(`Falha ao selecionar a clínica no E2E: ${selecao.status()}`);
+  return (await selecao.json()).data.accessToken;
 }
 
 export async function getPrimeiroQuestionario(request: APIRequestContext, token: string) {

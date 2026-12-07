@@ -162,8 +162,18 @@ describe("planos-alimentares.controller", () => {
 
       await controller.buscarPorId(req as any, res as Response);
 
-      expect(service.pegarPlanoAlimentarPorId).toHaveBeenCalledWith("plano-1", "clinica-1");
+      expect(service.pegarPlanoAlimentarPorId).toHaveBeenCalledWith("plano-1", "clinica-1", undefined);
       expect(res.json).toHaveBeenCalledWith({ success: true, data: { id: "plano-1" } });
+    });
+
+    it("repassa o paciente informado (leitura de plano compartilhado com consentimento)", async () => {
+      req.params = { id: "plano-1" };
+      req.query = { pacienteId: "paciente-1" };
+      vi.mocked(service.pegarPlanoAlimentarPorId).mockResolvedValue({ id: "plano-1" } as any);
+
+      await controller.buscarPorId(req as any, res as Response);
+
+      expect(service.pegarPlanoAlimentarPorId).toHaveBeenCalledWith("plano-1", "clinica-1", "paciente-1");
     });
   });
 

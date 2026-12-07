@@ -92,6 +92,7 @@ export async function criar(req: Request, res: Response) {
 
   await enviarNotificacaoIndividual(
     notificacaoId,
+    clinicaId,
     req.user!.userId,
     agendamento.nutricionistaId,
     notificacaoData,
@@ -142,12 +143,13 @@ export async function editar(req: Request<{ id: string }>, res: Response) {
 
   await enviarNotificacaoIndividual(
     notificacaoId,
+    clinicaId,
     req.user!.userId,
     agendamento.nutricionistaId,
     notificacaoData,
   );
 
-  getIO().emit("agenda:atualizado", agendamento);
+  getIO().to(`clinica:${clinicaId}`).emit("agenda:atualizado", agendamento);
 
   return res.json({ success: true, data: agendamento });
 }
@@ -174,12 +176,13 @@ export async function alterarStatus(req: Request<{ id: string }>, res: Response)
 
   await enviarNotificacaoIndividual(
     notificacaoId,
+    clinicaId,
     req.user!.userId,
     agendamento.nutricionistaId,
     notificacaoData,
   );
 
-  getIO().emit("agenda:status", agendamento);
+  getIO().to(`clinica:${clinicaId}`).emit("agenda:status", agendamento);
 
   return res.json({ success: true, data: agendamento });
 }
@@ -206,12 +209,13 @@ export async function excluir(req: Request<{ id: string }>, res: Response) {
 
   await enviarNotificacaoIndividual(
     notificacaoId,
+    clinicaId,
     req.user!.userId,
     agendamento.nutricionistaId,
     notificacaoData,
   );
 
-  getIO().emit("agenda:excluido", { id });
+  getIO().to(`clinica:${clinicaId}`).emit("agenda:excluido", { id });
 
   return res.json({ success: true, message: "Agendamento excluído" });
 }

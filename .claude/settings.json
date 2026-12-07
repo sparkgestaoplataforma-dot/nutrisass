@@ -1,0 +1,8 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(perl -i -pe 'if \\(/<OrigemRegistroBadge registro=\\\\{reg\\\\.evolucao\\\\}/\\) { $in = 0 } if \\($in && !/^\\\\s*\\\\\\)\\\\}\\\\s*$/\\) { s/^/  / } if \\(/^\\\\s*\\\\\\) : \\\\\\(\\\\s*$/ && $prev =~ /OrigemRegistroBadge/\\) { $in = 1 } if \\($in && /^\\\\s*\\\\\\)\\\\}\\\\s*$/\\) { $in = 0 } $prev = $_;' EstadoClinicoTimeline.tsx)",
+      "Bash(npx prettier *)"
+    ]
+  }
+}

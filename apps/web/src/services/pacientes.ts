@@ -1,6 +1,17 @@
 import axios from "axios";
 import { api } from "./api";
-import type { ApiResponse, PaginatedResponse } from "@nutricao/shared";
+import type {
+  ApiResponse,
+  CreatePacienteInput,
+  PaginatedResponse,
+  SituacaoCompartilhamentoHistorico,
+  SituacaoCpfPaciente,
+  SituacaoCpfPacienteResponse,
+  SolicitacaoConsentimentoResponse,
+  UpdateIdentidadePacienteInput,
+  UpdatePacienteInput,
+  VincularPacienteInput,
+} from "@nutricao/shared";
 import { formatarDataBrasilia } from "@/utils/date";
 
 const publicApi = axios.create({
@@ -32,9 +43,9 @@ export type AgendamentoPaciente = {
 
 export type Agendamento = AgendamentoPaciente;
 
+/** Paciente no contexto da clínica: ficha desta clínica + CPF, sexo e nascimento globais. */
 export type Paciente = {
   id: string;
-  clinicaId: string;
   nome: string;
   email: string | null;
   telefone: string | null;
@@ -96,14 +107,55 @@ export async function buscarNomePacientePublico(id: string) {
   return data.data?.nome ?? "";
 }
 
-export async function criarPaciente(payload: Record<string, any>) {
-  const { data } = await api.post("/pacientes", payload);
-  return data.data as Paciente;
+/** Cadastro de paciente NOVO. CPF já existente → 409 `PACIENTE_CPF_CADASTRADO`. */
+export async function criarPaciente(payload: CreatePacienteInput) {
+  const { data } = await api.post<ApiResponse<Paciente>>("/pacientes", payload);
+  return data.data!;
 }
 
-export async function editarPaciente(id: string, payload: Record<string, any>) {
-  const { data } = await api.put(`/pacientes/${id}`, payload);
-  return data.data as Paciente;
+/** Edição da ficha do paciente NESTA clínica (CPF, sexo e nascimento não são enviados). */
+export async function editarPaciente(id: string, payload: UpdatePacienteInput) {
+  const { data } = await api.put<ApiResponse<Paciente>>(`/pacientes/${id}`, payload);
+  return data.data!;
+}
+
+/** Situação do CPF no cadastro: nenhum dado da identidade é devolvido. */
+export async function verificarCpfPaciente(cpf: string): Promise<SituacaoCpfPaciente> {
+  const { data } = await api.post<ApiResponse<SituacaoCpfPacienteResponse>>("/pacientes/verificar-cpf", { cpf });
+  return data.data!.situacao;
+}
+
+export interface VinculacaoPaciente {
+  paciente: Paciente;
+  consentimento: SolicitacaoConsentimentoResponse;
+}
+
+/** Vincula um paciente existente (pelo CPF) à clínica, com a ficha desta clínica. */
+export async function vincularPacienteExistente(payload: VincularPacienteInput) {
+  const { data } = await api.post<ApiResponse<VinculacaoPaciente>>("/pacientes/vincular", payload);
+  return data.data!;
+}
+
+/** Correção dos dados globais (somente paciente atendido exclusivamente nesta clínica). */
+export async function corrigirIdentidadePaciente(id: string, payload: UpdateIdentidadePacienteInput) {
+  const { data } = await api.patch<ApiResponse<Paciente>>(`/pacientes/${id}/identidade`, payload);
+  return data.data!;
+}
+
+/** Situação da autorização de compartilhamento do histórico para esta clínica. */
+export async function buscarSituacaoCompartilhamento(id: string): Promise<SituacaoCompartilhamentoHistorico> {
+  const { data } = await api.get<ApiResponse<{ situacao: SituacaoCompartilhamentoHistorico }>>(
+    `/pacientes/${id}/compartilhamento`,
+  );
+  return data.data!.situacao;
+}
+
+/** Envia ao paciente (e-mail de identidade) a solicitação de autorização. */
+export async function solicitarCompartilhamento(id: string) {
+  const { data } = await api.post<ApiResponse<SolicitacaoConsentimentoResponse>>(
+    `/pacientes/${id}/compartilhamento/solicitar`,
+  );
+  return data.data!;
 }
 
 export async function excluirPaciente(id: string) {

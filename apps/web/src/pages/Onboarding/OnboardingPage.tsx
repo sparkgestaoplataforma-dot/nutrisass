@@ -1,11 +1,13 @@
 import { useState } from "react";
 import { Controller, useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "react-router-dom";
 import { onboardingSchema, type OnboardingInput } from "@nutricao/shared";
 import { useAuthStore } from "@/stores/authStore";
 import { postOnboarding, getMe } from "@/services/clinica";
+import { mensagemErroApi } from "@/services/api";
+import { descartarDadosDaClinica } from "@/utils/sessao";
 import { criarQuestionarioDefault } from "@/services/questionarios";
 import styles from "./OnboardingPage.module.scss";
 import { PatternFormat } from "react-number-format";
@@ -17,7 +19,8 @@ import {
 } from "@hugeicons/core-free-icons";
 
 export function OnboardingPage() {
-  const { setTokens, setUser } = useAuthStore();
+  const { setTokens, entrarNaClinica } = useAuthStore();
+  const queryClient = useQueryClient();
   const navigate = useNavigate();
   const [tipoSelecionado, setTipoSelecionado] = useState<
     "AUTONOMO" | "CLINICA" | null
@@ -35,11 +38,13 @@ export function OnboardingPage() {
   const mutation = useMutation({
     mutationFn: (input: OnboardingInput) =>
       postOnboarding({ ...input, tipo: tipoSelecionado! }),
-    onSuccess: async (result) => {
+    onSuccess: async (result, input) => {
+      // O cadastro já abre a sessão na clínica recém-criada (não é um login).
       setTokens(result.tokens.accessToken, result.tokens.refreshToken);
 
       const user = await getMe();
-      setUser(user);
+      descartarDadosDaClinica(queryClient);
+      entrarNaClinica(user, input.clinica.nome);
 
       // Cria o questionário padrão automaticamente ao cadastrar a clínica
       await criarQuestionarioDefault().catch(() => {
@@ -119,8 +124,7 @@ export function OnboardingPage() {
             >
               {mutation.error && (
                 <div className={styles.apiError}>
-                  {(mutation.error as any).response?.data?.message ||
-                    "Erro ao cadastrar"}
+                  {mensagemErroApi(mutation.error, "Erro ao cadastrar")}
                 </div>
               )}
 
@@ -224,6 +228,32 @@ export function OnboardingPage() {
                 {errors.admin?.email && (
                   <span className={styles.error}>
                     {errors.admin.email.message}
+                  </span>
+                )}
+              </div>
+
+              <div className={styles.field}>
+                <label htmlFor="admin-cpf">CPF *</label>
+                <Controller
+                  control={control}
+                  name="admin.cpf"
+                  render={({ field }) => (
+                    <PatternFormat
+                      id="admin-cpf"
+                      inputMode="numeric"
+                      value={field.value || ""}
+                      onValueChange={(values) => {
+                        field.onChange(values.value);
+                      }}
+                      placeholder="000.000.000-00"
+                      format="###.###.###-##"
+                      onBlur={field.onBlur}
+                    />
+                  )}
+                />
+                {errors.admin?.cpf && (
+                  <span className={styles.error}>
+                    {errors.admin.cpf.message}
                   </span>
                 )}
               </div>

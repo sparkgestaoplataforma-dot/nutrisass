@@ -1,16 +1,15 @@
 import { Request, Response } from "express";
 import { redisSet, redisLPush } from "@/shared/providers/redis";
 import { getIO } from "@/shared/providers/socket";
-import { listarNotificacoesUsuario, limparNotificacoesUsuario as limparService, marcarTodasComoLidas as marcarTodasService } from "./notificacoes.service.js";
+import { caixaNotificacoes, listarNotificacoesUsuario, limparNotificacoesUsuario as limparService, marcarTodasComoLidas as marcarTodasService } from "./notificacoes.service.js";
+import { getClinicaId, getUsuarioId } from "@/shared/middlewares/auth";
 import type { Notificacao } from "@nutricao/shared";
 import { SOCKET_EVENTS } from "@nutricao/shared";
 
 export async function getNotificacoesUsuario(req: Request, res: Response) {
-    const userId = req.user?.userId;
-    if (!userId) {
-        throw new Error("Usuário não autenticado");
-    }
-    const notificacoes = await listarNotificacoesUsuario(userId);
+    const userId = getUsuarioId(req);
+    const clinicaId = getClinicaId(req);
+    const notificacoes = await listarNotificacoesUsuario(userId, clinicaId);
     return res.json({
         success: true,
         data: notificacoes
@@ -19,6 +18,7 @@ export async function getNotificacoesUsuario(req: Request, res: Response) {
 
 export async function enviarNotificacaoIndividual(
     notificacaoId: string,
+    clinicaId: string,
     userId: string,
     nutricionistaId: string,
     data: Notificacao
@@ -26,17 +26,14 @@ export async function enviarNotificacaoIndividual(
     // 1. Persistência da notificação global (com TTL)
     await redisSet(`notificacao:${notificacaoId}`, JSON.stringify(data), 'EX', 2592000);
 
-    // 2. Persistir na lista de notificações APENAS do nutricionista alvo
-    await redisLPush(`usuario:${nutricionistaId}:notificacoes`, notificacaoId);
+    // 2. Persistir na caixa do nutricionista alvo NESTA clínica
+    await redisLPush(`${caixaNotificacoes(nutricionistaId, clinicaId)}:notificacoes`, notificacaoId);
 
-    // 3. Emitir evento realtime via Socket.io
-    if (userId === nutricionistaId) {
-        // Se o usuário for o próprio nutricionista, envia apenas para ele
-        getIO().to(`usuario:${nutricionistaId}`).emit(SOCKET_EVENTS.AGENDA_NOVO, data);
-    } else {
-        // Se for outra pessoa criando, envia o popup para quem criou (userId) e para o nutricionista (nutricionistaId)
-        getIO().to(`usuario:${userId}`).emit(SOCKET_EVENTS.AGENDA_NOVO, data);
-        getIO().to(`usuario:${nutricionistaId}`).emit(SOCKET_EVENTS.AGENDA_NOVO, data);
+    // 3. Emitir evento realtime somente para as sessões abertas nesta clínica
+    getIO().to(caixaNotificacoes(nutricionistaId, clinicaId)).emit(SOCKET_EVENTS.AGENDA_NOVO, data);
+    if (userId !== nutricionistaId) {
+        // Quem criou também recebe o popup
+        getIO().to(caixaNotificacoes(userId, clinicaId)).emit(SOCKET_EVENTS.AGENDA_NOVO, data);
     }
 }
 
@@ -54,14 +51,12 @@ export async function enviarNotificacaoClinica(
 }
 
 export async function limparNotificacoes(req: Request, res: Response) {
-    const userId = req.user?.userId;
-    if (!userId) {
-        throw new Error("Usuário não autenticado");
-    }
+    const userId = getUsuarioId(req);
+    const clinicaId = getClinicaId(req);
 
-    await limparService(userId);
+    await limparService(userId, clinicaId);
 
-    getIO().to(`usuario:${userId}`).emit(SOCKET_EVENTS.NOTIFICACOES_LIMPAR);
+    getIO().to(caixaNotificacoes(userId, clinicaId)).emit(SOCKET_EVENTS.NOTIFICACOES_LIMPAR);
 
     return res.json({
         success: true,
@@ -72,14 +67,11 @@ export async function limparNotificacoes(req: Request, res: Response) {
 import { redisSAdd } from "@/shared/providers/redis.js";
 
 export async function marcarNotificacaoComoLida(req: Request, res: Response) {
-    const userId = req.user?.userId;
+    const userId = getUsuarioId(req);
+    const clinicaId = getClinicaId(req);
     const id = req.params.id;
 
-    if (!userId) {
-        throw new Error("Usuário não autenticado");
-    }
-
-    await redisSAdd(`usuario:${userId}:notificacoes:lidas`, String(id));
+    await redisSAdd(`${caixaNotificacoes(userId, clinicaId)}:notificacoes:lidas`, String(id));
 
     return res.json({
         success: true,
@@ -88,14 +80,11 @@ export async function marcarNotificacaoComoLida(req: Request, res: Response) {
 }
 
 export async function excluirNotificacaoUsuario(req: Request, res: Response) {
-    const userId = req.user?.userId;
+    const userId = getUsuarioId(req);
+    const clinicaId = getClinicaId(req);
     const id = req.params.id;
 
-    if (!userId) {
-        throw new Error("Usuário não autenticado");
-    }
-
-    await redisSAdd(`usuario:${userId}:notificacoes:removidas`, String(id));
+    await redisSAdd(`${caixaNotificacoes(userId, clinicaId)}:notificacoes:removidas`, String(id));
 
     return res.json({
         success: true,
@@ -104,13 +93,10 @@ export async function excluirNotificacaoUsuario(req: Request, res: Response) {
 }
 
 export async function marcarTodasComoLidas(req: Request, res: Response) {
-    const userId = req.user?.userId;
+    const userId = getUsuarioId(req);
+    const clinicaId = getClinicaId(req);
 
-    if (!userId) {
-        throw new Error("Usuário não autenticado");
-    }
-
-    await marcarTodasService(userId);
+    await marcarTodasService(userId, clinicaId);
 
     return res.json({
         success: true,

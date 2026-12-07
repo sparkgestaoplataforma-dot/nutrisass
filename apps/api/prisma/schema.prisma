@@ -18,9 +18,36 @@ enum Perfil {
   SECRETARIA
 }
 
+/// ATIVO: vínculo em uso. INATIVO: vínculo encerrado (identidade e histórico preservados).
+enum StatusVinculo {
+  ATIVO
+  INATIVO
+}
+
 enum Sexo {
   MASCULINO
   FEMININO
+}
+
+/// Finalidade de um `Termo` global. Novos tipos (termos de clínica, de usuário ou
+/// com mais de uma parte) entram aqui sem alterar a estrutura das assinaturas.
+enum TipoTermo {
+  COMPARTILHAMENTO_DE_DADOS_PACIENTE
+}
+
+/// Situação de uma `AssinaturaTermo`. Coerência com as datas garantida por CHECK
+/// constraint (`assinaturas_termos_status_datas_chk`):
+/// - PENDENTE: nenhuma decisão, token ainda não utilizado;
+/// - ACEITO / RECUSADO: decisão registrada (`aceitoEm`/`recusadoEm`) e token utilizado;
+/// - REVOGADO: `revogadoEm` preenchido. Com `aceitoEm` = aceite revogado pelo
+///   signatário; sem `aceitoEm` = solicitação pendente cancelada pela solicitante;
+/// - EXPIRADO: solicitação pendente cujo prazo venceu sem decisão.
+enum StatusAssinaturaTermo {
+  PENDENTE
+  ACEITO
+  RECUSADO
+  REVOGADO
+  EXPIRADO
 }
 
 enum TipoAgendamento {
@@ -49,77 +76,131 @@ enum ObjetivoPlano {
 }
 
 model Clinica {
-  id                    String           @id @default(uuid())
-  nome                  String
-  cnpj                  String?          @unique
-  telefone              String?
-  email                 String?
-  endereco              String?
-  logomarca             String?
-  tipo                  TipoClinica      @default(CLINICA)
-  ativa                 Boolean          @default(true)
-  criadoEm              DateTime         @default(now()) @map("criado_em")
-  atualizadoEm          DateTime         @updatedAt @map("atualizado_em")
-  usuarios              Usuario[]
-  pacientes             Paciente[]
+  id           String      @id @default(uuid())
+  nome         String
+  cnpj         String?     @unique
+  telefone     String?
+  email        String?
+  endereco     String?
+  logomarca    String?
+  tipo         TipoClinica @default(CLINICA)
+  ativa        Boolean     @default(true)
+  criadoEm     DateTime    @default(now()) @map("criado_em")
+  atualizadoEm DateTime    @updatedAt @map("atualizado_em")
+
+  vinculosUsuarios      ClinicaUsuario[]
+  vinculosPacientes     ClinicaPaciente[]
   convenios             Convenio[]
   agendamentos          Agendamento[]
+  evolucoesClinicas     EvolucaoClinica[]
+  medidas               Medida[]
+  solicitacoesExames    SolicitacaoExame[]
   questionarios         Questionario[]
   examesBase            ExameBase[]
   avaliacoes            Avaliacao[]
   planosAlimentares     PlanoAlimentar[]
   alimentosCustomizados Alimento[]
+  assinaturasTermos     AssinaturaTermo[]  @relation("assinaturaClinicaSignataria")
+  solicitacoesTermos    AssinaturaTermo[]  @relation("assinaturaClinicaSolicitante")
 
   @@map("clinicas")
 }
 
+/// Identidade global do profissional. Não pertence a nenhuma clínica
+/// diretamente — a participação em cada clínica (incluindo perfil e
+/// status) é representada por `ClinicaUsuario`.
 model Usuario {
-  id                  String           @id @default(uuid())
-  clinicaId           String           @map("clinica_id")
-  clinica             Clinica          @relation(fields: [clinicaId], references: [id])
-  nome                String
-  email               String           @unique
-  senha               String
-  perfil              Perfil
-  crn                 String?
-  criadoEm            DateTime         @default(now()) @map("criado_em")
-  atualizadoEm        DateTime         @updatedAt @map("atualizado_em")
-  agendamentosCriados Agendamento[]    @relation("emissor")
-  consultasAgendadas  Agendamento[]    @relation("nutricionista")
-  planosAlimentares   PlanoAlimentar[]
+  id           String   @id @default(uuid())
+  /// Obrigatório em todo cadastro novo de usuário; anulável no banco apenas para
+  /// preservar contas criadas antes da exigência (o login continua por e-mail).
+  /// Único entre usuários e independente de `Paciente.cpf`: a mesma pessoa pode ser
+  /// usuário e paciente com o mesmo CPF. Armazenado somente com dígitos.
+  cpf          String?  @unique
+  nome         String
+  email        String   @unique
+  senha        String
+  crn          String?
+  criadoEm     DateTime @default(now()) @map("criado_em")
+  atualizadoEm DateTime @updatedAt @map("atualizado_em")
 
-  @@index([clinicaId])
+  vinculos                      ClinicaUsuario[]
+  agendamentosCriados           Agendamento[]      @relation("emissor")
+  consultasAgendadas            Agendamento[]      @relation("nutricionista")
+  planosAlimentares             PlanoAlimentar[]
+  evolucoesRegistradas          EvolucaoClinica[]
+  medidasRegistradas            Medida[]
+  solicitacoesExamesRegistradas SolicitacaoExame[]
+  assinaturasTermos             AssinaturaTermo[]  @relation("assinaturaUsuarioSignatario")
+  solicitacoesTermos            AssinaturaTermo[]  @relation("assinaturaSolicitadaPor")
+
   @@map("usuarios")
 }
 
+/// Vínculo entre um `Usuario` (identidade global) e uma `Clinica`.
+/// `perfil` e `status` pertencem ao vínculo, não à identidade global —
+/// um mesmo usuário pode ter perfis diferentes em clínicas diferentes.
+model ClinicaUsuario {
+  id           String        @id @default(uuid())
+  clinicaId    String        @map("clinica_id")
+  clinica      Clinica       @relation(fields: [clinicaId], references: [id])
+  usuarioId    String        @map("usuario_id")
+  usuario      Usuario       @relation(fields: [usuarioId], references: [id])
+  perfil       Perfil
+  status       StatusVinculo @default(ATIVO)
+  criadoEm     DateTime      @default(now()) @map("criado_em")
+  atualizadoEm DateTime      @updatedAt @map("atualizado_em")
+
+  @@unique([clinicaId, usuarioId])
+  @@index([clinicaId])
+  @@index([usuarioId])
+  @@map("clinica_usuario")
+}
+
+/// Identidade global do paciente. Não pertence a nenhuma clínica
+/// diretamente — a participação em cada clínica (ficha cadastral e convênio
+/// daquele contexto) é representada por `ClinicaPaciente`.
+///
+/// Dados GLOBAIS de identidade: `cpf`, `sexo` e `dataNascimento` (e o `email`
+/// de identidade, destino das solicitações de consentimento). Não são alterados
+/// pelas operações cadastrais comuns de uma clínica — apenas pela correção
+/// controlada de identidade (paciente sem vínculo com outra clínica).
+///
+/// Os demais campos cadastrais (nome, contato, endereço, documentos, carteira)
+/// são mantidos por compatibilidade e preenchidos na criação da identidade, mas
+/// NÃO são a fonte de verdade das operações de uma clínica: cada clínica usa a
+/// própria ficha em `ClinicaPaciente`.
+/// Os registros históricos (Agendamento, EvolucaoClinica, Medida,
+/// SolicitacaoExame, Avaliacao, PlanoAlimentar) continuam referenciando
+/// o paciente diretamente por `pacienteId`, preservando também o
+/// `clinicaId` em que cada registro aconteceu.
 model Paciente {
-  id                      String             @id @default(uuid())
-  clinicaId               String             @map("clinica_id")
-  clinica                 Clinica            @relation(fields: [clinicaId], references: [id])
-  nome                    String
-  email                   String?
-  telefone                String?
-  whatsapp                String?
-  sexo                    Sexo?
-  dataNascimento          DateTime?          @map("data_nascimento")
-  identidade              String?
-  ufIdentidade            String?            @map("uf_identidade")
-  orgaoExpedidor          String?            @map("orgao_expedidor")
-  cpf                     String?
-  endereco                String?
-  bairro                  String?
-  municipio               String?
-  uf                      String?
-  cep                     String?
-  profissao               String?
-  escolaridade            String?
-  nomeMae                 String?            @map("nome_mae")
-  convenioId              String?            @map("convenio_id")
-  convenio                Convenio?          @relation(fields: [convenioId], references: [id])
-  numeroCarteira          String?            @map("numero_carteira")
-  validadeCarteira        DateTime?          @map("validade_carteira")
-  criadoEm                DateTime           @default(now()) @map("criado_em")
-  atualizadoEm            DateTime           @updatedAt @map("atualizado_em")
+  id               String    @id @default(uuid())
+  nome             String
+  email            String?
+  telefone         String?
+  whatsapp         String?
+  sexo             Sexo?
+  dataNascimento   DateTime? @map("data_nascimento")
+  identidade       String?
+  ufIdentidade     String?   @map("uf_identidade")
+  orgaoExpedidor   String?   @map("orgao_expedidor")
+  /// Único entre pacientes quando preenchido (identidade global) e independente de
+  /// `Usuario.cpf`. Armazenado somente com dígitos.
+  cpf              String?   @unique
+  endereco         String?
+  bairro           String?
+  municipio        String?
+  uf               String?
+  cep              String?
+  profissao        String?
+  escolaridade     String?
+  nomeMae          String?   @map("nome_mae")
+  numeroCarteira   String?   @map("numero_carteira")
+  validadeCarteira DateTime? @map("validade_carteira")
+  criadoEm         DateTime  @default(now()) @map("criado_em")
+  atualizadoEm     DateTime  @updatedAt @map("atualizado_em")
+
+  vinculos                ClinicaPaciente[]
   agendamentos            Agendamento[]
   evolucoes               EvolucaoClinica[]
   medidas                 Medida[]
@@ -127,25 +208,73 @@ model Paciente {
   avaliacoesQuestionarios Avaliacao[]
   respostasQuestionarios  Resposta[]
   planosAlimentares       PlanoAlimentar[]
+  assinaturasTermos       AssinaturaTermo[]
 
-  @@index([clinicaId])
   @@map("pacientes")
 }
 
 model Convenio {
-  id           String        @id @default(uuid())
-  clinicaId    String        @map("clinica_id")
-  clinica      Clinica       @relation(fields: [clinicaId], references: [id])
+  id           String   @id @default(uuid())
+  clinicaId    String   @map("clinica_id")
+  clinica      Clinica  @relation(fields: [clinicaId], references: [id])
   nome         String
-  registroANS  String?       @map("registro_ans")
+  registroANS  String?  @map("registro_ans")
   logomarca    String?
-  criadoEm     DateTime      @default(now()) @map("criado_em")
-  atualizadoEm DateTime      @updatedAt @map("atualizado_em")
-  pacientes    Paciente[]
-  agendamentos Agendamento[]
+  /// Exclusão pela clínica apenas oculta o registro (SAASN-184): o histórico que o referencia é preservado.
+  ativo        Boolean  @default(true)
+  criadoEm     DateTime @default(now()) @map("criado_em")
+  atualizadoEm DateTime @updatedAt @map("atualizado_em")
+
+  vinculosPacientes ClinicaPaciente[]
+  agendamentos      Agendamento[]
 
   @@index([clinicaId])
   @@map("convenios")
+}
+
+/// Vínculo entre um `Paciente` (identidade global) e uma `Clinica`, com a ficha
+/// cadastral que AQUELA clínica mantém do paciente. Cada clínica edita somente a
+/// própria ficha: não há sincronização entre fichas de clínicas diferentes nem com
+/// `Paciente`. `convenioId` também pertence ao contexto da clínica.
+///
+/// Criar o vínculo NÃO concede acesso ao histórico registrado em outras clínicas:
+/// isso depende de um aceite vigente do termo de compartilhamento (`AssinaturaTermo`).
+model ClinicaPaciente {
+  id               String        @id @default(uuid())
+  clinicaId        String        @map("clinica_id")
+  clinica          Clinica       @relation(fields: [clinicaId], references: [id])
+  pacienteId       String        @map("paciente_id")
+  paciente         Paciente      @relation(fields: [pacienteId], references: [id])
+  convenioId       String?       @map("convenio_id")
+  convenio         Convenio?     @relation(fields: [convenioId], references: [id], onDelete: Restrict)
+  nome             String
+  email            String?
+  telefone         String?
+  whatsapp         String?
+  identidade       String?
+  ufIdentidade     String?       @map("uf_identidade")
+  orgaoExpedidor   String?       @map("orgao_expedidor")
+  endereco         String?
+  bairro           String?
+  municipio        String?
+  uf               String?
+  cep              String?
+  profissao        String?
+  escolaridade     String?
+  nomeMae          String?       @map("nome_mae")
+  numeroCarteira   String?       @map("numero_carteira")
+  validadeCarteira DateTime?     @map("validade_carteira")
+  /// ATIVO: paciente em atendimento. INATIVO: vínculo encerrado — a clínica ainda lê o
+  /// próprio histórico, mas não cria nem altera registros.
+  status           StatusVinculo @default(ATIVO)
+  criadoEm         DateTime      @default(now()) @map("criado_em")
+  atualizadoEm     DateTime      @updatedAt @map("atualizado_em")
+
+  @@unique([clinicaId, pacienteId])
+  @@index([clinicaId])
+  @@index([pacienteId])
+  @@index([convenioId])
+  @@map("clinica_paciente")
 }
 
 model Agendamento {
@@ -162,7 +291,7 @@ model Agendamento {
   nutricionista   Usuario @relation("nutricionista", fields: [nutricionistaId], references: [id])
 
   convenioId String?   @map("convenio_id")
-  convenio   Convenio? @relation(fields: [convenioId], references: [id])
+  convenio   Convenio? @relation(fields: [convenioId], references: [id], onDelete: Restrict)
 
   dataHora     DateTime          @map("data_hora")
   tipo         TipoAgendamento
@@ -177,13 +306,24 @@ model Agendamento {
   @@index([pacienteId])
   @@index([criadoPorUsuarioId])
   @@index([nutricionistaId])
+  /// Agenda da clínica por período e checagem de conflito por profissional (SAASN-190).
+  @@index([clinicaId, dataHora])
+  @@index([clinicaId, nutricionistaId, dataHora])
   @@map("agendamentos")
 }
 
+/// Registro clínico histórico: preserva `pacienteId` (identidade global)
+/// e `clinicaId` (contexto em que a evolução foi registrada) de forma
+/// direta e independente das tabelas de vínculo.
 model EvolucaoClinica {
   id                   String   @id @default(uuid())
+  clinicaId            String   @map("clinica_id")
+  clinica              Clinica  @relation(fields: [clinicaId], references: [id])
   pacienteId           String   @map("paciente_id")
   paciente             Paciente @relation(fields: [pacienteId], references: [id])
+  /// Profissional que registrou (identidade global). Nulo em registros anteriores a este campo.
+  usuarioId            String?  @map("usuario_id")
+  usuario              Usuario? @relation(fields: [usuarioId], references: [id])
   estadoClinico        String?  @map("estado_clinico")
   aparelhoDigestivo    String?  @map("aparelho_digestivo")
   antecedentesMorbidos String?  @map("antecedentes_morbidos")
@@ -191,22 +331,32 @@ model EvolucaoClinica {
   outros               String?
   criadoEm             DateTime @default(now()) @map("criado_em")
 
+  @@index([clinicaId])
   @@index([pacienteId])
+  @@index([usuarioId])
   @@map("evolucoes_clinicas")
 }
 
+/// Registro clínico histórico: preserva `pacienteId` (identidade global)
+/// e `clinicaId` (contexto em que a medida foi registrada) de forma
+/// direta e independente das tabelas de vínculo.
 model Medida {
-  id            String   @id @default(uuid())
-  pacienteId    String   @map("paciente_id")
-  paciente      Paciente @relation(fields: [pacienteId], references: [id])
-  data          DateTime
-  peso          Float?
-  altura        Float?
-  cintura       Float?
-  abdomen       Float?
-  quadril       Float?
-  bracoDireito  Float?   @map("braco_direito")
-  bracoEsquerdo Float?   @map("braco_esquerdo")
+  id                  String   @id @default(uuid())
+  clinicaId           String   @map("clinica_id")
+  clinica             Clinica  @relation(fields: [clinicaId], references: [id])
+  pacienteId          String   @map("paciente_id")
+  paciente            Paciente @relation(fields: [pacienteId], references: [id])
+  /// Profissional que registrou (identidade global). Nulo em registros anteriores a este campo.
+  usuarioId           String?  @map("usuario_id")
+  usuario             Usuario? @relation(fields: [usuarioId], references: [id])
+  data                DateTime
+  peso                Float?
+  altura              Float?
+  cintura             Float?
+  abdomen             Float?
+  quadril             Float?
+  bracoDireito        Float?   @map("braco_direito")
+  bracoEsquerdo       Float?   @map("braco_esquerdo")
   coxaDireita         Float?   @map("coxa_direita")
   coxaEsquerda        Float?   @map("coxa_esquerda")
   culote              Float?
@@ -229,7 +379,9 @@ model Medida {
   observacoes         String?
   criadoEm            DateTime @default(now()) @map("criado_em")
 
+  @@index([clinicaId])
   @@index([pacienteId])
+  @@index([usuarioId])
   @@map("medidas")
 }
 
@@ -348,6 +500,8 @@ model ExameBase {
   valorMaximo Float?                 @map("valor_maximo")
   unidade     String?
   isBase      Boolean                @default(false) @map("is_base")
+  /// Exclusão pela clínica apenas oculta o registro (SAASN-184): o histórico que o referencia é preservado.
+  ativo       Boolean                @default(true)
   criadoEm    DateTime               @default(now()) @map("criado_em")
   itens       SolicitacaoExameItem[]
 
@@ -356,14 +510,24 @@ model ExameBase {
   @@map("exames_base")
 }
 
+/// Registro clínico histórico: preserva `pacienteId` (identidade global)
+/// e `clinicaId` (contexto em que a solicitação foi feita) de forma
+/// direta e independente das tabelas de vínculo.
 model SolicitacaoExame {
   id             String                 @id @default(uuid())
+  clinicaId      String                 @map("clinica_id")
+  clinica        Clinica                @relation(fields: [clinicaId], references: [id])
   pacienteId     String                 @map("paciente_id")
   paciente       Paciente               @relation(fields: [pacienteId], references: [id])
+  /// Profissional que registrou (identidade global). Nulo em registros anteriores a este campo.
+  usuarioId      String?                @map("usuario_id")
+  usuario        Usuario?               @relation(fields: [usuarioId], references: [id])
   dataSolicitada DateTime               @default(now()) @map("data_solicitada")
   itens          SolicitacaoExameItem[]
 
+  @@index([clinicaId])
   @@index([pacienteId])
+  @@index([usuarioId])
   @@map("solicitacoes_exames")
 }
 
@@ -372,10 +536,12 @@ model SolicitacaoExameItem {
   solicitacaoId String           @map("solicitacao_id")
   solicitacao   SolicitacaoExame @relation(fields: [solicitacaoId], references: [id], onDelete: Cascade)
   exameBaseId   String           @map("exame_base_id")
-  exameBase     ExameBase        @relation(fields: [exameBaseId], references: [id])
+  exameBase     ExameBase        @relation(fields: [exameBaseId], references: [id], onDelete: Restrict)
   dataResultado DateTime?        @map("data_resultado")
   resultado     String?
 
+  @@index([solicitacaoId])
+  @@index([exameBaseId])
   @@map("solicitacoes_exames_itens")
 }
 
@@ -444,9 +610,9 @@ model PlanoAlimento {
   opcaoRefeicaoId String             @map("opcao_refeicao_id")
   opcaoRefeicao   PlanoOpcaoRefeicao @relation(fields: [opcaoRefeicaoId], references: [id], onDelete: Cascade)
   alimentoId      String?            @map("alimento_id")
-  alimentoRel     Alimento?          @relation(fields: [alimentoId], references: [id])
+  alimentoRel     Alimento?          @relation(fields: [alimentoId], references: [id], onDelete: Restrict)
   medidaCaseiraId String?            @map("medida_caseira_id")
-  medidaCaseira   MedidaCaseira?     @relation(fields: [medidaCaseiraId], references: [id])
+  medidaCaseira   MedidaCaseira?     @relation(fields: [medidaCaseiraId], references: [id], onDelete: Restrict)
   alimento        String
   quantidade      Float
   unidade         String
@@ -476,6 +642,8 @@ model Alimento {
   carboidratos    Float?
   gorduras        Float?
   fibra           Float?
+  /// Exclusão pela clínica apenas oculta o registro (SAASN-184): o histórico que o referencia é preservado.
+  ativo           Boolean         @default(true)
   criadoEm        DateTime        @default(now()) @map("criado_em")
   atualizadoEm    DateTime        @updatedAt @map("atualizado_em")
   medidasCaseiras MedidaCaseira[]
@@ -491,9 +659,87 @@ model MedidaCaseira {
   alimento           Alimento        @relation(fields: [alimentoId], references: [id], onDelete: Cascade)
   nome               String
   quantidadeEmGramas Float           @map("quantidade_em_gramas")
+  /// Medida removida na edição do alimento fica oculta, nunca apagada: planos antigos a referenciam (SAASN-184).
+  ativo              Boolean         @default(true)
   criadoEm           DateTime        @default(now()) @map("criado_em")
   planosAlimentos    PlanoAlimento[]
 
   @@index([alimentoId])
   @@map("medidas_caseiras")
+}
+
+/// Documento global versionado (termo, política, contrato). Cada versão é uma linha
+/// própria e não deve ser alterada depois de publicada; apenas uma versão ATIVA por
+/// tipo (índice único parcial `termos_tipo_ativo_key`).
+model Termo {
+  id           String            @id @default(uuid())
+  tipo         TipoTermo
+  titulo       String
+  descricao    String?
+  conteudo     String
+  versao       Int
+  ativo        Boolean           @default(true)
+  criadoEm     DateTime          @default(now()) @map("criado_em")
+  atualizadoEm DateTime          @updatedAt @map("atualizado_em")
+  assinaturas  AssinaturaTermo[]
+
+  @@unique([tipo, versao])
+  @@index([tipo, ativo])
+  @@map("termos")
+}
+
+/// Solicitação de assinatura de um `Termo` e a decisão do signatário.
+///
+/// - Signatário (destinatário): `pacienteId`, `clinicaId` e/ou `usuarioId` — ao menos
+///   um (CHECK `assinaturas_termos_destinatario_chk`); a combinação válida para cada
+///   `TipoTermo` é validada no domínio (`consentimentos.service.ts`).
+/// - `clinicaSolicitanteId`: clínica que pediu a assinatura. No termo de
+///   compartilhamento, o aceite autoriza ESTA clínica a consultar todo o histórico
+///   clínico do paciente (de qualquer clínica de origem) enquanto não for revogado.
+/// - Tokens: somente o hash SHA-256 é armazenado. `tokenHash` (link de decisão) vale
+///   até `expiraEm`, uma única vez; `tokenRevogacaoHash` (link de revogação) é criado
+///   no aceite e também é de uso único.
+/// - `versaoTermo` e `conteudoTermo` preservam o texto exato apresentado.
+/// - Uma única solicitação PENDENTE por (termo, paciente, clínica solicitante)
+///   (índice único parcial `assinaturas_termos_pendente_key`).
+model AssinaturaTermo {
+  id                     String                @id @default(uuid())
+  termoId                String                @map("termo_id")
+  termo                  Termo                 @relation(fields: [termoId], references: [id])
+  pacienteId             String?               @map("paciente_id")
+  paciente               Paciente?             @relation(fields: [pacienteId], references: [id])
+  clinicaId              String?               @map("clinica_id")
+  clinica                Clinica?              @relation("assinaturaClinicaSignataria", fields: [clinicaId], references: [id])
+  usuarioId              String?               @map("usuario_id")
+  usuario                Usuario?              @relation("assinaturaUsuarioSignatario", fields: [usuarioId], references: [id])
+  clinicaSolicitanteId   String?               @map("clinica_solicitante_id")
+  clinicaSolicitante     Clinica?              @relation("assinaturaClinicaSolicitante", fields: [clinicaSolicitanteId], references: [id])
+  /// Profissional que solicitou (auditoria).
+  solicitadoPorUsuarioId String?               @map("solicitado_por_usuario_id")
+  solicitadoPor          Usuario?              @relation("assinaturaSolicitadaPor", fields: [solicitadoPorUsuarioId], references: [id])
+  tokenHash              String                @unique @map("token_hash")
+  expiraEm               DateTime              @map("expira_em")
+  utilizadoEm            DateTime?             @map("utilizado_em")
+  tokenRevogacaoHash     String?               @unique @map("token_revogacao_hash")
+  revogadoEm             DateTime?             @map("revogado_em")
+  status                 StatusAssinaturaTermo @default(PENDENTE)
+  aceitoEm               DateTime?             @map("aceito_em")
+  recusadoEm             DateTime?             @map("recusado_em")
+  versaoTermo            Int                   @map("versao_termo")
+  conteudoTermo          String                @map("conteudo_termo")
+  /// Verificações de identidade malsucedidas no link atual (proteção contra força bruta).
+  tentativasFalhas       Int                   @default(0) @map("tentativas_falhas")
+  /// Origem da decisão do paciente — aceite ou recusa (auditoria).
+  ipDecisao              String?               @map("ip_decisao")
+  userAgentDecisao       String?               @map("user_agent_decisao")
+  criadoEm               DateTime              @default(now()) @map("criado_em")
+  atualizadoEm           DateTime              @updatedAt @map("atualizado_em")
+
+  @@index([pacienteId, clinicaSolicitanteId, status])
+  @@index([termoId])
+  @@index([clinicaId])
+  @@index([usuarioId])
+  @@index([clinicaSolicitanteId])
+  @@index([solicitadoPorUsuarioId])
+  @@map("assinaturas_termos")
 }

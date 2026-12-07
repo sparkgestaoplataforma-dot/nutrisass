@@ -11,6 +11,11 @@ export const createEvolucaoSchema = z.object({
 
 export type CreateEvolucaoInput = z.infer<typeof createEvolucaoSchema>;
 
+/** Edição de evolução: o paciente e a clínica do registro nunca são alterados pelo cliente. */
+export const updateEvolucaoSchema = createEvolucaoSchema.omit({ pacienteId: true }).partial();
+
+export type UpdateEvolucaoInput = z.infer<typeof updateEvolucaoSchema>;
+
 const positiveOptional = (label: string, max = 500) =>
   z
     .number({ invalid_type_error: `${label} deve ser um número válido` })
@@ -93,3 +98,14 @@ export const updateMedidaSchema = createMedidaSchema
   .partial();
 
 export type UpdateMedidaInput = z.infer<typeof updateMedidaSchema>;
+
+/**
+ * Query opcional das leituras de UM registro histórico por id. Informar o paciente
+ * permite ler registros dele originados em outras clínicas, se ele consentiu o
+ * compartilhamento (o vínculo e o consentimento são validados no servidor).
+ */
+export const leituraHistoricoQuerySchema = z.object({
+  pacienteId: z.string().uuid("ID do paciente inválido").optional(),
+});
+
+export type LeituraHistoricoQuery = z.infer<typeof leituraHistoricoQuerySchema>;
