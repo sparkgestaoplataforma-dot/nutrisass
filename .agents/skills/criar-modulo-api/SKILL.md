@@ -23,7 +23,7 @@ Responda explicitamente para o endpoint:
    - Manipula dados clínicos? → `clinicalGuard` (`ADMIN` e `NUTRICIONISTA`; `SECRETARIA` recebe `403`).
    - Manipula gestão administrativa (`usuarios`, `clinica`, `assinaturas`, escrita em `convenios`)? → `roleGuard('ADMIN')`.
    - Manipula catálogos clínicos (`alimentos`, `exames`, `questionarios`/`modulos` escrita)? → `roleGuard('ADMIN', 'NUTRICIONISTA')`.
-   - É rota de Super Admin (`/api/backoffice/*`)? → `superAdminMiddleware` + `BackofficeAuditLog` + zero retorno de prontuários nominais (LGPD).
+   - É rota do Operador da Plataforma (`/api/backoffice/*`)? → `operadorMiddleware` + `BackofficeAuditLog` + zero retorno de prontuários nominais (LGPD).
 2. **Chaves Estrangeiras (FKs) do Payload**:
    - Liste todos os IDs recebidos em `req.body` (`pacienteId`, `nutricionistaId`, `convenioId`, `alimentoId`, `medidaCaseiraId`, `perguntaId`, `exameBaseId`) que precisarão de `findFirst` comprovando pertença à `clinicaId` (ou `clinicaId: null` para TACO global).
 3. **Limites do Plano (`.agents/rules/05-saas-planos-e-backoffice.md`)**:

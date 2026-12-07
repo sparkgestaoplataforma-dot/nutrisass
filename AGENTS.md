@@ -73,7 +73,7 @@ Cada módulo em `apps/api/src/modules/<modulo>/` deve respeitar estritamente a s
 4. **Motor de Planos (*Entitlements*) e Isolamento do `/backoffice`**:
    - Proibido checar nomes de planos (`if (plano === 'PRO')`); utilize `featureGuard` nas rotas, `assertQuota` em `$transaction` nos services e `useEntitlements()` no frontend (ver `.agents/rules/05-saas-planos-e-backoffice.md`).
    - Cotas de assentos contam **vínculos `ClinicaUsuario` ATIVOS da clínica** (nunca usuários globais).
-   - O Super Admin (`/api/backoffice/*`) usa tabela `SuperAdmin` e JWT dedicados, com `BackofficeAuditLog` e zero exposição de prontuários nominais (LGPD/CFN).
+   - O Operador da Plataforma (dono/equipe do SaaS, antigo "Super Admin"; `/api/backoffice/*`) usa tabela `OperadorPlataforma` e JWT dedicados, com `BackofficeAuditLog` e zero exposição de prontuários nominais (LGPD/CFN).
 5. **Datas sem Deslocamento de Fuso Horário**:
    - Datas puras (como `dataNascimento`, `data` da medida ou `dataResultado` de exame) devem ser formatadas com `{ timeZone: 'UTC' }` ou ISO `YYYY-MM-DD` para evitar recuo de 1 dia no fuso `America/Sao_Paulo` (`-03:00`).
 
@@ -123,4 +123,5 @@ Todo desenvolvimento de feature ou correção de bug segue o ciclo **Red → Gre
   - `.agents/skills/padronizar-modulo/SKILL.md`
   - `.agents/skills/pre-pr-check/SKILL.md`
   - `.agents/skills/gerar-descricao-pr/SKILL.md`
+  - `.agents/skills/sincronizar-plano/SKILL.md` (Audita se o plano e o backlog ficaram para trás em relação às regras, aos PRs, ao código e ao board)
 

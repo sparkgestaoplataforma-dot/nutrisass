@@ -29,7 +29,7 @@ Execute todos os passos abaixo antes de concluir uma entrega ou abrir um Pull Re
 4. **Revisão das rotas alteradas na branch**:
    Inspecione `git diff origin/develop...HEAD -- "apps/api/src/modules/"`:
    - Toda rota `POST`, `PUT` ou `PATCH` com payload possui `validate(schema)`?
-   - Possui o guard adequado (`clinicalGuard`, `roleGuard`, `featureGuard` ou `superAdminMiddleware`)?
+   - Possui o guard adequado (`clinicalGuard`, `roleGuard`, `featureGuard` ou `operadorMiddleware`)?
    - Todas as FKs recebidas no `body` validam pertença à `clinicaId` no Service?
    - Se tocou em `/api/backoffice/*`, garante que nenhum dado clínico nominal de paciente é retornado (LGPD)?
    - Rota pública nova (sem `authMiddleware`) tem rate limiter próprio (regra 02, item 4.4)?
