@@ -51,8 +51,9 @@
      - `/api/exames/paciente/*`, `/api/exames/resultado` e `DELETE /api/exames/:id`
      - Em `GET /api/pacientes/:id`, `GET /api/agendamentos`, `GET /api/relatorios` e `GET /api/dashboard`, **jamais** inclua relações clínicas (`evolucoes`, `medidas`, `planosAlimentares`, `avaliacoesQuestionarios`) para `SECRETARIA`.
   2. **Gestão de Usuários (`roleGuard('ADMIN', 'SECRETARIA')` para criar/editar; `roleGuard('ADMIN')` para excluir)**:
-     - `SECRETARIA` **pode** criar e editar usuários da clínica (vínculos `ClinicaUsuario`).
-     - `SECRETARIA` **nunca** pode: conceder o perfil `ADMIN`, editar/alterar um usuário `ADMIN`, alterar o próprio perfil/vínculo (anti-autopromoção) nem excluir usuários. Violação → `403`.
+     - `SECRETARIA` **só** cria e edita usuários `SECRETARIA` da clínica (vínculos `ClinicaUsuario`) — SAASN-175. Conceder um perfil clínico ou mexer na conta (senha, e-mail) de um clínico daria a ela acesso a prontuário, reservado pela LGPD/CFN a profissionais de saúde.
+     - `SECRETARIA` **nunca** pode: conceder perfil clínico (`ADMIN` ou `NUTRICIONISTA`), editar qualquer dado de um usuário `ADMIN`/`NUTRICIONISTA`, alterar o próprio perfil/vínculo (anti-autopromoção) nem excluir usuários. Violação → `403`. Perfis novos são negados à `SECRETARIA` por padrão.
+     - **Ninguém** rebaixa o último `ADMIN` ATIVO da clínica → `400` (checagem na transação da edição, com a linha da clínica bloqueada `FOR UPDATE`).
      - **Ninguém** (nem outro `ADMIN`) pode inativar, excluir ou rebaixar o proprietário da clínica (`Clinica.proprietarioUsuarioId`, ver regra 05) → `403`.
      - Essas travas vivem no Service (`garantirPermissaoSobrePerfil` em `usuarios.service.ts`), não apenas na rota.
   3. **Gestão Administrativa e Financeira (`roleGuard('ADMIN')` obrigatório)**:

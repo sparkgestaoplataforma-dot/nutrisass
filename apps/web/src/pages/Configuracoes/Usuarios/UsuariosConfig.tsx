@@ -12,6 +12,8 @@ import {
 } from '@/services/usuario';
 import { mensagemErroApi } from '@/services/api';
 import { cpfSchema, type CreateUsuarioInput } from '@nutricao/shared';
+import { useAuthStore } from '@/stores/authStore';
+import { perfisConcedidosPor, podeEditarUsuario, podeExcluirUsuario } from './permissoesUsuarios';
 import styles from '../ConfigPage.module.scss';
 
 /** Valida o CPF com o mesmo contrato do backend (obrigatório, 11 dígitos e dígitos verificadores). */
@@ -30,6 +32,8 @@ export function UsuariosConfig() {
   const [formAberto, setFormAberto] = useState(false);
   const [editandoId, setEditandoId] = useState<string | null>(null);
   const queryClient = useQueryClient();
+  const perfilLogado = useAuthStore((s) => s.user?.perfil);
+  const perfisPermitidos = perfisConcedidosPor(perfilLogado);
 
   const { data: usuarios = [] } = useQuery({
     queryKey: ['usuarios-config'],
@@ -66,7 +70,14 @@ export function UsuariosConfig() {
     setFormAberto(false);
     setEditandoId(null);
     mutation.reset();
-    reset({ nome: '', email: '', cpf: '', senha: '', perfil: 'NUTRICIONISTA', crn: '' });
+    reset({
+      nome: '',
+      email: '',
+      cpf: '',
+      senha: '',
+      perfil: perfisPermitidos.includes('NUTRICIONISTA') ? 'NUTRICIONISTA' : perfisPermitidos[0],
+      crn: '',
+    });
   }
 
   function editar(user: any) {
@@ -125,9 +136,9 @@ export function UsuariosConfig() {
               <div className={styles.field}>
                 <label>Perfil</label>
                 <select {...register('perfil')}>
-                  <option value="ADMIN">Administrador</option>
-                  <option value="NUTRICIONISTA">Nutricionista</option>
-                  <option value="SECRETARIA">Secretária</option>
+                  {perfisPermitidos.map((perfil) => (
+                    <option key={perfil} value={perfil}>{perfilLabels[perfil].label}</option>
+                  ))}
                 </select>
               </div>
               <div className={styles.field}>
@@ -171,11 +182,15 @@ export function UsuariosConfig() {
                   </td>
                   <td data-label="Ações">
                     <div className={styles.actions}>
-                      <button className={styles.actionBtn} onClick={() => editar(u)}><HugeiconsIcon icon={PencilEdit01Icon} size={16} strokeWidth={2} /></button>
-                      <button className={`${styles.actionBtn} ${styles.danger}`}
-                        onClick={() => { if (confirm('Excluir usuário?')) excluirMutation.mutate(u.id); }}>
-                        <HugeiconsIcon icon={Delete02Icon} size={16} strokeWidth={2} />
-                      </button>
+                      {podeEditarUsuario(perfilLogado, u.perfil) && (
+                        <button className={styles.actionBtn} onClick={() => editar(u)}><HugeiconsIcon icon={PencilEdit01Icon} size={16} strokeWidth={2} /></button>
+                      )}
+                      {podeExcluirUsuario(perfilLogado) && (
+                        <button className={`${styles.actionBtn} ${styles.danger}`}
+                          onClick={() => { if (confirm('Excluir usuário?')) excluirMutation.mutate(u.id); }}>
+                          <HugeiconsIcon icon={Delete02Icon} size={16} strokeWidth={2} />
+                        </button>
+                      )}
                     </div>
                   </td>
                 </tr>
