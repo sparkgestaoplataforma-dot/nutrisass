@@ -304,6 +304,9 @@ model Agendamento {
   @@index([pacienteId])
   @@index([criadoPorUsuarioId])
   @@index([nutricionistaId])
+  /// Agenda da clínica por período e checagem de conflito por profissional (SAASN-190).
+  @@index([clinicaId, dataHora])
+  @@index([clinicaId, nutricionistaId, dataHora])
   @@map("agendamentos")
 }
 
@@ -533,6 +536,8 @@ model SolicitacaoExameItem {
   dataResultado DateTime?        @map("data_resultado")
   resultado     String?
 
+  @@index([solicitacaoId])
+  @@index([exameBaseId])
   @@map("solicitacoes_exames_itens")
 }
 
