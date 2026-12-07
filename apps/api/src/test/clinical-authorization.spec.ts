@@ -17,6 +17,7 @@ import { agendaRoutes } from "@/modules/agenda/infra/agenda.routes";
 import { relatoriosRoutes } from "@/modules/relatorios/infra/relatorios.routes";
 import { dashboardRoutes } from "@/modules/dashboard/infra/dashboard.routes";
 import { alimentosRoutes } from "@/modules/alimentos/infra/alimentos.routes";
+import { usuariosRoutes } from "@/modules/usuarios/infra/usuarios.routes";
 
 // Evita conexão real com o Redis. `sessoes` simula o refresh token VIGENTE de cada
 // sessão: o authMiddleware só aceita access tokens do contexto (`ctx`) registrado.
@@ -64,6 +65,7 @@ beforeAll(async () => {
   app.use("/api/relatorios", relatoriosRoutes);
   app.use("/api/dashboard", dashboardRoutes);
   app.use("/api/alimentos", alimentosRoutes);
+  app.use("/api/usuarios", usuariosRoutes);
   app.use(errorHandler);
 
   await new Promise<void>((resolve) => {
@@ -1652,5 +1654,88 @@ describe("alimentos da clínica: escrita restrita a perfis clínicos (SAASN-183)
     mockValue(db.alimento.findMany, []);
     const res = await call("GET", "/api/alimentos", tokenFor("SECRETARIA", "CLINICA"));
     expect(res.status).toBe(200);
+  });
+});
+
+/**
+ * Gestão de usuários (SAASN-175): SECRETARIA só cria e edita usuários SECRETARIA.
+ * Conceder perfil clínico, ou mexer na conta (senha, e-mail) de um clínico, daria a ela
+ * acesso a prontuário. O alvo é resolvido pelo vínculo simulado em `vinculosUsuarios`.
+ */
+describe("gestão de usuários: SECRETARIA só gerencia SECRETARIA (SAASN-175)", () => {
+  const ALVO_ID = "99999999-9999-4999-8999-999999999999";
+  const formulario = {
+    nome: "Maria",
+    email: "maria@nutri.com",
+    cpf: "529.982.247-25",
+    senha: "segredo1",
+    crn: "",
+  };
+  const vinculoCriado = (perfil: Perfil) => ({
+    perfil,
+    usuario: { id: ALVO_ID, nome: "Maria", email: "maria@nutri.com", crn: null, criadoEm: new Date("2026-01-01") },
+  });
+
+  beforeEach(() => {
+    mockValue(db.clinica.findUnique, { tipo: "CLINICA" });
+    mockValue(db.usuario.findUnique, null);
+    mockValue(db.clinicaUsuario.count, 0);
+    db.$transaction.mockImplementation(async (callback: any) => callback(prismaMock));
+  });
+
+  it.each<Perfil>(["NUTRICIONISTA", "ADMIN"])("POST /usuarios: SECRETARIA não cria %s (403)", async (perfil) => {
+    const res = await call("POST", "/api/usuarios", tokenFor("SECRETARIA"), { ...formulario, perfil });
+    expect(res.status).toBe(403);
+    expect(db.clinicaUsuario.create).not.toHaveBeenCalled();
+  });
+
+  it("POST /usuarios: SECRETARIA cria SECRETARIA", async () => {
+    mockValue(db.clinicaUsuario.create, vinculoCriado("SECRETARIA"));
+    const res = await call("POST", "/api/usuarios", tokenFor("SECRETARIA"), { ...formulario, perfil: "SECRETARIA" });
+    expect(res.status).toBe(201);
+    expect(db.clinicaUsuario.create).toHaveBeenCalledTimes(1);
+  });
+
+  it("POST /usuarios: ADMIN continua criando NUTRICIONISTA", async () => {
+    mockValue(db.clinicaUsuario.create, vinculoCriado("NUTRICIONISTA"));
+    const res = await call("POST", "/api/usuarios", tokenFor("ADMIN"), { ...formulario, perfil: "NUTRICIONISTA" });
+    expect(res.status).toBe(201);
+  });
+
+  it.each<[string, Perfil, Record<string, unknown>]>([
+    ["troca a senha de um NUTRICIONISTA", "NUTRICIONISTA", { senha: "minha-senha" }],
+    ["troca o e-mail de um NUTRICIONISTA", "NUTRICIONISTA", { email: "secretaria@nutri.com" }],
+    ["edita um ADMIN", "ADMIN", { nome: "Outro Nome" }],
+    ["promove uma SECRETARIA a NUTRICIONISTA", "SECRETARIA", { perfil: "NUTRICIONISTA" }],
+    ["promove uma SECRETARIA a ADMIN", "SECRETARIA", { perfil: "ADMIN" }],
+  ])("PUT /usuarios/:id: SECRETARIA não %s (403)", async (_caso, perfilAlvo, body) => {
+    registrarVinculo(ALVO_ID, CLINICA_A, perfilAlvo, "CLINICA");
+    const res = await call("PUT", `/api/usuarios/${ALVO_ID}`, tokenFor("SECRETARIA"), body);
+    expect(res.status).toBe(403);
+    expect(db.usuario.update).not.toHaveBeenCalled();
+    expect(db.clinicaUsuario.update).not.toHaveBeenCalled();
+  });
+
+  it("PUT /usuarios/:id: SECRETARIA não altera o próprio perfil (403)", async () => {
+    const token = tokenFor("SECRETARIA");
+    const res = await call("PUT", `/api/usuarios/${USER_ID}`, token, { perfil: "NUTRICIONISTA" });
+    expect(res.status).toBe(403);
+    expect(db.clinicaUsuario.update).not.toHaveBeenCalled();
+  });
+
+  it("PUT /usuarios/:id: SECRETARIA edita outra SECRETARIA", async () => {
+    registrarVinculo(ALVO_ID, CLINICA_A, "SECRETARIA", "CLINICA");
+    mockValue(db.clinicaUsuario.update, vinculoCriado("SECRETARIA"));
+    const res = await call("PUT", `/api/usuarios/${ALVO_ID}`, tokenFor("SECRETARIA"), { nome: "Maria Souza", senha: "" });
+    expect(res.status).toBe(200);
+    expect(db.usuario.update).toHaveBeenCalledTimes(1);
+  });
+
+  it("PUT /usuarios/:id: ADMIN não rebaixa o último ADMIN da clínica (400)", async () => {
+    registrarVinculo(ALVO_ID, CLINICA_A, "ADMIN", "CLINICA");
+    mockValue(db.clinicaUsuario.count, 1);
+    const res = await call("PUT", `/api/usuarios/${ALVO_ID}`, tokenFor("ADMIN"), { perfil: "NUTRICIONISTA" });
+    expect(res.status).toBe(400);
+    expect(db.clinicaUsuario.update).not.toHaveBeenCalled();
   });
 });

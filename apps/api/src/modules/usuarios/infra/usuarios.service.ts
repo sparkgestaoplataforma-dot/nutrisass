@@ -7,7 +7,7 @@ import {
   type UpdateUsuarioInput,
 } from "@nutricao/shared";
 import { env } from "@/config/env";
-import { prisma } from "@/shared/providers/prisma";
+import { prisma, type Prisma } from "@/shared/providers/prisma";
 import { AppError } from "@/shared/middlewares/errorHandler";
 import { isViolacaoUnicidade } from "@/shared/utils/prisma-errors";
 import { gerarToken, hashToken } from "@/shared/utils/token";
@@ -57,20 +57,38 @@ function chaveVinculo(usuarioId: string, clinicaId: string) {
 }
 
 /**
- * SECRETARIA gerencia usuários, mas não pode conceder nem alterar o perfil ADMIN,
- * nem alterar o próprio vínculo (evita autopromoção).
+ * SECRETARIA gerencia apenas vínculos SECRETARIA (SAASN-175). Conceder um perfil
+ * clínico (ADMIN/NUTRICIONISTA) ou mexer na conta de um clínico (senha, e-mail) daria
+ * a ela acesso a prontuário, que a LGPD/CFN reserva a profissionais de saúde.
+ * Como o alvo também precisa ser SECRETARIA e o destino só pode ser SECRETARIA, a
+ * autopromoção fica impedida pela mesma regra. Qualquer perfil novo é negado por padrão.
  */
 function garantirPermissaoSobrePerfil(
   ator: AtorGestaoUsuarios,
   perfilDestino: Perfil | undefined,
-  alvo?: { usuarioId: string; perfilAtual: Perfil },
+  alvo?: { perfilAtual: Perfil },
 ) {
   if (ator.perfil !== "SECRETARIA") return;
 
-  const alteraProprioVinculo = alvo?.usuarioId === ator.usuarioId && perfilDestino !== undefined
-    && perfilDestino !== alvo.perfilAtual;
-  if (perfilDestino === "ADMIN" || alvo?.perfilAtual === "ADMIN" || alteraProprioVinculo) {
+  const concedePerfilClinico = perfilDestino !== undefined && perfilDestino !== "SECRETARIA";
+  const alvoClinico = alvo !== undefined && alvo.perfilAtual !== "SECRETARIA";
+  if (concedePerfilClinico || alvoClinico) {
     throw new AppError("Sem permissão para conceder ou alterar este perfil", 403);
+  }
+}
+
+/**
+ * Impede que a clínica fique sem administrador ao rebaixar um ADMIN. Roda na transação
+ * da edição, com a linha da clínica bloqueada (`FOR UPDATE`): dois ADMINs se
+ * rebaixando ao mesmo tempo são serializados e o segundo vê a contagem já atualizada.
+ */
+async function garantirOutroAdminAtivo(tx: Prisma.TransactionClient, clinicaId: string) {
+  await tx.$queryRaw`SELECT "id" FROM "clinicas" WHERE "id" = ${clinicaId} FOR UPDATE`;
+  const totalAdmins = await tx.clinicaUsuario.count({
+    where: { clinicaId, status: "ATIVO", perfil: "ADMIN" },
+  });
+  if (totalAdmins <= 1) {
+    throw new AppError("Não é possível rebaixar o último administrador", 400);
   }
 }
 
@@ -208,7 +226,8 @@ export async function editarUsuario(
   });
   if (!atual || atual.status !== "ATIVO") throw new AppError("Usuário não encontrado", 404);
 
-  garantirPermissaoSobrePerfil(ator, body.perfil, { usuarioId: id, perfilAtual: atual.perfil });
+  garantirPermissaoSobrePerfil(ator, body.perfil, { perfilAtual: atual.perfil });
+  const rebaixaAdmin = atual.perfil === "ADMIN" && body.perfil !== undefined && body.perfil !== "ADMIN";
 
   const dadosIdentidade: { nome?: string; email?: string; crn?: string | null; senha?: string } = {};
   if (body.nome !== undefined) dadosIdentidade.nome = body.nome;
@@ -225,6 +244,7 @@ export async function editarUsuario(
 
   const vinculo = await prisma
     .$transaction(async (tx) => {
+      if (rebaixaAdmin) await garantirOutroAdminAtivo(tx, clinicaId);
       if (Object.keys(dadosIdentidade).length > 0) {
         await tx.usuario.update({ where: { id }, data: dadosIdentidade });
       }

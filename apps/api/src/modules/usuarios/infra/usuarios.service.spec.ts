@@ -262,10 +262,27 @@ describe("usuarios.service (contrato atual sobre vínculos ClinicaUsuario)", () 
       expect(prismaMock.clinicaUsuario.create).not.toHaveBeenCalled();
     });
 
-    it("SECRETARIA continua podendo cadastrar NUTRICIONISTA/SECRETARIA", async () => {
+    it("SECRETARIA não cadastra NUTRICIONISTA: perfil clínico dá acesso a prontuário (SAASN-175)", async () => {
       prismaMock.usuario.findUnique.mockResolvedValue(null);
-      prismaMock.clinicaUsuario.create.mockResolvedValue(vinculo("NUTRICIONISTA"));
-      await expect(criarUsuario(CLINICA, novoUsuario, SECRETARIA)).resolves.toEqual(usuarioDaTela);
+      await expect(criarUsuario(CLINICA, novoUsuario, SECRETARIA)).rejects.toMatchObject({ statusCode: 403 });
+      expect(prismaMock.clinicaUsuario.create).not.toHaveBeenCalled();
+    });
+
+    it("SECRETARIA não reativa vínculo como NUTRICIONISTA (SAASN-175)", async () => {
+      usuariosExistentes({ email: { id: USUARIO } });
+      prismaMock.clinicaUsuario.findUnique.mockResolvedValue({ status: "INATIVO" } as never);
+      prismaMock.clinicaUsuario.count.mockResolvedValue(0);
+
+      await expect(criarUsuario(CLINICA, novoUsuario, SECRETARIA)).rejects.toMatchObject({ statusCode: 403 });
+      expect(prismaMock.clinicaUsuario.update).not.toHaveBeenCalled();
+    });
+
+    it("SECRETARIA cadastra outra SECRETARIA", async () => {
+      prismaMock.usuario.findUnique.mockResolvedValue(null);
+      prismaMock.clinicaUsuario.create.mockResolvedValue(vinculo("SECRETARIA"));
+      await expect(
+        criarUsuario(CLINICA, { ...novoUsuario, perfil: "SECRETARIA", crn: undefined }, SECRETARIA),
+      ).resolves.toMatchObject({ id: USUARIO, perfil: "SECRETARIA" });
     });
 
     it("converte violação de unicidade concorrente em 409", async () => {
@@ -354,6 +371,63 @@ describe("usuarios.service (contrato atual sobre vínculos ClinicaUsuario)", () 
         editarUsuario(USUARIO, CLINICA, { senha: "trocada" }, SECRETARIA),
       ).rejects.toMatchObject({ statusCode: 403 });
       expect(prismaMock.usuario.update).not.toHaveBeenCalled();
+    });
+
+    it("SECRETARIA não promove outra SECRETARIA a NUTRICIONISTA (SAASN-175)", async () => {
+      prismaMock.clinicaUsuario.findUnique.mockResolvedValue({ perfil: "SECRETARIA", status: "ATIVO" } as never);
+      await expect(
+        editarUsuario(USUARIO, CLINICA, { perfil: "NUTRICIONISTA" }, SECRETARIA),
+      ).rejects.toMatchObject({ statusCode: 403 });
+      expect(prismaMock.clinicaUsuario.update).not.toHaveBeenCalled();
+    });
+
+    it.each([{ senha: "trocada" }, { email: "minha@conta.com" }, { nome: "Outro" }, { crn: "CRN-9" }])(
+      "SECRETARIA não altera a conta de um NUTRICIONISTA: %o (SAASN-175)",
+      async (body) => {
+        await expect(editarUsuario(USUARIO, CLINICA, body, SECRETARIA)).rejects.toMatchObject({ statusCode: 403 });
+        expect(prismaMock.usuario.update).not.toHaveBeenCalled();
+        expect(prismaMock.clinicaUsuario.update).not.toHaveBeenCalled();
+      },
+    );
+
+    it("SECRETARIA edita outra SECRETARIA", async () => {
+      prismaMock.clinicaUsuario.findUnique.mockResolvedValue({ perfil: "SECRETARIA", status: "ATIVO" } as never);
+      await editarUsuario(USUARIO, CLINICA, { nome: "Bia", senha: "nova-senha", perfil: "SECRETARIA" }, SECRETARIA);
+      expect(prismaMock.usuario.update).toHaveBeenCalledTimes(1);
+    });
+
+    describe("último ADMIN da clínica (SAASN-175)", () => {
+      beforeEach(() => {
+        prismaMock.clinicaUsuario.findUnique.mockResolvedValue({ perfil: "ADMIN", status: "ATIVO" } as never);
+      });
+
+      it("não pode ser rebaixado (400), com a clínica bloqueada na transação", async () => {
+        prismaMock.clinicaUsuario.count.mockResolvedValue(1);
+
+        await expect(
+          editarUsuario(USUARIO, CLINICA, { perfil: "NUTRICIONISTA" }, ADMIN),
+        ).rejects.toThrow(new AppError("Não é possível rebaixar o último administrador", 400));
+
+        expect(prismaMock.$queryRaw).toHaveBeenCalledOnce();
+        expect(prismaMock.clinicaUsuario.count).toHaveBeenCalledWith({
+          where: { clinicaId: CLINICA, status: "ATIVO", perfil: "ADMIN" },
+        });
+        expect(prismaMock.clinicaUsuario.update).not.toHaveBeenCalled();
+      });
+
+      it("pode ser rebaixado quando há outro ADMIN ativo", async () => {
+        prismaMock.clinicaUsuario.count.mockResolvedValue(2);
+        await editarUsuario(USUARIO, CLINICA, { perfil: "NUTRICIONISTA" }, ADMIN);
+        expect(prismaMock.clinicaUsuario.update).toHaveBeenCalledWith(
+          expect.objectContaining({ data: { perfil: "NUTRICIONISTA" } }),
+        );
+      });
+
+      it("reenviar o mesmo perfil não conta administradores", async () => {
+        await editarUsuario(USUARIO, CLINICA, { nome: "Ana", perfil: "ADMIN" }, ADMIN);
+        expect(prismaMock.$queryRaw).not.toHaveBeenCalled();
+        expect(prismaMock.usuario.update).toHaveBeenCalledTimes(1);
+      });
     });
 
     it("SECRETARIA edita os próprios dados reenviando o mesmo perfil (formulário atual)", async () => {

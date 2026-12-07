@@ -306,15 +306,19 @@ describe("gestão de usuários: mesmos payloads e respostas da tela atual", () =
     usuario: { id: OUTRO_ID, nome: "Maria", email: "maria@nutri.com", crn: null, criadoEm: new Date("2026-01-01") },
   });
 
-  it.each<Perfil>(["ADMIN", "SECRETARIA"])("%s cadastra usuário informando o CPF", async (perfil) => {
+  // SECRETARIA só cadastra SECRETARIA (SAASN-175).
+  it.each<[Perfil, Perfil]>([
+    ["ADMIN", "NUTRICIONISTA"],
+    ["SECRETARIA", "SECRETARIA"],
+  ])("%s cadastra usuário %s informando o CPF", async (perfil, perfilNovo) => {
     prismaMock.clinica.findUnique.mockResolvedValue({ tipo: "CLINICA" } as never);
     prismaMock.usuario.findUnique.mockResolvedValue(null);
-    prismaMock.clinicaUsuario.create.mockResolvedValue(vinculoMaria() as never);
+    prismaMock.clinicaUsuario.create.mockResolvedValue(vinculoMaria(perfilNovo) as never);
 
-    const res = await call("POST", "/api/usuarios", await sessaoDe(ADMIN_ID, perfil), formulario);
+    const res = await call("POST", "/api/usuarios", await sessaoDe(ADMIN_ID, perfil), { ...formulario, perfil: perfilNovo });
 
     expect(res.status).toBe(201);
-    expect(res.body.data).toMatchObject({ id: OUTRO_ID, nome: "Maria", email: "maria@nutri.com", perfil: "NUTRICIONISTA" });
+    expect(res.body.data).toMatchObject({ id: OUTRO_ID, nome: "Maria", email: "maria@nutri.com", perfil: perfilNovo });
     expect(prismaMock.clinicaUsuario.create.mock.calls[0][0].data).toMatchObject({
       status: "ATIVO",
       clinica: { connect: { id: CLINICA } },
