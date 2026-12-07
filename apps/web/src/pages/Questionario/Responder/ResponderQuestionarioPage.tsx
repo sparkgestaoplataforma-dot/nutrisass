@@ -5,6 +5,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { useParams } from "react-router-dom";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { UserGroupIcon, Tick01Icon } from "@hugeicons/core-free-icons";
+import type { CreatePacienteQuestionarioAvaliacaoInput } from "@nutricao/shared";
 import {
   buscarQuestionario,
   enviarRespostasQuestionario,
@@ -13,6 +14,7 @@ import {
 import { buscarNomePacientePublico } from "@/services/pacientes";
 import { useDebounce } from "@/hooks/useDebounce";
 import { DraftConfirmationModal } from "./components/DraftConfirmationModal";
+import { montarEnvioQuestionario } from "./envioQuestionario";
 import styles from "./ResponderQuestionarioPage.module.scss";
 
 const OPCOES_NOTA: Record<number, string> = {
@@ -104,7 +106,7 @@ export function ResponderQuestionarioPage() {
     totalPerguntas > 0 ? (totalRespondidas / totalPerguntas) * 100 : 0;
 
   const mutation = useMutation({
-    mutationFn: (payload: RespostaPayload[]) =>
+    mutationFn: (payload: CreatePacienteQuestionarioAvaliacaoInput) =>
       enviarRespostasQuestionario(
         pacienteId as string,
         questionarioId as string,
@@ -192,7 +194,20 @@ export function ResponderQuestionarioPage() {
   function handleSubmit() {
     setTentouEnviar(true);
 
-    if (totalRespondidas < totalPerguntas) {
+    const respondidas: RespostaPayload[] = perguntas
+      .filter((p) => respostas[p.id] !== undefined)
+      .map((p) => ({ perguntaId: p.id, nota: respostas[p.id] }));
+
+    const envio = montarEnvioQuestionario({
+      respostas: respondidas,
+      totalPerguntas,
+      carregando: isLoading || !questionario,
+    });
+
+    // Questionário ainda carregando: nada é enviado com dados incompletos.
+    if (!envio.ok && envio.pendencia === "carregando") return;
+
+    if (!envio.ok && envio.pendencia === "perguntas") {
       setErroFormulario(
         "Por favor, responda todas as questões antes de finalizar.",
       );
@@ -211,12 +226,9 @@ export function ResponderQuestionarioPage() {
       return;
     }
 
-    const payload: RespostaPayload[] = perguntas.map((p) => ({
-      perguntaId: p.id,
-      nota: respostas[p.id],
-    }));
+    if (!envio.ok) return;
 
-    mutation.mutate(payload);
+    mutation.mutate(envio.payload);
   }
 
   if (isLoading)
@@ -432,7 +444,7 @@ export function ResponderQuestionarioPage() {
             type="button"
             className={styles.submitBtn}
             onClick={handleSubmit}
-            disabled={mutation.isPending}
+            disabled={mutation.isPending || isLoading || totalPerguntas === 0}
           >
             {mutation.isPending ? "Enviando..." : "Finalizar Questionário"}
           </button>

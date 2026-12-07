@@ -18,7 +18,7 @@ describe('Convenios Service (TDD - Clean Architecture)', () => {
     });
 
     expect(prismaMock.convenio.findMany).toHaveBeenCalledWith({
-      where: { clinicaId },
+      where: { clinicaId, ativo: true },
       orderBy: { nome: 'asc' },
     });
     expect(res.data).toHaveLength(1);

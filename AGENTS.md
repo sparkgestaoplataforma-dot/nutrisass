@@ -49,19 +49,32 @@ Cada módulo em `apps/api/src/modules/<modulo>/` deve respeitar estritamente a s
 
 ## 3. Regras de Negócio e Segurança Inegociáveis
 
-1. **Isolamento Multi-Tenant Obrigatório (`clinicaId` e FKs do Payload)**:
-   - Todo recurso pertence a uma clínica (`clinicaId`).
-   - Toda leitura, atualização ou exclusão no Prisma **DEVE** validar o `clinicaId` do token JWT (seja diretamente no `where: { id, clinicaId }` ou via relação `where: { id, paciente: { clinicaId } }`), além de comprovar que toda FK secundária enviada em `req.body` (`nutricionistaId`, `convenioId`, `alimentoId`, `medidaCaseiraId`, `perguntaId`, `exameBaseId`) pertence à mesma clínica (ou TACO global).
-   - Caso o recurso não exista ou pertença a outra clínica, lance `new AppError('... não encontrado', 404)`.
-2. **Proteção de Dados Clínicos (`clinicalGuard`), RBAC e Contas Ativas**:
+1. **Identidades Globais e Vínculos por Clínica**:
+   - `Usuario` e `Paciente` são **identidades globais**: não possuem `clinicaId` nem `perfil`.
+   - A participação em cada clínica é representada por `ClinicaUsuario` (com `perfil` e `status` ATIVO/INATIVO) e `ClinicaPaciente` (com a **ficha cadastral daquela clínica**, o `convenioId` e `status`). CPF, sexo e data de nascimento são dados globais de `Paciente` e não são alterados por operações cadastrais comuns de uma clínica (ver regra 02).
+   - **Perfil e tipo da clínica vêm sempre do vínculo ativo**, resolvidos pelo `authMiddleware` a cada requisição. Nunca confie em `clinicaId`, `perfil`, `usuarioId` ou permissões enviados pelo cliente.
+   - **Seleção de clínica**: o login abre uma sessão sem clínica; a clínica ativa é escolhida em `POST /auth/selecionar-clinica` (vínculo validado no servidor) e abandonada em `POST /auth/sair-clinica`, sem encerrar a autenticação. Sem clínica selecionada, as rotas de dados respondem `403 CLINICA_NAO_SELECIONADA` (ver `.agents/rules/02-regras-negocio-seguranca.md`).
+   - Use os helpers de `apps/api/src/modules/vinculos/infra/vinculos.service.ts` (`buscarVinculoUsuarioAtivo`, `garantirProfissionalVinculado`, `garantirPacienteVinculado`) em vez de reimplementar a checagem em cada módulo.
+2. **Isolamento Multi-Tenant Obrigatório (`clinicaId` e FKs do Payload)**:
+   - Todo registro histórico (`Agendamento`, `Avaliacao`, `PlanoAlimentar`, `EvolucaoClinica`, `Medida`, `SolicitacaoExame`) possui `clinicaId` próprio — a clínica em que foi criado — e referencia o paciente global por `pacienteId`.
+   - Toda criação grava o `clinicaId` do contexto autenticado (`getClinicaId(req)`).
+   - Toda atualização ou exclusão filtra pelo **`clinicaId` do próprio registro** (`where: { id, clinicaId }`): a clínica de origem é sempre a proprietária.
+   - Toda **leitura** de histórico usa `escopoLeituraHistorico(pacienteId, clinicaId)` (ou `escopoLeituraRegistro` na leitura por id): sem autorização, `where: { pacienteId, clinicaId }`; com **aceite vigente do termo de compartilhamento solicitado pela clínica da sessão** (`AssinaturaTermo` ACEITA e não revogada, `clinicaSolicitanteId` = clínica da sessão) e vínculo ATIVO, `where: { pacienteId }` (todo o histórico, de qualquer clínica de origem) — **somente leitura**. O consentimento nunca é coletado pelo questionário.
+   - **PROIBIDO** filtrar histórico via vínculo do paciente (`paciente: { vinculos: { some: { clinicaId } } }`), apenas por `pacienteId` ou montar o filtro de compartilhamento fora do `escopoLeituraHistorico`: a identidade compartilhada do paciente, sozinha, NÃO compartilha o histórico clínico entre clínicas.
+   - Antes de usar um `pacienteId`, valide o vínculo com `garantirPacienteVinculado(pacienteId, clinicaId)`; antes de atribuir um profissional (`nutricionistaId`), use `garantirProfissionalVinculado`.
+   - Toda FK secundária enviada em `req.body` (`convenioId`, `alimentoId`, `medidaCaseiraId`, `perguntaId`, `exameBaseId`) deve ter pertença comprovada à mesma clínica (ou TACO global).
+   - Caso o recurso não exista, pertença a outra clínica ou o paciente não tenha vínculo, lance `new AppError('... não encontrado', 404)`.
+3. **Proteção de Dados Clínicos (`clinicalGuard` — LGPD e CFN), RBAC e Contas Ativas**:
    - Dados clínicos (Prontuário, Evolução Clínica, Medidas Antropométricas, Planos Alimentares, Exames e Avaliações/Questionários respondidos) são exclusivos de profissionais de saúde.
-   - Em clínicas (`TipoClinica.CLINICA`), usuários com perfil `SECRETARIA` **NÃO TÊM ACESSO** a rotas clínicas (`403 Forbidden`), não podem receber dados clínicos aninhados em rotas cadastrais (`/pacientes`, `/agendamentos`, `/relatorios`, `/dashboard`) e **não podem gerenciar** `usuarios`, `clinica`, `assinaturas`, `convenios` (escrita) ou `alimentos`/`exames`/`questionarios` (escrita).
-   - Toda rota `POST`/`PUT`/`PATCH` com payload exige `validate(schema)` do Zod. Clínicas ou usuários inativos (`ativa = false` / `ativo = false`) são bloqueados na autenticação/renovação.
+   - Em clínicas (`TipoClinica.CLINICA`), usuários com perfil `SECRETARIA` **NÃO TÊM ACESSO** a rotas clínicas (`403 Forbidden`), não podem receber dados clínicos aninhados em rotas cadastrais (`/pacientes`, `/agendamentos`, `/relatorios`, `/dashboard`) e **não podem gerenciar** `clinica`, `assinaturas`, `convenios` (escrita) ou `alimentos`/`exames`/`questionarios` (escrita).
+   - `SECRETARIA` **só cria e edita usuários `SECRETARIA`** da clínica (SAASN-175): **nunca** concede perfil clínico (`ADMIN`/`NUTRICIONISTA`), nunca edita dados (senha, e-mail, nome, CRN) de um usuário clínico, não altera o próprio perfil nem exclui usuários (exclusão é `roleGuard('ADMIN')`). Conceder perfil clínico ou tomar a conta de um clínico daria acesso a prontuário. O último `ADMIN` ATIVO da clínica não pode ser rebaixado (`400`).
+   - Toda rota `POST`/`PUT`/`PATCH` com payload exige `validate(schema)` do Zod. Clínicas inativas (`Clinica.ativa = false`) e vínculos inativos (`ClinicaUsuario.status = INATIVO`) são bloqueados no login, no refresh e em toda requisição autenticada.
    - Em consultórios individuais (`TipoClinica.AUTONOMO`), o acesso é permitido conforme regra do `clinicalGuard`.
-3. **Motor de Planos (*Entitlements*) e Isolamento do `/backoffice`**:
+4. **Motor de Planos (*Entitlements*) e Isolamento do `/backoffice`**:
    - Proibido checar nomes de planos (`if (plano === 'PRO')`); utilize `featureGuard` nas rotas, `assertQuota` em `$transaction` nos services e `useEntitlements()` no frontend (ver `.agents/rules/05-saas-planos-e-backoffice.md`).
-   - O Super Admin (`/api/backoffice/*`) usa tabela `SuperAdmin` e JWT dedicados, com `BackofficeAuditLog` e zero exposição de prontuários nominais (LGPD/CFN).
-4. **Datas sem Deslocamento de Fuso Horário**:
+   - Cotas de assentos contam **vínculos `ClinicaUsuario` ATIVOS da clínica** (nunca usuários globais).
+   - O Operador da Plataforma (dono/equipe do SaaS, antigo "Super Admin"; `/api/backoffice/*`) usa tabela `OperadorPlataforma` e JWT dedicados, com `BackofficeAuditLog` e zero exposição de prontuários nominais (LGPD/CFN).
+5. **Datas sem Deslocamento de Fuso Horário**:
    - Datas puras (como `dataNascimento`, `data` da medida ou `dataResultado` de exame) devem ser formatadas com `{ timeZone: 'UTC' }` ou ISO `YYYY-MM-DD` para evitar recuo de 1 dia no fuso `America/Sao_Paulo` (`-03:00`).
 
 ---
@@ -94,14 +107,21 @@ Todo desenvolvimento de feature ou correção de bug segue o ciclo **Red → Gre
 ---
 
 ## 6. Regras e Skills Disponíveis no Repositório
+
+> [!IMPORTANT]
+> **Espelho obrigatório de skills**: `.agents/skills/` (Antigravity/Gemini) e `.claude/skills/` (Claude Code) devem ser **cópias exatas** um do outro.
+> - Toda criação, edição, renomeação ou exclusão de skill em um diretório **deve ser replicada no mesmo commit** no outro.
+> - Se os dois diretórios estiverem divergentes (`diff -rq .agents/skills .claude/skills` com saída), **não sincronize por conta própria**: mostre a diferença ao usuário e pergunte qual versão deve ser mantida.
+
 - Regras detalhadas: `.agents/rules/` (`01` a `05`) e plano mestre em `plan/ordem-de-guerra-nutrisaas.md`
 - Skills passo a passo (para Gemini/Antigravity e Claude Code):
   - `.agents/skills/especificar-task/SKILL.md` (Quebra ideias/épicos em tasks mastigadas para IA)
-  - `.agents/skills/docknotes-board/SKILL.md` (Criação e leitura remota de cards no DockNotes via Chrome)
+  - `.agents/skills/docknotes-board/SKILL.md` (Leitura, criação e movimentação de cards no DockNotes via MCP `docknotes`)
   - `.agents/skills/executar-task/SKILL.md` (Fluxo ponta a ponta para implementar uma issue `SAASN-XX`)
   - `.agents/skills/criar-modulo-api/SKILL.md`
   - `.agents/skills/criar-calculo-nutricional/SKILL.md`
   - `.agents/skills/padronizar-modulo/SKILL.md`
   - `.agents/skills/pre-pr-check/SKILL.md`
   - `.agents/skills/gerar-descricao-pr/SKILL.md`
+  - `.agents/skills/sincronizar-plano/SKILL.md` (Audita se o plano e o backlog ficaram para trás em relação às regras, aos PRs, ao código e ao board)
 

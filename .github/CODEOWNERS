@@ -1,0 +1,4 @@
+# Code owners — exigidos como revisores quando a proteção de branch
+# "Require review from Code Owners" estiver ativa (regra 04, seção 4).
+# Na main, nada entra sem aprovação do dono do repositório.
+*       @sparkgestaoplataforma-dot

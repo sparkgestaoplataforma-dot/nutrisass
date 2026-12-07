@@ -20,9 +20,10 @@ describe("relatorios.controller", () => {
 
   describe("gerarRelatorio", () => {
     it("deve gerar o relatorio corretamente", async () => {
+      const paciente = { id: "p1", vinculos: [{ nome: "Ana", telefone: null }] };
       prismaMock.agendamento.findMany.mockResolvedValue([
-        { id: "ag-1", status: "REALIZADO" },
-        { id: "ag-2", status: "CANCELADO" },
+        { id: "ag-1", status: "REALIZADO", paciente },
+        { id: "ag-2", status: "CANCELADO", paciente },
       ] as any);
 
       await gerarRelatorio(mockReq, mockRes);

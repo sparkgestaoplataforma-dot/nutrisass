@@ -1,5 +1,5 @@
 import { Request, Response } from "express";
-import { listPlanosAlimentaresQuerySchema } from "@nutricao/shared";
+import { listPlanosAlimentaresQuerySchema, type LeituraHistoricoQuery } from "@nutricao/shared";
 import { getClinicaId, getUsuarioId } from "@/shared/middlewares/auth";
 import * as service from "./planos-alimentares.service.js";
 
@@ -30,7 +30,9 @@ export async function buscarPorId(req: Request<{ id: string }>, res: Response) {
   const clinicaId = getClinicaId(req);
   const { id } = req.params;
 
-  const plano = await service.pegarPlanoAlimentarPorId(id, clinicaId);
+  const { pacienteId } = req.query as LeituraHistoricoQuery;
+
+  const plano = await service.pegarPlanoAlimentarPorId(id, clinicaId, pacienteId);
 
   return res.json({ success: true, data: plano });
 }

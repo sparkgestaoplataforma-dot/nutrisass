@@ -1,0 +1,28 @@
+@use '../../styles/variables' as *;
+@use '../../styles/mixins' as *;
+
+.badge {
+  @include badge(rgba($secondary, 0.1), $secondary-dark);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  white-space: nowrap;
+
+  svg {
+    flex-shrink: 0;
+  }
+}
+
+.texto {
+  @include truncate;
+}
+
+.somenteLeitura {
+  flex-shrink: 0;
+  opacity: 0.8;
+
+  @media (max-width: $breakpoint-sm) {
+    display: none;
+  }
+}

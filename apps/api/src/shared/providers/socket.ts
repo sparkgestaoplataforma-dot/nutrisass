@@ -1,10 +1,24 @@
 import { Server as HttpServer } from 'http';
 import { Server } from 'socket.io';
-import jwt from 'jsonwebtoken';
 import { env } from '../../config/env.js';
-import type { TokenPayload } from '@nutricao/shared';
+import { autenticarAccessToken } from '@/modules/auth/application/sessao';
+import { buscarVinculoUsuarioAtivo } from '@/modules/vinculos/infra/vinculos.service';
+import { caixaNotificacoes } from '@/modules/notificacoes/infra/notificacoes.service';
 
 let io: Server;
+
+/**
+ * Mesmas regras do `authMiddleware`: token de acesso válido, do contexto vigente da
+ * sessão, com clínica selecionada e vínculo ATIVO (as salas do socket são por clínica).
+ */
+async function autenticarSocket(token: string) {
+  const { userId, clinicaId } = await autenticarAccessToken(token);
+  if (!clinicaId) throw new Error('Nenhuma clínica selecionada');
+  if (!(await buscarVinculoUsuarioAtivo(userId, clinicaId))) {
+    throw new Error('Vínculo inativo ou inexistente');
+  }
+  return { userId, clinicaId };
+}
 
 export function initSocket(httpServer: HttpServer) {
   const allowedOrigins = env.ALLOWED_ORIGINS.split(',').map((o) => o.trim());
@@ -27,15 +41,16 @@ export function initSocket(httpServer: HttpServer) {
       return next(new Error('Token não fornecido'));
     }
 
-    try {
-      const decoded = jwt.verify(token, env.JWT_SECRET) as TokenPayload;
-      socket.data.userId = decoded.userId;
-      socket.data.clinicaId = decoded.clinicaId;
-      next();
-    } catch {
-      console.warn(`[Socket] Conexão recusada: token inválido (${socket.id})`);
-      return next(new Error('Token inválido ou expirado'));
-    }
+    autenticarSocket(token)
+      .then(({ userId, clinicaId }) => {
+        socket.data.userId = userId;
+        socket.data.clinicaId = clinicaId;
+        next();
+      })
+      .catch(() => {
+        console.warn(`[Socket] Conexão recusada: token inválido ou acesso revogado (${socket.id})`);
+        next(new Error('Token inválido ou expirado'));
+      });
   });
 
   io.on('connection', (socket) => {
@@ -43,7 +58,7 @@ export function initSocket(httpServer: HttpServer) {
     console.log(`[Socket] Conectado: ${socket.id} | userId: ${userId} | clinicaId: ${clinicaId}`);
 
     // Entrar automaticamente nas rooms do usuário e da clínica
-    socket.join(`usuario:${userId}`);
+    socket.join(caixaNotificacoes(userId, clinicaId));
     socket.join(`clinica:${clinicaId}`);
 
     socket.on('disconnect', () => {

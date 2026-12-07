@@ -88,3 +88,12 @@
   font-size: $font-size-sm;
   text-align: center;
 }
+
+.sucesso {
+  background: rgba($success, 0.1);
+  color: $gray-800;
+  padding: 0.75rem;
+  border-radius: $radius-sm;
+  font-size: $font-size-sm;
+  text-align: center;
+}

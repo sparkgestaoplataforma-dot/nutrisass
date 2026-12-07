@@ -1,5 +1,6 @@
 import { prisma } from '@/shared/providers/prisma';
 import { AppError } from '@/shared/middlewares/errorHandler';
+import { apagarOuOcultar } from '@/shared/utils/apagar-ou-ocultar';
 
 function normalizeText(str: string): string {
   return (str || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
@@ -19,8 +20,9 @@ export async function listarConvenios(
   const requestedLimit = limit !== undefined ? limit : params.hasExplicitPage ? 20 : 100;
   const limitNum = Math.min(Math.max(1, requestedLimit || 20), 100);
 
+  // Convênios ocultos (excluídos) não aparecem para novos cadastros (SAASN-184).
   let convenios = await prisma.convenio.findMany({
-    where: { clinicaId },
+    where: { clinicaId, ativo: true },
     orderBy: { nome: 'asc' },
   });
 
@@ -57,16 +59,20 @@ export async function editarConvenio(
   clinicaId: string,
   dados: Record<string, any>,
 ) {
-  const existente = await prisma.convenio.findFirst({ where: { id, clinicaId } });
+  const existente = await prisma.convenio.findFirst({ where: { id, clinicaId, ativo: true } });
   if (!existente) throw new AppError('Convênio não encontrado', 404);
 
   return prisma.convenio.update({ where: { id }, data: dados as any });
 }
 
 export async function excluirConvenio(id: string, clinicaId: string) {
-  const existente = await prisma.convenio.findFirst({ where: { id, clinicaId } });
+  const existente = await prisma.convenio.findFirst({ where: { id, clinicaId, ativo: true } });
   if (!existente) throw new AppError('Convênio não encontrado', 404);
 
-  await prisma.convenio.delete({ where: { id } });
+  // Sem uso é apagado; em uso (fichas, agendamentos, guias TISS) é só ocultado.
+  await apagarOuOcultar(
+    () => prisma.convenio.delete({ where: { id } }),
+    () => prisma.convenio.update({ where: { id }, data: { ativo: false } }),
+  );
 }
 

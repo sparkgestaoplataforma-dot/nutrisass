@@ -26,6 +26,7 @@ describe("alimentos.service", () => {
 
       expect(prismaMock.alimento.count).toHaveBeenCalledWith({
         where: {
+          ativo: true,
           OR: [{ clinicaId: null }, { clinicaId: mockClinicaId }],
         },
       });
@@ -45,6 +46,7 @@ describe("alimentos.service", () => {
 
       expect(prismaMock.alimento.count).toHaveBeenCalledWith({
         where: {
+          ativo: true,
           OR: [{ clinicaId: null }, { clinicaId: mockClinicaId }],
           nome: { contains: "feijão", mode: "insensitive" },
         },
@@ -113,7 +115,7 @@ describe("alimentos.service", () => {
             { clinicaId: mockClinicaId }
           ]
         },
-        include: { medidasCaseiras: true }
+        include: { medidasCaseiras: { where: { ativo: true } } }
       });
       expect(result.id).toBe(mockAlimentoId);
     });

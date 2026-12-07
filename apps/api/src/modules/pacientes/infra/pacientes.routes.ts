@@ -2,18 +2,22 @@ import { Router } from "express";
 import {
   createPacienteSchema,
   updatePacienteSchema,
+  updateIdentidadePacienteSchema,
+  verificarCpfPacienteSchema,
+  vincularPacienteSchema,
   createPacienteQuestionarioAvaliacaoSchema,
 } from "@nutricao/shared";
 
 import { validate } from "@/shared/middlewares/validate";
 import { authMiddleware } from "@/shared/middlewares/auth";
 import { clinicalGuard } from "@/shared/middlewares/clinicalGuard";
-import { publicRateLimiter } from "@/shared/middlewares/rateLimiter";
+import { consultaCpfRateLimiter, publicRateLimiter } from "@/shared/middlewares/rateLimiter";
 import * as controller from "./pacientes.controller.js";
 
 const router = Router();
 
-// Rotas públicas
+// Rotas públicas. O consentimento de compartilhamento NÃO é coletado aqui: tem
+// fluxo próprio em `/consentimentos`.
 router.post(
   "/:id/questionarios/:questionarioId/avaliacoes",
   publicRateLimiter,
@@ -21,16 +25,28 @@ router.post(
   controller.criarAvaliacao,
 );
 
-router.get("/:id/nome", controller.buscarNomePorId);
+// Nome do paciente para a tela pública de questionário: rate limit contra varredura de ids (SAASN-190).
+router.get("/:id/nome", publicRateLimiter, controller.buscarNomePorId);
 
 // Rotas autenticadas
 router.use(authMiddleware);
 
 router.get("/", controller.listar);
+// CPF no corpo (não na URL) para não ser registrado em logs de acesso.
+router.post(
+  "/verificar-cpf",
+  consultaCpfRateLimiter,
+  validate(verificarCpfPacienteSchema),
+  controller.verificarCpf,
+);
+router.post("/vincular", validate(vincularPacienteSchema), controller.vincular);
 router.get("/:id/avaliacoes", clinicalGuard, controller.listarAvaliacoes);
 router.get("/:id", controller.buscarPorId);
 router.post("/", validate(createPacienteSchema), controller.criar);
 router.put("/:id", validate(updatePacienteSchema), controller.editar);
+router.patch("/:id/identidade", validate(updateIdentidadePacienteSchema), controller.corrigirIdentidade);
+router.get("/:id/compartilhamento", controller.situacaoCompartilhamento);
+router.post("/:id/compartilhamento/solicitar", controller.solicitarCompartilhamento);
 router.delete("/:id", controller.excluir);
 
 export { router as pacientesRoutes };

@@ -106,4 +106,38 @@ export async function redisSIsMember(key: string, value: string): Promise<number
   }
 }
 
+/**
+ * Grava com validade e informa se gravou (`false` sem Redis ou em erro). Com
+ * `somenteSeNaoExistir`, grava apenas se a chave ainda não existe (SET NX). Os logs não
+ * incluem a chave: ela pode conter o hash de um token.
+ */
+export async function redisSetComValidade(
+  key: string,
+  value: string,
+  segundos: number,
+  somenteSeNaoExistir = false,
+): Promise<boolean> {
+  if (!redis) return false;
+  try {
+    const resultado = somenteSeNaoExistir
+      ? await redis.set(key, value, 'EX', segundos, 'NX')
+      : await redis.set(key, value, 'EX', segundos);
+    return resultado === 'OK';
+  } catch (err) {
+    console.error('[Redis] Erro ao SET com validade:', err instanceof Error ? err.message : err);
+    return false;
+  }
+}
+
+/** Lê e remove a chave atomicamente (GETDEL): garante uso único de tokens. */
+export async function redisGetDel(key: string): Promise<string | null> {
+  if (!redis) return null;
+  try {
+    return await redis.getdel(key);
+  } catch (err) {
+    console.error('[Redis] Erro ao GETDEL:', err instanceof Error ? err.message : err);
+    return null;
+  }
+}
+
 export { redis };

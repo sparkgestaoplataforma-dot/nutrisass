@@ -11,6 +11,8 @@ import {
 import { OBJETIVO_LABELS, type PlanoAlimentarAPI } from "@/services/planoAlimentar";
 import { calcularTotaisAlimentos, calcularTotaisPlano } from "@/utils/nutricaoCalculos";
 import { DeleteConfirmModal } from "@/components/DeleteConfirmModal/DeleteConfirmModal";
+import { OrigemRegistroBadge } from "@/components/OrigemRegistroBadge/OrigemRegistroBadge";
+import { useOrigemRegistro } from "@/hooks/useOrigemRegistro";
 import styles from "./PlanoAlimentar.module.scss";
 
 interface Props {
@@ -43,6 +45,10 @@ export function PlanoAlimentarView({
   // Track active option tab per refeição
   const [activeOpcoes, setActiveOpcoes] = useState<Record<string, number>>({});
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
+  // Plano de outra clínica (histórico compartilhado com consentimento): somente leitura.
+  const { ehDeOutraClinica } = useOrigemRegistro();
+  const deOutraClinica = ehDeOutraClinica(plano);
+  const podeAlterar = isNutricionista && !deOutraClinica;
 
   // Calcula totais do dia inteiro de forma unificada (Opção Principal)
   const totaisDiarios = useMemo(
@@ -74,15 +80,16 @@ export function PlanoAlimentarView({
               {OBJETIVO_LABELS[plano.objetivo] || plano.objetivo}
             </span>
           )}
+          {deOutraClinica && <OrigemRegistroBadge registro={plano} />}
         </div>
         <div className={styles.viewActions}>
-          {isNutricionista && (
+          {podeAlterar && (
             <button className={styles.editBtn} onClick={onEdit}>
               <HugeiconsIcon icon={PencilEdit01Icon} size={14} strokeWidth={2} />
               <span>Editar</span>
             </button>
           )}
-          {isNutricionista && onDuplicate && (
+          {podeAlterar && onDuplicate && (
             <button
               className={styles.pdfBtn}
               onClick={onDuplicate}
@@ -93,7 +100,7 @@ export function PlanoAlimentarView({
               <span>{isDuplicating ? "Duplicando..." : "Duplicar"}</span>
             </button>
           )}
-          {isNutricionista && onSaveAsTemplate && (
+          {podeAlterar && onSaveAsTemplate && (
             <button
               className={styles.pdfBtn}
               onClick={onSaveAsTemplate}
@@ -110,7 +117,7 @@ export function PlanoAlimentarView({
               </span>
             </button>
           )}
-          {isNutricionista && (
+          {podeAlterar && (
             <button
               className={styles.deleteBtn}
               onClick={() => setIsDeleteModalOpen(true)}

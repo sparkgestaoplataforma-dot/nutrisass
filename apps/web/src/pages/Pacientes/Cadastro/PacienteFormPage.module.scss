@@ -151,3 +151,50 @@
   }
 }
 
+
+// Identificação de CPF existente, vinculação e identidade global
+.nota {
+  font-size: $font-size-sm;
+  color: $gray-600;
+  line-height: 1.5;
+  margin: 0 0 1rem;
+}
+
+.avisoInfo {
+  margin-top: 1rem;
+  padding: 0.875rem 1rem;
+  border-radius: $radius-md;
+  border: 1px solid rgba($info, 0.35);
+  background: $info-light;
+  color: $gray-800;
+  font-size: $font-size-sm;
+  line-height: 1.5;
+}
+
+.avisoSucesso {
+  padding: 0.875rem 1rem;
+  border-radius: $radius-md;
+  border: 1px solid rgba($success, 0.35);
+  background: $success-light;
+  color: $gray-800;
+  font-size: $font-size-sm;
+  font-weight: 500;
+  margin-bottom: 1rem;
+}
+
+.acoesInline {
+  display: flex;
+  gap: 0.75rem;
+  margin-top: 0.75rem;
+}
+
+.linkBtn {
+  @include btn-outline;
+  margin-top: 1rem;
+}
+
+.field input:disabled {
+  background: $gray-50;
+  color: $gray-700;
+  cursor: not-allowed;
+}

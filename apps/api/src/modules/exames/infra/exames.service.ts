@@ -1,5 +1,17 @@
-import { prisma } from '@/shared/providers/prisma';
+import type {
+  CreateExameBaseInput,
+  LancarExameExternoInput,
+  RegistrarResultadoInput,
+  UpdateExameBaseInput,
+} from '@nutricao/shared';
+import { prisma, type Prisma } from '@/shared/providers/prisma';
 import { AppError } from '@/shared/middlewares/errorHandler';
+import { apagarOuOcultar } from '@/shared/utils/apagar-ou-ocultar';
+import {
+  escopoLeituraHistorico,
+  garantirPacienteVinculado,
+  incluirClinicaDeOrigem,
+} from '@/modules/vinculos/infra/vinculos.service';
 
 function normalizeText(str: string): string {
   return (str || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
@@ -20,7 +32,8 @@ export async function listarExamesBase(
   },
 ) {
   const { tipo, search, page = 1, limit } = params;
-  const where: any = { clinicaId };
+  // Exames ocultos (excluídos) não aparecem no catálogo (SAASN-184).
+  const where: Prisma.ExameBaseWhereInput = { clinicaId, ativo: true };
   if (tipo === 'base') where.isBase = true;
   if (tipo === 'custom') where.isBase = false;
 
@@ -53,48 +66,66 @@ export async function listarExamesBase(
   };
 }
 
-export async function criarExameBase(clinicaId: string, dados: Record<string, any>) {
+export async function criarExameBase(clinicaId: string, dados: CreateExameBaseInput) {
   const existente = await prisma.exameBase.findFirst({
     where: { clinicaId, codigo: dados.codigo },
   });
-  if (existente) throw new AppError('Código de exame já existe', 409);
+  if (existente?.ativo) throw new AppError('Código de exame já existe', 409);
+  if (existente) {
+    // Código de um exame oculto: reativa o mesmo registro (o código é único por clínica).
+    return prisma.exameBase.update({
+      where: { id: existente.id },
+      data: { ...dados, ativo: true },
+    });
+  }
 
   return prisma.exameBase.create({
-    data: { ...(dados as any), clinicaId, isBase: false },
+    data: { ...dados, clinicaId, isBase: false },
   });
 }
 
 export async function editarExameBase(
   id: string,
   clinicaId: string,
-  dados: Record<string, any>,
+  dados: UpdateExameBaseInput,
 ) {
-  const existente = await prisma.exameBase.findFirst({ where: { id, clinicaId } });
+  const existente = await prisma.exameBase.findFirst({ where: { id, clinicaId, ativo: true } });
   if (!existente) throw new AppError('Exame não encontrado', 404);
   if (existente.isBase) throw new AppError('Exames base não podem ser editados', 403);
 
-  return prisma.exameBase.update({ where: { id }, data: dados as any });
+  // Somente campos do schema de edição: clínica e `isBase` nunca vêm do cliente.
+  return prisma.exameBase.update({ where: { id }, data: dados });
 }
 
 export async function excluirExameBase(id: string, clinicaId: string) {
-  const existente = await prisma.exameBase.findFirst({ where: { id, clinicaId } });
+  const existente = await prisma.exameBase.findFirst({ where: { id, clinicaId, ativo: true } });
   if (!existente) throw new AppError('Exame não encontrado', 404);
   if (existente.isBase) throw new AppError('Exames base não podem ser excluídos', 403);
 
-  await prisma.exameBase.delete({ where: { id } });
+  // Sem uso é apagado; com solicitações já feitas é só ocultado.
+  await apagarOuOcultar(
+    () => prisma.exameBase.delete({ where: { id } }),
+    () => prisma.exameBase.update({ where: { id }, data: { ativo: false } }),
+  );
 }
 
 // ==========================================
 // Solicitações e Resultados de Exame (Paciente)
 // ==========================================
+// Isolamento: solicitações são alteradas/excluídas somente pela clínica do PRÓPRIO
+// registro; a leitura inclui as de outras clínicas apenas com aceite vigente do termo
+// de compartilhamento solicitado por esta clínica (`escopoLeituraHistorico`). Criação grava o `clinicaId` da sessão e exige
+// vínculo ATIVO do paciente; vínculo encerrado deixa o histórico da clínica somente
+// leitura. O profissional responsável (`usuarioId`) vem sempre da sessão.
 
 export async function listarSolicitacoesPaciente(pacienteId: string, clinicaId: string) {
-  const paciente = await prisma.paciente.findFirst({ where: { id: pacienteId, clinicaId } });
-  if (!paciente) throw new AppError('Paciente não encontrado', 404);
+  const escopo = await escopoLeituraHistorico(pacienteId, clinicaId);
 
   return prisma.solicitacaoExame.findMany({
-    where: { pacienteId },
+    where: escopo,
     include: {
+      usuario: { select: { id: true, nome: true } },
+      ...incluirClinicaDeOrigem,
       itens: {
         include: { exameBase: true },
       },
@@ -103,27 +134,31 @@ export async function listarSolicitacoesPaciente(pacienteId: string, clinicaId: 
   });
 }
 
-export async function solicitarExamePaciente(
-  pacienteId: string,
-  clinicaId: string,
-  exameBaseIds: string[],
-) {
-  const paciente = await prisma.paciente.findFirst({ where: { id: pacienteId, clinicaId } });
-  if (!paciente) throw new AppError('Paciente não encontrado', 404);
-
-  const exameIds = [...new Set<string>(exameBaseIds)];
+async function garantirExamesDaClinica(exameIds: string[], clinicaId: string) {
   const examesValidos = await prisma.exameBase.count({
     where: { id: { in: exameIds }, clinicaId },
   });
   if (examesValidos !== exameIds.length) throw new AppError('Exame inválido', 400);
+}
+
+export async function solicitarExamePaciente(
+  pacienteId: string,
+  clinicaId: string,
+  exameBaseIds: string[],
+  usuarioId: string,
+) {
+  await garantirPacienteVinculado(pacienteId, clinicaId);
+
+  const exameIds = [...new Set<string>(exameBaseIds)];
+  await garantirExamesDaClinica(exameIds, clinicaId);
 
   return prisma.solicitacaoExame.create({
     data: {
       pacienteId,
+      clinicaId,
+      usuarioId,
       itens: {
-        create: exameBaseIds.map((exameBaseId: string) => ({
-          exameBaseId,
-        })),
+        create: exameIds.map((exameBaseId) => ({ exameBaseId })),
       },
     },
     include: {
@@ -135,27 +170,22 @@ export async function solicitarExamePaciente(
 export async function lancarExameExternoPaciente(
   pacienteId: string,
   clinicaId: string,
-  payload: {
-    dataResultado: string;
-    itens: { exameBaseId: string; resultado: string }[];
-  },
+  payload: LancarExameExternoInput,
+  usuarioId: string,
 ) {
   const { dataResultado, itens } = payload;
 
-  const paciente = await prisma.paciente.findFirst({ where: { id: pacienteId, clinicaId } });
-  if (!paciente) throw new AppError('Paciente não encontrado', 404);
+  await garantirPacienteVinculado(pacienteId, clinicaId);
 
-  const exameIds = [...new Set(itens.map((i) => i.exameBaseId))];
-  const examesValidos = await prisma.exameBase.count({
-    where: { id: { in: exameIds }, clinicaId },
-  });
-  if (examesValidos !== exameIds.length) throw new AppError('Exame inválido', 400);
+  await garantirExamesDaClinica([...new Set(itens.map((i) => i.exameBaseId))], clinicaId);
 
   const data = new Date(dataResultado);
 
   return prisma.solicitacaoExame.create({
     data: {
       pacienteId,
+      clinicaId,
+      usuarioId,
       dataSolicitada: data,
       itens: {
         create: itens.map((item) => ({
@@ -171,16 +201,15 @@ export async function lancarExameExternoPaciente(
   });
 }
 
-export async function registrarResultadoExame(
-  clinicaId: string,
-  payload: { itemId: string; dataResultado: string; resultado: string },
-) {
+export async function registrarResultadoExame(clinicaId: string, payload: RegistrarResultadoInput) {
   const { itemId, dataResultado, resultado } = payload;
 
   const item = await prisma.solicitacaoExameItem.findFirst({
-    where: { id: itemId, solicitacao: { paciente: { clinicaId } } },
+    where: { id: itemId, solicitacao: { clinicaId } },
+    select: { solicitacao: { select: { pacienteId: true } } },
   });
   if (!item) throw new AppError('Item de solicitação não encontrado', 404);
+  await garantirPacienteVinculado(item.solicitacao.pacienteId, clinicaId);
 
   return prisma.solicitacaoExameItem.update({
     where: { id: itemId },
@@ -194,10 +223,11 @@ export async function registrarResultadoExame(
 
 export async function excluirSolicitacaoExame(id: string, clinicaId: string) {
   const existente = await prisma.solicitacaoExame.findFirst({
-    where: { id, paciente: { clinicaId } },
+    where: { id, clinicaId },
+    select: { pacienteId: true },
   });
   if (!existente) throw new AppError('Solicitação não encontrada', 404);
+  await garantirPacienteVinculado(existente.pacienteId, clinicaId);
 
   await prisma.solicitacaoExame.delete({ where: { id } });
 }
-

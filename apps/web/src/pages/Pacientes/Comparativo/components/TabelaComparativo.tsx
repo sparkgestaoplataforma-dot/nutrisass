@@ -3,7 +3,8 @@ import { Delete02Icon, ViewIcon } from "@hugeicons/core-free-icons";
 import styles from "./../ComparativoPage.module.scss";
 import { Avaliacao } from "@/services/avaliacao";
 import { NavigateFunction } from "react-router-dom";
-import { UseMutationResult } from "@tanstack/react-query";
+import { OrigemRegistroBadge } from "@/components/OrigemRegistroBadge/OrigemRegistroBadge";
+import { useOrigemRegistro } from "@/hooks/useOrigemRegistro";
 interface TabelaComparativoProps {
   pacienteId: string;
   resultadosFiltrados: Avaliacao[];
@@ -18,6 +19,9 @@ export function TabelaComparativo({
   navigate,
   handleAbrirModalExcluirAvaliacao,
 }: TabelaComparativoProps) {
+  // Avaliações de outras clínicas (consentimento do paciente) são somente leitura.
+  const { ehDeOutraClinica } = useOrigemRegistro();
+
   return (
     <>
       {/* Tabela para Desktop */}
@@ -50,17 +54,21 @@ export function TabelaComparativo({
                       <HugeiconsIcon icon={ViewIcon} size={16} strokeWidth={2} />
                     </button>
 
-                    <button
-                      className={`${styles.actionBtn} ${styles.danger}`}
-                      onClick={() => handleAbrirModalExcluirAvaliacao(item.id)}
-                      title="Excluir"
-                    >
-                      <HugeiconsIcon
-                        icon={Delete02Icon}
-                        size={16}
-                        strokeWidth={2}
-                      />
-                    </button>
+                    {ehDeOutraClinica(item) ? (
+                      <OrigemRegistroBadge registro={item} />
+                    ) : (
+                      <button
+                        className={`${styles.actionBtn} ${styles.danger}`}
+                        onClick={() => handleAbrirModalExcluirAvaliacao(item.id)}
+                        title="Excluir"
+                      >
+                        <HugeiconsIcon
+                          icon={Delete02Icon}
+                          size={16}
+                          strokeWidth={2}
+                        />
+                      </button>
+                    )}
                   </div>
                 </td>
               </tr>
@@ -98,13 +106,17 @@ export function TabelaComparativo({
                 <HugeiconsIcon icon={ViewIcon} size={16} strokeWidth={2} />
                 <span>Ver Detalhes</span>
               </button>
-              <button
-                className={styles.cardDeleteBtn}
-                onClick={() => handleAbrirModalExcluirAvaliacao(item.id)}
-                aria-label="Excluir avaliação"
-              >
-                <HugeiconsIcon icon={Delete02Icon} size={16} strokeWidth={2} />
-              </button>
+              {ehDeOutraClinica(item) ? (
+                <OrigemRegistroBadge registro={item} />
+              ) : (
+                <button
+                  className={styles.cardDeleteBtn}
+                  onClick={() => handleAbrirModalExcluirAvaliacao(item.id)}
+                  aria-label="Excluir avaliação"
+                >
+                  <HugeiconsIcon icon={Delete02Icon} size={16} strokeWidth={2} />
+                </button>
+              )}
             </div>
           </div>
         ))}

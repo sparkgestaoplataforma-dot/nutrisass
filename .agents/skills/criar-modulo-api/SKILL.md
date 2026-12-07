@@ -23,7 +23,7 @@ Responda explicitamente para o endpoint:
    - Manipula dados clínicos? → `clinicalGuard` (`ADMIN` e `NUTRICIONISTA`; `SECRETARIA` recebe `403`).
    - Manipula gestão administrativa (`usuarios`, `clinica`, `assinaturas`, escrita em `convenios`)? → `roleGuard('ADMIN')`.
    - Manipula catálogos clínicos (`alimentos`, `exames`, `questionarios`/`modulos` escrita)? → `roleGuard('ADMIN', 'NUTRICIONISTA')`.
-   - É rota de Super Admin (`/api/backoffice/*`)? → `superAdminMiddleware` + `BackofficeAuditLog` + zero retorno de prontuários nominais (LGPD).
+   - É rota do Operador da Plataforma (`/api/backoffice/*`)? → `operadorMiddleware` + `BackofficeAuditLog` + zero retorno de prontuários nominais (LGPD).
 2. **Chaves Estrangeiras (FKs) do Payload**:
    - Liste todos os IDs recebidos em `req.body` (`pacienteId`, `nutricionistaId`, `convenioId`, `alimentoId`, `medidaCaseiraId`, `perguntaId`, `exameBaseId`) que precisarão de `findFirst` comprovando pertença à `clinicaId` (ou `clinicaId: null` para TACO global).
 3. **Limites do Plano (`.agents/rules/05-saas-planos-e-backoffice.md`)**:
@@ -46,8 +46,8 @@ Responda explicitamente para o endpoint:
    import { AppError } from '@/shared/middlewares/errorHandler';
    ```
 3. **Regras Inegociáveis**:
-   - Nunca faça `update` ou `delete` direto por `id` sem antes verificar `findFirst({ where: { id, clinicaId } })` (ou `paciente: { clinicaId }`).
-   - Valide todas as FKs do `body` contra `clinicaId`.
+   - Nunca faça `update` ou `delete` direto por `id` sem antes verificar `findFirst({ where: { id, clinicaId } })` (registros históricos têm `clinicaId` próprio; **nunca** filtre via `paciente: { vinculos: ... }`).
+   - Valide todas as FKs do `body` contra `clinicaId`: `pacienteId` com `garantirPacienteVinculado`, profissionais com `garantirProfissionalVinculado` (`apps/api/src/modules/vinculos/infra/vinculos.service.ts`).
    - Envolva verificações de conflito de horário ou cota (`assertQuota`) + escrita em `prisma.$transaction`.
 
 ## Passo 5 — Expor no `<modulo>.controller.ts` e `<modulo>.routes.ts`
