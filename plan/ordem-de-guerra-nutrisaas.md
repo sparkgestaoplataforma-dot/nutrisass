@@ -216,7 +216,7 @@ flowchart TD
 1. **Passo 0.1** ✅: rules, `AGENTS.md`, `CLAUDE.md`, `criar-modulo-api`, `pre-pr-check` e as skills `especificar-task`, `docknotes-board` e `executar-task` (PR #25).
 2. **Passo 0.2** — cards `SAASN-170` a `SAASN-197`:
    - Mergeados: 183, 185, 186, 187 (PRs #20 a #23), 184 (#24), 196 (#26), 190 (#27) e 175 (#28). Resolvidos na develop pela triagem: 170–174, 176–182 e 189. Todos aguardam o humano mover para Concluído.
-   - Pendentes: 188 (parcial — `UsuariosConfig` com `zodResolver` e erros da API) e 195 (anonimização LGPD; pré-requisito da Fase 3).
+   - Pendentes: 188 (parcial — `UsuariosConfig` com `zodResolver` e erros da API) e 195 (anonimização da ficha do vínculo a pedido do titular; em andamento).
    - **SAASN-197**: substituído pela Fase 0.3a (a regra do "último ADMIN" deixa de existir).
    - Infra antes de a develop ir para a `main`: `APP_WEB_URL`, `RESEND_API_KEY` e `EMAIL_REMETENTE` no back-prod; `TRUST_PROXY_HOPS=1` no back-stage.
 
@@ -247,7 +247,7 @@ flowchart TD
 6. **F2.6** Aba **Meu Plano & Assinatura** (só `PROPRIETARIO`): plano atual, uso das cotas, construtor de add-ons, *Teto Inteligente*; "Contratar" abre o WhatsApp comercial até a Fase 4.
 
 ### Fase 3 — Painel do Operador da Plataforma (`/backoffice`)
-**Pré-requisito**: SAASN-195 (anonimização LGPD).
+O operador não anonimiza fichas: o pedido de eliminação do titular é atendido pela própria clínica (SAASN-195, regra 02 §4.1.6).
 1. **F3.1–F3.2** `OperadorPlataforma`, `BackofficeAuditLog`, bootstrap por CLI, `JWT_BACKOFFICE_SECRET` e `operadorMiddleware` (`aud: 'backoffice'`).
 2. **F3.3** Clínicas e usuários (só contadores agregados, suspensão, transferência de propriedade com auditoria).
 3. **F3.4** Assinaturas, catálogo (planos, add-ons e pacotes de assento editáveis) e cortesias com `validoAte` ou indeterminadas, com *grandfathering*.

@@ -7,19 +7,32 @@ import {
   PencilEdit01Icon,
   Delete02Icon,
   CheckListIcon,
+  UserRemove01Icon,
 } from "@hugeicons/core-free-icons";
-import { listarPacientes, excluirPaciente } from "@/services/pacientes";
+import {
+  listarPacientes,
+  excluirPaciente,
+  obterPreviaAnonimizacao,
+  anonimizarPaciente,
+} from "@/services/pacientes";
+import { mensagemErroApi } from "@/services/api";
 import { useDebounce } from "@/hooks/useDebounce";
 import { useAuthStore } from "@/stores/authStore";
 import { QuestionarioSelectorModal } from "@/components/QuestionarioSelectorModal/QuestionarioSelectorModal";
 import { DeleteConfirmModal } from "@/components/DeleteConfirmModal/DeleteConfirmModal";
 import { Skeleton } from "@/components/Loading/Skeleton";
+import {
+  descricaoConfirmacaoAnonimizacao,
+  podeAnonimizarPaciente,
+} from "./anonimizacaoPaciente";
 import styles from "./PacientesPage.module.scss";
 
 type PacienteSelecionado = {
   id: string;
   nome: string;
 };
+
+type AnonimizacaoPendente = PacienteSelecionado & { agendamentosFuturos: number };
 
 export function PacientesPage() {
   const [busca, setBusca] = useState("");
@@ -31,6 +44,8 @@ export function PacientesPage() {
     null,
   );
   const [isExcluirModalOpen, setIsExcluirModalOpen] = useState(false);
+  const [anonimizacao, setAnonimizacao] = useState<AnonimizacaoPendente | null>(null);
+  const [erroAnonimizacao, setErroAnonimizacao] = useState<string | null>(null);
   const buscaDebounced = useDebounce(busca);
   const isDebouncing = busca !== buscaDebounced;
   const navigate = useNavigate();
@@ -40,6 +55,7 @@ export function PacientesPage() {
   const perfil = (user?.perfil || "").toUpperCase();
   const podeCadastrarDefault = perfil === "ADMIN" || perfil === "NUTRICIONISTA";
   const isSecretaria = perfil === "SECRETARIA";
+  const podeAnonimizar = podeAnonimizarPaciente(user);
 
   const { data, isLoading, isFetching } = useQuery({
     queryKey: ["pacientes", buscaDebounced],
@@ -56,6 +72,42 @@ export function PacientesPage() {
       setPacienteIdExcluir(null);
     },
   });
+
+  // Anonimização (LGPD — SAASN-195): a prévia diz quantos agendamentos futuros serão
+  // apagados junto, para o aviso do diálogo de confirmação.
+  const previaAnonimizacaoMutation = useMutation({
+    mutationFn: (paciente: PacienteSelecionado) => obterPreviaAnonimizacao(paciente.id),
+    onMutate: () => setErroAnonimizacao(null),
+    onSuccess: ({ agendamentosFuturos }, paciente) => setAnonimizacao({ ...paciente, agendamentosFuturos }),
+    onError: (error) =>
+      setErroAnonimizacao(mensagemErroApi(error, "Erro ao preparar a anonimização do paciente")),
+  });
+
+  const anonimizarMutation = useMutation({
+    mutationFn: (id: string) => anonimizarPaciente(id),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["pacientes"] });
+      queryClient.invalidateQueries({ queryKey: ["agenda"] });
+      queryClient.invalidateQueries({ queryKey: ["dashboard"] });
+      setAnonimizacao(null);
+    },
+    onError: (error) => {
+      setAnonimizacao(null);
+      setErroAnonimizacao(mensagemErroApi(error, "Erro ao anonimizar o paciente"));
+    },
+  });
+
+  function handleAnonimizar(paciente: PacienteSelecionado) {
+    previaAnonimizacaoMutation.mutate(paciente);
+  }
+
+  function handleConfirmAnonimizar() {
+    if (anonimizacao) anonimizarMutation.mutate(anonimizacao.id);
+  }
+
+  function handleCancelAnonimizar() {
+    setAnonimizacao(null);
+  }
 
   function handleDelete(paciente: PacienteSelecionado) {
     setPacienteIdExcluir(paciente.id);
@@ -104,6 +156,12 @@ export function PacientesPage() {
           Paciente
         </button>
       </div>
+
+      {erroAnonimizacao && (
+        <div className={styles.erro} role="alert">
+          {erroAnonimizacao}
+        </div>
+      )}
 
       <div className={styles.container}>
         {isSearching ? (
@@ -201,6 +259,20 @@ export function PacientesPage() {
                               strokeWidth={2}
                             />
                           </button>
+                          {podeAnonimizar && (
+                            <button
+                              className={`${styles.actionBtn} ${styles.danger}`}
+                              onClick={() => handleAnonimizar({ id: p.id, nome: p.nome })}
+                              disabled={previaAnonimizacaoMutation.isPending}
+                              title="Anonimizar ficha (pedido do titular — LGPD)"
+                            >
+                              <HugeiconsIcon
+                                icon={UserRemove01Icon}
+                                size={16}
+                                strokeWidth={2}
+                              />
+                            </button>
+                          )}
                           <button
                             className={`${styles.actionBtn} ${styles.danger}`}
                             onClick={() => handleDelete({ id: p.id, nome: p.nome })}
@@ -267,6 +339,20 @@ export function PacientesPage() {
                         strokeWidth={2}
                       />
                     </button>
+                    {podeAnonimizar && (
+                      <button
+                        className={`${styles.actionBtn} ${styles.danger}`}
+                        onClick={() => handleAnonimizar({ id: p.id, nome: p.nome })}
+                        disabled={previaAnonimizacaoMutation.isPending}
+                        title="Anonimizar ficha (pedido do titular — LGPD)"
+                      >
+                        <HugeiconsIcon
+                          icon={UserRemove01Icon}
+                          size={16}
+                          strokeWidth={2}
+                        />
+                      </button>
+                    )}
                     <button
                       className={`${styles.actionBtn} ${styles.danger}`}
                       onClick={() => handleDelete({ id: p.id, nome: p.nome })}
@@ -293,6 +379,20 @@ export function PacientesPage() {
         title="Excluir paciente"
         description={`Tem certeza que deseja excluir o paciente ${pacienteSelecionado?.nome}? Essa ação não poderá ser desfeita.`}
         isPending={excluirMutation.isPending}
+      />
+
+      <DeleteConfirmModal
+        isOpen={anonimizacao !== null}
+        onClose={handleCancelAnonimizar}
+        onConfirm={handleConfirmAnonimizar}
+        title="Anonimizar ficha do paciente"
+        description={
+          anonimizacao
+            ? descricaoConfirmacaoAnonimizacao(anonimizacao.nome, anonimizacao.agendamentosFuturos)
+            : ""
+        }
+        confirmText="Anonimizar"
+        isPending={anonimizarMutation.isPending}
       />
 
       <QuestionarioSelectorModal

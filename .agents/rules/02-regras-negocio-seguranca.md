@@ -86,7 +86,11 @@
 3. **Medidas caseiras na edição do alimento**: mantenha as iguais (nome + gramas), crie as novas ou com gramas alterados e oculte as removidas — planos antigos recalculam macros a partir dos gramas da medida referenciada.
 4. **Recriar com chave única de um oculto** (ex.: código do exame por clínica) reativa o mesmo registro em vez de responder `409`.
 5. **FKs de histórico com `onDelete: Restrict`** no `schema.prisma` (nunca `SetNull` implícito, que apaga a referência em silêncio). `Cascade` só para filhos que não existem sem o pai (ex.: itens de uma solicitação).
-6. **LGPD — pedido de eliminação do titular**: ocultar não basta; o caminho é **anonimizar** os dados pessoais mantendo o histórico clínico (SAASN-195).
+6. **LGPD — pedido de eliminação do titular** (SAASN-195): ocultar não basta. O `ADMIN` da clínica **anonimiza a ficha do vínculo** (`POST /pacientes/:id/anonimizar`, com prévia em `GET /pacientes/:id/anonimizacao/previa` para o diálogo de confirmação), em uma única transação e somente na própria clínica:
+   - os dados pessoais da ficha `ClinicaPaciente` são apagados (`nome` vira "Paciente anonimizado"), o vínculo fica `INATIVO` e `anonimizadoEm`/`anonimizadoPorUsuarioId` registram quando e quem executou;
+   - os agendamentos **futuros** da clínica são apagados (exceção deliberada ao item 1: ainda não são histórico); os passados ficam (guia TISS e dashboard dependem deles), só com `observacao` limpa;
+   - a identidade global (`Paciente`/`Usuario`) **nunca** é apagada nem anonimizada, e as fichas de outras clínicas e o histórico clínico não mudam;
+   - uma nova vinculação repõe a ficha e limpa a marca de anonimização. O Operador da Plataforma não anonimiza: o pedido feito à plataforma é repassado à clínica, controladora da ficha.
 
 ## 5. Regras de Negócio Nutricionais e Datas
 1. **Medidas Caseiras no Plano Alimentar**:

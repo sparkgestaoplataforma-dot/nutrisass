@@ -1,9 +1,11 @@
 import axios from "axios";
 import { api } from "./api";
 import type {
+  AnonimizacaoPacienteResponse,
   ApiResponse,
   CreatePacienteInput,
   PaginatedResponse,
+  PreviaAnonimizacaoPacienteResponse,
   SituacaoCompartilhamentoHistorico,
   SituacaoCpfPaciente,
   SituacaoCpfPacienteResponse,
@@ -161,5 +163,19 @@ export async function solicitarCompartilhamento(id: string) {
 export async function excluirPaciente(id: string) {
   const { data } = await api.delete(`/pacientes/${id}`);
   return data;
+}
+
+/** Quantos agendamentos futuros a anonimização apagará (diálogo de confirmação). */
+export async function obterPreviaAnonimizacao(id: string): Promise<PreviaAnonimizacaoPacienteResponse> {
+  const { data } = await api.get<ApiResponse<PreviaAnonimizacaoPacienteResponse>>(
+    `/pacientes/${id}/anonimizacao/previa`,
+  );
+  return data.data!;
+}
+
+/** Pedido de eliminação do titular (LGPD — SAASN-195): irreversível. */
+export async function anonimizarPaciente(id: string): Promise<AnonimizacaoPacienteResponse> {
+  const { data } = await api.post<ApiResponse<AnonimizacaoPacienteResponse>>(`/pacientes/${id}/anonimizar`);
+  return data.data!;
 }
 

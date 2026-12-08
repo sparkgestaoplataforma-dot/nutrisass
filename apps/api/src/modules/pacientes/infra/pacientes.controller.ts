@@ -104,6 +104,21 @@ export async function excluir(req: Request<{ id: string }>, res: Response) {
   return res.json({ success: true, message: "Paciente excluído" });
 }
 
+export async function previaAnonimizacao(req: Request<{ id: string }>, res: Response) {
+  const clinicaId = getClinicaId(req);
+
+  const data = await service.previaAnonimizacaoPaciente(req.params.id, clinicaId);
+  return res.json({ success: true, data });
+}
+
+export async function anonimizar(req: Request<{ id: string }>, res: Response) {
+  const clinicaId = getClinicaId(req);
+  const usuarioId = getUsuarioId(req);
+
+  const data = await service.anonimizarFichaPaciente(req.params.id, clinicaId, usuarioId);
+  return res.json({ success: true, data, message: "Ficha do paciente anonimizada" });
+}
+
 export async function criarAvaliacao(req: Request, res: Response) {
   const payload = req.body as CreatePacienteQuestionarioAvaliacaoInput;
   const id = req.params.id as string;

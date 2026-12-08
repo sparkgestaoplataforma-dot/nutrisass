@@ -9,7 +9,7 @@ import {
 } from "@nutricao/shared";
 
 import { validate } from "@/shared/middlewares/validate";
-import { authMiddleware } from "@/shared/middlewares/auth";
+import { authMiddleware, roleGuard } from "@/shared/middlewares/auth";
 import { clinicalGuard } from "@/shared/middlewares/clinicalGuard";
 import { consultaCpfRateLimiter, publicRateLimiter } from "@/shared/middlewares/rateLimiter";
 import * as controller from "./pacientes.controller.js";
@@ -48,5 +48,8 @@ router.patch("/:id/identidade", validate(updateIdentidadePacienteSchema), contro
 router.get("/:id/compartilhamento", controller.situacaoCompartilhamento);
 router.post("/:id/compartilhamento/solicitar", controller.solicitarCompartilhamento);
 router.delete("/:id", controller.excluir);
+// Pedido de eliminação do titular (LGPD — SAASN-195): irreversível, somente ADMIN.
+router.get("/:id/anonimizacao/previa", roleGuard("ADMIN"), controller.previaAnonimizacao);
+router.post("/:id/anonimizar", roleGuard("ADMIN"), controller.anonimizar);
 
 export { router as pacientesRoutes };

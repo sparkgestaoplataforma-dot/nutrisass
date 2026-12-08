@@ -1363,6 +1363,69 @@ describe("autorização clínica (HTTP)", () => {
     });
   });
 
+  describe("anonimização da ficha do paciente (LGPD — SAASN-195): somente ADMIN", () => {
+    const previa = (token?: string) => call("GET", `/api/pacientes/${PACIENTE_ID}/anonimizacao/previa`, token);
+    const anonimizar = (token?: string) => call("POST", `/api/pacientes/${PACIENTE_ID}/anonimizar`, token);
+
+    beforeEach(() => {
+      db.$transaction.mockImplementation(async (callback: (tx: typeof prismaMock) => unknown) => callback(prismaMock));
+      mockValue(db.$queryRaw, []);
+      mockValue(db.agendamento.count, 2);
+      mockValue(db.agendamento.deleteMany, { count: 2 });
+      mockValue(db.agendamento.updateMany, { count: 0 });
+      mockValue(db.clinicaPaciente.update, {});
+    });
+
+    const escritas = () => [db.agendamento.deleteMany, db.agendamento.updateMany, db.clinicaPaciente.update];
+
+    it("retorna 401 sem token e não toca o banco", async () => {
+      expect((await previa()).status).toBe(401);
+      expect((await anonimizar()).status).toBe(401);
+      expect(db.agendamento.count).not.toHaveBeenCalled();
+      escritas().forEach((fn) => expect(fn).not.toHaveBeenCalled());
+    });
+
+    it.each<Perfil>(["SECRETARIA", "NUTRICIONISTA"])("retorna 403 para %s em clínica e não toca o banco", async (perfil) => {
+      expect((await previa(tokenFor(perfil, "CLINICA"))).status).toBe(403);
+      expect((await anonimizar(tokenFor(perfil, "CLINICA"))).status).toBe(403);
+      expect(db.agendamento.count).not.toHaveBeenCalled();
+      escritas().forEach((fn) => expect(fn).not.toHaveBeenCalled());
+    });
+
+    it("ADMIN vê a prévia com a quantidade de agendamentos futuros desta clínica", async () => {
+      const res = await previa(tokenFor("ADMIN", "CLINICA"));
+      expect(res.status).toBe(200);
+      expect(res.body.data).toEqual({ agendamentosFuturos: 2 });
+      expect(db.agendamento.count.mock.calls[0][0].where).toMatchObject({ clinicaId: CLINICA_A, pacienteId: PACIENTE_ID });
+    });
+
+    it.each<[Perfil, TipoClinica]>([
+      ["ADMIN", "CLINICA"],
+      ["ADMIN", "AUTONOMO"],
+      ["NUTRICIONISTA", "AUTONOMO"],
+    ])("%s em %s anonimiza somente a ficha e a agenda DESTA clínica", async (perfil, tipoClinica) => {
+      const res = await anonimizar(tokenFor(perfil, tipoClinica));
+      expect(res.status).toBe(200);
+      expect(res.body.data).toEqual({ agendamentosExcluidos: 2 });
+      expect(db.clinicaPaciente.update.mock.calls[0][0].where).toEqual({
+        clinicaId_pacienteId: { clinicaId: CLINICA_A, pacienteId: PACIENTE_ID },
+      });
+      expect(db.agendamento.deleteMany.mock.calls[0][0].where).toMatchObject({ clinicaId: CLINICA_A, pacienteId: PACIENTE_ID });
+      expect(db.paciente.update).not.toHaveBeenCalled();
+      expect(db.paciente.delete).not.toHaveBeenCalled();
+    });
+
+    it("ADMIN de uma clínica SEM vínculo com o paciente recebe 404 e nada é gravado", async () => {
+      vinculosPacientes.delete(CLINICA_B);
+      const token = tokenFor("ADMIN", "CLINICA", CLINICA_B);
+
+      expect((await previa(token)).status).toBe(404);
+      expect((await anonimizar(token)).status).toBe(404);
+      expect(db.agendamento.count).not.toHaveBeenCalled();
+      escritas().forEach((fn) => expect(fn).not.toHaveBeenCalled());
+    });
+  });
+
   describe("fluxo público de questionários", () => {
     it("GET /pacientes/:id/nome responde sem token e expõe somente o nome", async () => {
       mockValue(db.paciente.findUnique, { nome: "Ana" });

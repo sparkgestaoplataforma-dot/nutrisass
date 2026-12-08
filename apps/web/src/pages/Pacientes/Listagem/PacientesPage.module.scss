@@ -190,6 +190,15 @@
   }
 }
 
+.erro {
+  margin-bottom: 1rem;
+  background: rgba($danger, 0.1);
+  color: $danger;
+  padding: 0.75rem;
+  border-radius: $radius-sm;
+  font-size: $font-size-sm;
+}
+
 .empty {
   padding: 3rem 1rem;
   text-align: center;

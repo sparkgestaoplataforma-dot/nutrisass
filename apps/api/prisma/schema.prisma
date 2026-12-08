@@ -132,6 +132,7 @@ model Usuario {
   solicitacoesExamesRegistradas SolicitacaoExame[]
   assinaturasTermos             AssinaturaTermo[]  @relation("assinaturaUsuarioSignatario")
   solicitacoesTermos            AssinaturaTermo[]  @relation("assinaturaSolicitadaPor")
+  fichasAnonimizadas            ClinicaPaciente[]  @relation("fichaAnonimizadaPor")
 
   @@map("usuarios")
 }
@@ -240,35 +241,41 @@ model Convenio {
 /// Criar o vínculo NÃO concede acesso ao histórico registrado em outras clínicas:
 /// isso depende de um aceite vigente do termo de compartilhamento (`AssinaturaTermo`).
 model ClinicaPaciente {
-  id               String        @id @default(uuid())
-  clinicaId        String        @map("clinica_id")
-  clinica          Clinica       @relation(fields: [clinicaId], references: [id])
-  pacienteId       String        @map("paciente_id")
-  paciente         Paciente      @relation(fields: [pacienteId], references: [id])
-  convenioId       String?       @map("convenio_id")
-  convenio         Convenio?     @relation(fields: [convenioId], references: [id], onDelete: Restrict)
-  nome             String
-  email            String?
-  telefone         String?
-  whatsapp         String?
-  identidade       String?
-  ufIdentidade     String?       @map("uf_identidade")
-  orgaoExpedidor   String?       @map("orgao_expedidor")
-  endereco         String?
-  bairro           String?
-  municipio        String?
-  uf               String?
-  cep              String?
-  profissao        String?
-  escolaridade     String?
-  nomeMae          String?       @map("nome_mae")
-  numeroCarteira   String?       @map("numero_carteira")
-  validadeCarteira DateTime?     @map("validade_carteira")
+  id                      String        @id @default(uuid())
+  clinicaId               String        @map("clinica_id")
+  clinica                 Clinica       @relation(fields: [clinicaId], references: [id])
+  pacienteId              String        @map("paciente_id")
+  paciente                Paciente      @relation(fields: [pacienteId], references: [id])
+  convenioId              String?       @map("convenio_id")
+  convenio                Convenio?     @relation(fields: [convenioId], references: [id], onDelete: Restrict)
+  nome                    String
+  email                   String?
+  telefone                String?
+  whatsapp                String?
+  identidade              String?
+  ufIdentidade            String?       @map("uf_identidade")
+  orgaoExpedidor          String?       @map("orgao_expedidor")
+  endereco                String?
+  bairro                  String?
+  municipio               String?
+  uf                      String?
+  cep                     String?
+  profissao               String?
+  escolaridade            String?
+  nomeMae                 String?       @map("nome_mae")
+  numeroCarteira          String?       @map("numero_carteira")
+  validadeCarteira        DateTime?     @map("validade_carteira")
   /// ATIVO: paciente em atendimento. INATIVO: vínculo encerrado — a clínica ainda lê o
   /// próprio histórico, mas não cria nem altera registros.
-  status           StatusVinculo @default(ATIVO)
-  criadoEm         DateTime      @default(now()) @map("criado_em")
-  atualizadoEm     DateTime      @updatedAt @map("atualizado_em")
+  status                  StatusVinculo @default(ATIVO)
+  /// Ficha anonimizada a pedido do titular (LGPD art. 18, VI — SAASN-195): os dados
+  /// pessoais da ficha foram apagados e o vínculo encerrado. Guarda só quando e quem
+  /// executou, nunca os dados apagados. Uma nova vinculação repõe a ficha e limpa os dois.
+  anonimizadoEm           DateTime?     @map("anonimizado_em")
+  anonimizadoPorUsuarioId String?       @map("anonimizado_por_usuario_id")
+  anonimizadoPor          Usuario?      @relation("fichaAnonimizadaPor", fields: [anonimizadoPorUsuarioId], references: [id], onDelete: Restrict)
+  criadoEm                DateTime      @default(now()) @map("criado_em")
+  atualizadoEm            DateTime      @updatedAt @map("atualizado_em")
 
   @@unique([clinicaId, pacienteId])
   @@index([clinicaId])

@@ -10,9 +10,12 @@ import {
 import {
   CAMPOS_TEXTO_CADASTRO_PACIENTE,
   CODIGOS_ERRO,
+  NOME_PACIENTE_ANONIMIZADO,
   normalizarCpf,
+  type AnonimizacaoPacienteResponse,
   type CreatePacienteInput,
   type CreatePacienteQuestionarioAvaliacaoInput,
+  type PreviaAnonimizacaoPacienteResponse,
   type SituacaoCpfPaciente,
   type SolicitacaoConsentimentoResponse,
   type UpdateIdentidadePacienteInput,
@@ -33,6 +36,8 @@ import { pegarAvaliacoesPorPacienteId as buscarAvaliacoesService } from "../../a
  *   vinculação (`vincularPacienteExistente`), que cria a ficha desta clínica e a
  *   solicitação de consentimento — sem revelar dados cadastrais de outras clínicas.
  * - "Excluir" encerra o vínculo; a identidade e o histórico permanecem.
+ * - "Anonimizar" (pedido do titular, LGPD) apaga os dados pessoais da ficha DESTA
+ *   clínica e os agendamentos futuros dela; a identidade e o histórico permanecem.
  */
 
 type CampoTextoFicha = (typeof CAMPOS_TEXTO_CADASTRO_PACIENTE)[number];
@@ -328,7 +333,14 @@ export async function vincularPacienteExistente(
   if (!identidade) throw new AppError("Paciente não encontrado", 404);
   const pacienteId = identidade.id;
 
-  const ficha = { ...montarFichaCompleta(input), convenioId, status: "ATIVO" as const };
+  // Re-vínculo de uma ficha anonimizada: a nova ficha substitui tudo e a marca sai.
+  const ficha = {
+    ...montarFichaCompleta(input),
+    convenioId,
+    status: "ATIVO" as const,
+    anonimizadoEm: null,
+    anonimizadoPorUsuarioId: null,
+  };
 
   const solicitacao: ResultadoSolicitacao | null = await prisma
     .$transaction(async (tx) => {
@@ -457,6 +469,79 @@ export async function encerrarVinculoPaciente(id: string, clinicaId: string) {
   await prisma.clinicaPaciente.update({
     where: chaveVinculo(id, clinicaId),
     data: { status: "INATIVO" },
+  });
+}
+
+/** Agendamentos do paciente nesta clínica a partir do instante informado. */
+function agendamentosAPartirDe(pacienteId: string, clinicaId: string, instante: Date) {
+  return { clinicaId, pacienteId, dataHora: { gte: instante } } satisfies Prisma.AgendamentoWhereInput;
+}
+
+/** Prévia do diálogo de confirmação: quantos agendamentos futuros serão apagados junto. */
+export async function previaAnonimizacaoPaciente(
+  pacienteId: string,
+  clinicaId: string,
+): Promise<PreviaAnonimizacaoPacienteResponse> {
+  await garantirPacienteVinculado(pacienteId, clinicaId, { permitirEncerrado: true });
+
+  const agendamentosFuturos = await prisma.agendamento.count({
+    where: agendamentosAPartirDe(pacienteId, clinicaId, new Date()),
+  });
+  return { agendamentosFuturos };
+}
+
+/**
+ * Pedido de eliminação do titular (LGPD art. 18, VI — SAASN-195), irreversível. Em uma
+ * única transação, somente nesta clínica:
+ * - apaga os dados pessoais da ficha (`nome` vira `NOME_PACIENTE_ANONIMIZADO`), encerra o
+ *   vínculo e registra quando e quem executou;
+ * - apaga os agendamentos futuros e limpa a observação (texto livre) dos passados. Os
+ *   passados ficam: guia TISS e números do dashboard dependem deles.
+ * A identidade global (`Paciente`), as fichas de outras clínicas e o histórico clínico
+ * nunca são alterados: a clínica continua lendo o próprio histórico pelo vínculo INATIVO.
+ */
+export async function anonimizarFichaPaciente(
+  pacienteId: string,
+  clinicaId: string,
+  usuarioId: string,
+): Promise<AnonimizacaoPacienteResponse> {
+  return prisma.$transaction(async (tx) => {
+    await bloquearIdentidade(tx, pacienteId);
+
+    const vinculo = await tx.clinicaPaciente.findUnique({
+      where: chaveVinculo(pacienteId, clinicaId),
+      select: { status: true, anonimizadoEm: true },
+    });
+    if (!vinculo) throw new AppError("Paciente não encontrado", 404);
+    if (vinculo.anonimizadoEm) throw new AppError("A ficha deste paciente já foi anonimizada", 409);
+
+    const agora = new Date();
+
+    const { count: agendamentosExcluidos } = await tx.agendamento.deleteMany({
+      where: agendamentosAPartirDe(pacienteId, clinicaId, agora),
+    });
+    await tx.agendamento.updateMany({
+      where: { clinicaId, pacienteId, dataHora: { lt: agora }, observacao: { not: null } },
+      data: { observacao: null },
+    });
+
+    const textosApagados: Partial<Record<CampoTextoOpcional, null>> = {};
+    for (const campo of CAMPOS_TEXTO_OPCIONAIS) textosApagados[campo] = null;
+
+    await tx.clinicaPaciente.update({
+      where: chaveVinculo(pacienteId, clinicaId),
+      data: {
+        nome: NOME_PACIENTE_ANONIMIZADO,
+        ...textosApagados,
+        validadeCarteira: null,
+        convenioId: null,
+        status: "INATIVO",
+        anonimizadoEm: agora,
+        anonimizadoPorUsuarioId: usuarioId,
+      },
+    });
+
+    return { agendamentosExcluidos };
   });
 }
 
