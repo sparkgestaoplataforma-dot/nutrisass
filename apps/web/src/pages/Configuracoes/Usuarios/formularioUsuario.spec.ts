@@ -1,0 +1,101 @@
+import type { ResolverOptions } from 'react-hook-form';
+import {
+  resolverFormularioUsuario,
+  valoresEdicaoUsuario,
+  valoresNovoUsuario,
+  type FormularioUsuario,
+} from './formularioUsuario';
+
+const opcoes = { fields: {}, shouldUseNativeValidation: false } as ResolverOptions<FormularioUsuario>;
+
+const novoValido: FormularioUsuario = {
+  nome: 'Ana Souza',
+  email: 'ana@clinica.com',
+  cpf: '52998224725',
+  senha: 'segredo1',
+  perfil: 'NUTRICIONISTA',
+  crn: '',
+};
+
+async function validar(modo: 'criacao' | 'edicao', valores: FormularioUsuario) {
+  return resolverFormularioUsuario(valores, { modo }, opcoes);
+}
+
+describe('resolverFormularioUsuario — criação (createUsuarioSchema)', () => {
+  it('aceita um cadastro completo e válido', async () => {
+    const r = await validar('criacao', novoValido);
+    expect(r.errors).toEqual({});
+    expect(r.values).toMatchObject({ nome: 'Ana Souza', email: 'ana@clinica.com', cpf: '52998224725' });
+  });
+
+  it('acusa nome curto, e-mail inválido e senha curta com as mensagens do contrato', async () => {
+    const r = await validar('criacao', { ...novoValido, nome: 'A', email: 'ana', senha: '123' });
+    expect(r.errors.nome?.message).toBe('Nome deve ter no mínimo 2 caracteres');
+    expect(r.errors.email?.message).toBe('E-mail inválido');
+    expect(r.errors.senha?.message).toBe('Senha deve ter no mínimo 6 caracteres');
+  });
+
+  it('exige CPF válido (dígitos verificadores)', async () => {
+    const r = await validar('criacao', { ...novoValido, cpf: '11111111111' });
+    expect(r.errors.cpf?.message).toBe('CPF inválido');
+  });
+
+  it('recusa formulário sem perfil (ator sem perfis permitidos)', async () => {
+    const r = await validar('criacao', { ...novoValido, perfil: '' });
+    expect(r.errors.perfil).toBeDefined();
+  });
+
+  it('limita o CRN a 30 caracteres', async () => {
+    const r = await validar('criacao', { ...novoValido, crn: 'X'.repeat(31) });
+    expect(r.errors.crn?.message).toBe('CRN deve ter no máximo 30 caracteres');
+  });
+});
+
+describe('resolverFormularioUsuario — edição (updateUsuarioSchema)', () => {
+  const edicao: FormularioUsuario = { ...novoValido, cpf: '', senha: '' };
+
+  it('senha vazia mantém a atual e o CPF não é enviado', async () => {
+    const r = await validar('edicao', edicao);
+    expect(r.errors).toEqual({});
+    expect(r.values).not.toHaveProperty('cpf');
+    expect(r.values).toMatchObject({ senha: '' });
+  });
+
+  it('senha preenchida continua exigindo 6 caracteres', async () => {
+    const r = await validar('edicao', { ...edicao, senha: '123' });
+    expect(r.errors.senha?.message).toBe('Senha deve ter no mínimo 6 caracteres');
+  });
+
+  it('nome e e-mail apagados não passam', async () => {
+    const r = await validar('edicao', { ...edicao, nome: '', email: '' });
+    expect(r.errors.nome).toBeDefined();
+    expect(r.errors.email).toBeDefined();
+  });
+});
+
+describe('valores iniciais do formulário', () => {
+  it('novo usuário: NUTRICIONISTA quando permitido, senão o primeiro perfil permitido', () => {
+    expect(valoresNovoUsuario(['ADMIN', 'NUTRICIONISTA', 'SECRETARIA']).perfil).toBe('NUTRICIONISTA');
+    expect(valoresNovoUsuario(['SECRETARIA']).perfil).toBe('SECRETARIA');
+    expect(valoresNovoUsuario([]).perfil).toBe('');
+    expect(valoresNovoUsuario(['SECRETARIA'])).toMatchObject({ nome: '', email: '', cpf: '', senha: '', crn: '' });
+  });
+
+  it('edição: carrega o usuário com senha vazia e CRN nulo como texto vazio', () => {
+    const valores = valoresEdicaoUsuario({
+      id: 'u1',
+      nome: 'Bia',
+      email: 'bia@clinica.com',
+      perfil: 'SECRETARIA',
+      crn: null,
+    });
+    expect(valores).toEqual({
+      nome: 'Bia',
+      email: 'bia@clinica.com',
+      cpf: '',
+      senha: '',
+      perfil: 'SECRETARIA',
+      crn: '',
+    });
+  });
+});
