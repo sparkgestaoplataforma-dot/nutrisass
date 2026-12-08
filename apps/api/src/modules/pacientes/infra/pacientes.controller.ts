@@ -26,6 +26,21 @@ export async function listar(req: Request, res: Response) {
   });
 }
 
+/** Pacientes "excluídos" (vínculo encerrado) ainda não anonimizados: só ADMIN (rota). */
+export async function listarInativos(req: Request, res: Response) {
+  const clinicaId = getClinicaId(req);
+  const { busca, page = "1", limit = "20" } = req.query;
+
+  const data = await service.listarPacientesClinica(clinicaId, {
+    busca: busca as string | undefined,
+    page: Number(page),
+    limit: Number(limit),
+    situacao: "INATIVO",
+  });
+
+  return res.json({ success: true, data });
+}
+
 export async function buscarPorId(req: Request<{ id: string }>, res: Response) {
   const clinicaId = getClinicaId(req);
   const { id } = req.params;

@@ -90,6 +90,7 @@
    - os dados pessoais da ficha `ClinicaPaciente` são apagados (`nome` vira "Paciente anonimizado"), o vínculo fica `INATIVO` e `anonimizadoEm`/`anonimizadoPorUsuarioId` registram quando e quem executou;
    - os agendamentos **futuros** da clínica são apagados (exceção deliberada ao item 1: ainda não são histórico); os passados ficam (guia TISS e dashboard dependem deles), só com `observacao` limpa;
    - a identidade global (`Paciente`/`Usuario`) **nunca** é apagada nem anonimizada, e as fichas de outras clínicas e o histórico clínico não mudam;
+   - pacientes já "excluídos" (vínculo `INATIVO`, ainda não anonimizados) aparecem só no filtro **Excluídos** da listagem (`GET /pacientes/inativos`, somente `ADMIN`), que existe apenas para essa ação (exceção ao item 2);
    - uma nova vinculação repõe a ficha e limpa a marca de anonimização. O Operador da Plataforma não anonimiza: o pedido feito à plataforma é repassado à clínica, controladora da ficha.
 
 ## 5. Regras de Negócio Nutricionais e Datas

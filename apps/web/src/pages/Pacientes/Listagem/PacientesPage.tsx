@@ -11,6 +11,7 @@ import {
 } from "@hugeicons/core-free-icons";
 import {
   listarPacientes,
+  listarPacientesInativos,
   excluirPaciente,
   obterPreviaAnonimizacao,
   anonimizarPaciente,
@@ -36,6 +37,7 @@ type AnonimizacaoPendente = PacienteSelecionado & { agendamentosFuturos: number 
 
 export function PacientesPage() {
   const [busca, setBusca] = useState("");
+  const [exibindoExcluidos, setExibindoExcluidos] = useState(false);
   const [modalQuestionariosAberto, setModalQuestionariosAberto] =
     useState(false);
   const [pacienteSelecionado, setPacienteSelecionado] =
@@ -57,9 +59,16 @@ export function PacientesPage() {
   const isSecretaria = perfil === "SECRETARIA";
   const podeAnonimizar = podeAnonimizarPaciente(user);
 
+  // "Excluídos" (vínculo encerrado) só para quem pode anonimizar: é onde a clínica atende
+  // o pedido de eliminação de quem já não é mais paciente dela (SAASN-195).
+  const listandoExcluidos = podeAnonimizar && exibindoExcluidos;
+
   const { data, isLoading, isFetching } = useQuery({
-    queryKey: ["pacientes", buscaDebounced],
-    queryFn: () => listarPacientes(buscaDebounced || undefined),
+    queryKey: ["pacientes", listandoExcluidos ? "excluidos" : "ativos", buscaDebounced],
+    queryFn: () =>
+      listandoExcluidos
+        ? listarPacientesInativos(buscaDebounced || undefined)
+        : listarPacientes(buscaDebounced || undefined),
   });
 
   const isSearching = isDebouncing || isLoading || isFetching;
@@ -148,6 +157,26 @@ export function PacientesPage() {
           value={busca}
           onChange={(e) => setBusca(e.target.value)}
         />
+        {podeAnonimizar && (
+          <div className={styles.filtroSituacao} role="group" aria-label="Situação do paciente">
+            <button
+              type="button"
+              className={!exibindoExcluidos ? styles.filtroAtivo : undefined}
+              aria-pressed={!exibindoExcluidos}
+              onClick={() => setExibindoExcluidos(false)}
+            >
+              Ativos
+            </button>
+            <button
+              type="button"
+              className={exibindoExcluidos ? styles.filtroAtivo : undefined}
+              aria-pressed={exibindoExcluidos}
+              onClick={() => setExibindoExcluidos(true)}
+            >
+              Excluídos
+            </button>
+          </div>
+        )}
         <button
           className={styles.novoBtn}
           onClick={() => navigate("/pacientes/novo")}
@@ -204,7 +233,9 @@ export function PacientesPage() {
             </table>
           </div>
         ) : pacientes.length === 0 ? (
-          <div className={styles.empty}>Nenhum paciente encontrado.</div>
+          <div className={styles.empty}>
+            {listandoExcluidos ? "Nenhum paciente excluído encontrado." : "Nenhum paciente encontrado."}
+          </div>
         ) : (
           <>
             <div className={styles.desktopTable}>
@@ -222,43 +253,51 @@ export function PacientesPage() {
                   {pacientes.map((p) => (
                     <tr key={p.id}>
                       <td>
-                        <span
-                          className={styles.nomeLink}
-                          onClick={() => navigate(`/pacientes/${p.id}`)}
-                        >
-                          {p.nome}
-                        </span>
+                        {listandoExcluidos ? (
+                          p.nome
+                        ) : (
+                          <span
+                            className={styles.nomeLink}
+                            onClick={() => navigate(`/pacientes/${p.id}`)}
+                          >
+                            {p.nome}
+                          </span>
+                        )}
                       </td>
                       <td>{p.email || "-"}</td>
                       <td>{p.telefone || "-"}</td>
                       <td>{p.convenio?.nome || "Particular"}</td>
                       <td>
                         <div className={styles.actions}>
-                          <button
-                            className={`${styles.actionBtn} ${styles.shortcutBtn}`}
-                            onClick={() =>
-                              handleAbrirQuestionarios({ id: p.id, nome: p.nome })
-                            }
-                            title="Aplicar questionário"
-                          >
-                            <HugeiconsIcon
-                              icon={CheckListIcon}
-                              size={14}
-                              strokeWidth={2}
-                            />
-                            {/* Questionários */}
-                          </button>
-                          <button
-                            className={styles.actionBtn}
-                            onClick={() => navigate(`/pacientes/${p.id}/editar`)}
-                            title="Editar"
-                          >
-                            <HugeiconsIcon
-                              icon={PencilEdit01Icon}
-                              size={16}
-                              strokeWidth={2}
-                            />
-                          </button>
+                          {!listandoExcluidos && (
+                            <>
+                              <button
+                                className={`${styles.actionBtn} ${styles.shortcutBtn}`}
+                                onClick={() =>
+                                  handleAbrirQuestionarios({ id: p.id, nome: p.nome })
+                                }
+                                title="Aplicar questionário"
+                              >
+                                <HugeiconsIcon
+                                  icon={CheckListIcon}
+                                  size={14}
+                                  strokeWidth={2}
+                                />
+                                {/* Questionários */}
+                              </button>
+                              <button
+                                className={styles.actionBtn}
+                                onClick={() => navigate(`/pacientes/${p.id}/editar`)}
+                                title="Editar"
+                              >
+                                <HugeiconsIcon
+                                  icon={PencilEdit01Icon}
+                                  size={16}
+                                  strokeWidth={2}
+                                />
+                              </button>
+                            </>
+                          )}
                           {podeAnonimizar && (
                             <button
                               className={`${styles.actionBtn} ${styles.danger}`}
@@ -273,17 +312,21 @@ export function PacientesPage() {
                               />
                             </button>
                           )}
-                          <button
-                            className={`${styles.actionBtn} ${styles.danger}`}
-                            onClick={() => handleDelete({ id: p.id, nome: p.nome })}
-                            title="Excluir"
-                          >
-                            <HugeiconsIcon
-                              icon={Delete02Icon}
-                              size={16}
-                              strokeWidth={2}
-                            />
-                          </button>
+                          {!listandoExcluidos && (
+                            <>
+                              <button
+                                className={`${styles.actionBtn} ${styles.danger}`}
+                                onClick={() => handleDelete({ id: p.id, nome: p.nome })}
+                                title="Excluir"
+                              >
+                                <HugeiconsIcon
+                                  icon={Delete02Icon}
+                                  size={16}
+                                  strokeWidth={2}
+                                />
+                              </button>
+                            </>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -296,12 +339,16 @@ export function PacientesPage() {
               {pacientes.map((p) => (
                 <div key={p.id} className={styles.mobileCard}>
                   <div className={styles.cardHeader}>
-                    <span
-                      className={styles.nomeLink}
-                      onClick={() => navigate(`/pacientes/${p.id}`)}
-                    >
-                      {p.nome}
-                    </span>
+                    {listandoExcluidos ? (
+                      p.nome
+                    ) : (
+                      <span
+                        className={styles.nomeLink}
+                        onClick={() => navigate(`/pacientes/${p.id}`)}
+                      >
+                        {p.nome}
+                      </span>
+                    )}
                   </div>
                   <div className={styles.cardBody}>
                     <div className={styles.cardInfo}>
@@ -315,30 +362,34 @@ export function PacientesPage() {
                     </div>
                   </div>
                   <div className={styles.cardActions}>
-                    <button
-                      className={`${styles.actionBtn} ${styles.shortcutBtn}`}
-                      onClick={() =>
-                        handleAbrirQuestionarios({ id: p.id, nome: p.nome })
-                      }
-                      title="Aplicar questionário"
-                    >
-                      <HugeiconsIcon
-                        icon={CheckListIcon}
-                        size={14}
-                        strokeWidth={2}
-                      />
-                    </button>
-                    <button
-                      className={styles.actionBtn}
-                      onClick={() => navigate(`/pacientes/${p.id}/editar`)}
-                      title="Editar"
-                    >
-                      <HugeiconsIcon
-                        icon={PencilEdit01Icon}
-                        size={16}
-                        strokeWidth={2}
-                      />
-                    </button>
+                    {!listandoExcluidos && (
+                      <>
+                        <button
+                          className={`${styles.actionBtn} ${styles.shortcutBtn}`}
+                          onClick={() =>
+                            handleAbrirQuestionarios({ id: p.id, nome: p.nome })
+                          }
+                          title="Aplicar questionário"
+                        >
+                          <HugeiconsIcon
+                            icon={CheckListIcon}
+                            size={14}
+                            strokeWidth={2}
+                          />
+                        </button>
+                        <button
+                          className={styles.actionBtn}
+                          onClick={() => navigate(`/pacientes/${p.id}/editar`)}
+                          title="Editar"
+                        >
+                          <HugeiconsIcon
+                            icon={PencilEdit01Icon}
+                            size={16}
+                            strokeWidth={2}
+                          />
+                        </button>
+                      </>
+                    )}
                     {podeAnonimizar && (
                       <button
                         className={`${styles.actionBtn} ${styles.danger}`}
@@ -353,17 +404,21 @@ export function PacientesPage() {
                         />
                       </button>
                     )}
-                    <button
-                      className={`${styles.actionBtn} ${styles.danger}`}
-                      onClick={() => handleDelete({ id: p.id, nome: p.nome })}
-                      title="Excluir"
-                    >
-                      <HugeiconsIcon
-                        icon={Delete02Icon}
-                        size={16}
-                        strokeWidth={2}
-                      />
-                    </button>
+                    {!listandoExcluidos && (
+                      <>
+                        <button
+                          className={`${styles.actionBtn} ${styles.danger}`}
+                          onClick={() => handleDelete({ id: p.id, nome: p.nome })}
+                          title="Excluir"
+                        >
+                          <HugeiconsIcon
+                            icon={Delete02Icon}
+                            size={16}
+                            strokeWidth={2}
+                          />
+                        </button>
+                      </>
+                    )}
                   </div>
                 </div>
               ))}

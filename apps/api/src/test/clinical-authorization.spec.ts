@@ -1415,6 +1415,29 @@ describe("autorização clínica (HTTP)", () => {
       expect(db.paciente.delete).not.toHaveBeenCalled();
     });
 
+    it("GET /pacientes/inativos: 401 sem token e 403 para SECRETARIA/NUTRICIONISTA, sem tocar o banco", async () => {
+      expect((await call("GET", "/api/pacientes/inativos")).status).toBe(401);
+      for (const perfil of ["SECRETARIA", "NUTRICIONISTA"] as const) {
+        expect((await call("GET", "/api/pacientes/inativos", tokenFor(perfil, "CLINICA"))).status).toBe(403);
+      }
+      expect(db.clinicaPaciente.findMany).not.toHaveBeenCalled();
+    });
+
+    it.each<[Perfil, TipoClinica]>([
+      ["ADMIN", "CLINICA"],
+      ["NUTRICIONISTA", "AUTONOMO"],
+    ])("GET /pacientes/inativos: %s em %s lista só vínculos INATIVOS não anonimizados desta clínica", async (perfil, tipoClinica) => {
+      mockValue(db.clinicaPaciente.findMany, []);
+      mockValue(db.clinicaPaciente.count, 0);
+      const res = await call("GET", "/api/pacientes/inativos", tokenFor(perfil, tipoClinica));
+      expect(res.status).toBe(200);
+      expect(db.clinicaPaciente.findMany.mock.calls[0][0].where).toMatchObject({
+        clinicaId: CLINICA_A,
+        status: "INATIVO",
+        anonimizadoEm: null,
+      });
+    });
+
     it("ADMIN de uma clínica SEM vínculo com o paciente recebe 404 e nada é gravado", async () => {
       vinculosPacientes.delete(CLINICA_B);
       const token = tokenFor("ADMIN", "CLINICA", CLINICA_B);

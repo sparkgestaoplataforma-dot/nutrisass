@@ -142,13 +142,17 @@ async function bloquearIdentidade(tx: Prisma.TransactionClient, pacienteId: stri
 
 export async function listarPacientesClinica(
   clinicaId: string,
-  params: { busca?: string; page?: number; limit?: number } = {},
+  params: { busca?: string; page?: number; limit?: number; situacao?: "ATIVO" | "INATIVO" } = {},
 ) {
-  const { busca, page = 1, limit = 20 } = params;
+  const { busca, page = 1, limit = 20, situacao = "ATIVO" } = params;
 
-  // Somente pacientes com vínculo ATIVO com a clínica ativa; a busca usa a ficha DESTA
-  // clínica (e o CPF global), nunca dados cadastrados por outra clínica.
-  const where: Prisma.ClinicaPacienteWhereInput = { clinicaId, status: "ATIVO" };
+  // Padrão: vínculos ATIVOS da clínica ativa. INATIVO (pacientes "excluídos") existe para
+  // a clínica atender o pedido de eliminação do titular (SAASN-195) e não traz fichas já
+  // anonimizadas. A busca usa a ficha DESTA clínica (e o CPF global), nunca dados de outra.
+  const where: Prisma.ClinicaPacienteWhereInput =
+    situacao === "INATIVO"
+      ? { clinicaId, status: "INATIVO", anonimizadoEm: null }
+      : { clinicaId, status: "ATIVO" };
   if (busca) {
     const cleanDigits = busca.replace(/\D/g, "");
     const condicoes: Prisma.ClinicaPacienteWhereInput[] = [

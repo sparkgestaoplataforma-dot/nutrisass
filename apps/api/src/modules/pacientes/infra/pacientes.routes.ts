@@ -32,6 +32,8 @@ router.get("/:id/nome", publicRateLimiter, controller.buscarNomePorId);
 router.use(authMiddleware);
 
 router.get("/", controller.listar);
+// Antes de "/:id". Pacientes "excluídos" para atender o pedido de eliminação (SAASN-195).
+router.get("/inativos", roleGuard("ADMIN"), controller.listarInativos);
 // CPF no corpo (não na URL) para não ser registrado em logs de acesso.
 router.post(
   "/verificar-cpf",

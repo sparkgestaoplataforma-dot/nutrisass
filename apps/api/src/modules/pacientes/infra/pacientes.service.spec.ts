@@ -121,6 +121,27 @@ describe("pacientes.service", () => {
       expect(result.total).toBe(1);
     });
 
+    it("situação INATIVO lista vínculos encerrados desta clínica que ainda não foram anonimizados (SAASN-195)", async () => {
+      prismaMock.clinicaPaciente.findMany.mockResolvedValue([]);
+      prismaMock.clinicaPaciente.count.mockResolvedValue(0);
+
+      await listarPacientesClinica(CLINICA, { situacao: "INATIVO", busca: "Maria" });
+
+      const { where } = prismaMock.clinicaPaciente.findMany.mock.calls[0][0] ?? {};
+      expect(where).toMatchObject({ clinicaId: CLINICA, status: "INATIVO", anonimizadoEm: null });
+      expect(prismaMock.clinicaPaciente.count.mock.calls[0][0]?.where).toEqual(where);
+    });
+
+    it("sem situação informada lista somente vínculos ATIVOS (sem filtro de anonimização)", async () => {
+      prismaMock.clinicaPaciente.findMany.mockResolvedValue([]);
+      prismaMock.clinicaPaciente.count.mockResolvedValue(0);
+
+      await listarPacientesClinica(CLINICA);
+
+      const { where } = prismaMock.clinicaPaciente.findMany.mock.calls[0][0] ?? {};
+      expect(where).toEqual({ clinicaId: CLINICA, status: "ATIVO" });
+    });
+
     it("busca por CPF mascarado também procura pelos dígitos", async () => {
       prismaMock.clinicaPaciente.findMany.mockResolvedValue([]);
       prismaMock.clinicaPaciente.count.mockResolvedValue(0);

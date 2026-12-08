@@ -85,6 +85,14 @@ export async function listarPacientes(busca?: string) {
   return res.data!;
 }
 
+/** Pacientes "excluídos" (vínculo encerrado) ainda não anonimizados — só ADMIN (SAASN-195). */
+export async function listarPacientesInativos(busca?: string) {
+  const { data: res } = await api.get<
+    ApiResponse<PaginatedResponse<PacienteListItem>>
+  >("/pacientes/inativos", { params: { busca, limit: 100 } });
+  return res.data!;
+}
+
 export async function getPacientePorId(id: string) {
   const { data } = await api.get<ApiResponse<Paciente & { 
     dataNascimentoFormatada?: string;
