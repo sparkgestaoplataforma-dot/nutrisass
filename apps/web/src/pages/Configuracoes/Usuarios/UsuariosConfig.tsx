@@ -9,18 +9,20 @@ import {
   criarUsuario,
   editarUsuario,
   excluirUsuario,
+  type UsuarioDaClinica,
 } from '@/services/usuario';
 import { mensagemErroApi } from '@/services/api';
-import { cpfSchema, type CreateUsuarioInput } from '@nutricao/shared';
+import type { CreateUsuarioInput, UpdateUsuarioInput } from '@nutricao/shared';
 import { useAuthStore } from '@/stores/authStore';
 import { perfisConcedidosPor, podeEditarUsuario, podeExcluirUsuario } from './permissoesUsuarios';
+import {
+  resolverFormularioUsuario,
+  valoresEdicaoUsuario,
+  valoresNovoUsuario,
+  type ContextoFormularioUsuario,
+  type FormularioUsuario,
+} from './formularioUsuario';
 import styles from '../ConfigPage.module.scss';
-
-/** Valida o CPF com o mesmo contrato do backend (obrigatório, 11 dígitos e dígitos verificadores). */
-function validarCpf(valor: string | undefined): true | string {
-  const resultado = cpfSchema.safeParse(valor ?? '');
-  return resultado.success || resultado.error.issues[0].message;
-}
 
 const perfilLabels: Record<string, { label: string; className: string }> = {
   ADMIN: { label: 'Administrador', className: styles.admin },
@@ -46,12 +48,17 @@ export function UsuariosConfig() {
     reset,
     control,
     formState: { errors },
-  } = useForm<CreateUsuarioInput>();
+  } = useForm<FormularioUsuario, ContextoFormularioUsuario>({
+    resolver: resolverFormularioUsuario,
+    context: { modo: editandoId ? 'edicao' : 'criacao' },
+    defaultValues: valoresNovoUsuario(perfisPermitidos),
+  });
 
+  // O resolver entrega os valores já validados pelo schema do modo (create/update).
   const mutation = useMutation({
-    mutationFn: async (data: CreateUsuarioInput) => {
-      if (editandoId) return editarUsuario(editandoId, data);
-      return criarUsuario(data);
+    mutationFn: async (data: FormularioUsuario) => {
+      if (editandoId) return editarUsuario(editandoId, data as UpdateUsuarioInput);
+      return criarUsuario(data as CreateUsuarioInput);
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['usuarios-config'] });
@@ -70,19 +77,13 @@ export function UsuariosConfig() {
     setFormAberto(false);
     setEditandoId(null);
     mutation.reset();
-    reset({
-      nome: '',
-      email: '',
-      cpf: '',
-      senha: '',
-      perfil: perfisPermitidos.includes('NUTRICIONISTA') ? 'NUTRICIONISTA' : perfisPermitidos[0],
-      crn: '',
-    });
+    reset(valoresNovoUsuario(perfisPermitidos));
   }
 
-  function editar(user: any) {
-    setEditandoId(user.id);
-    reset({ nome: user.nome, email: user.email, senha: '', perfil: user.perfil, crn: user.crn || '' });
+  function editar(usuario: UsuarioDaClinica) {
+    setEditandoId(usuario.id);
+    mutation.reset();
+    reset(valoresEdicaoUsuario(usuario));
     setFormAberto(true);
   }
 
@@ -102,10 +103,12 @@ export function UsuariosConfig() {
               <div className={styles.field}>
                 <label>Nome</label>
                 <input {...register('nome')} placeholder="Nome completo" />
+                {errors.nome?.message && <span className={styles.fieldError}>{errors.nome.message}</span>}
               </div>
               <div className={styles.field}>
                 <label>E-mail</label>
                 <input type="email" {...register('email')} />
+                {errors.email?.message && <span className={styles.fieldError}>{errors.email.message}</span>}
               </div>
               {!editandoId && (
                 <div className={styles.field}>
@@ -113,7 +116,6 @@ export function UsuariosConfig() {
                   <Controller
                     control={control}
                     name="cpf"
-                    rules={{ validate: (valor) => (editandoId ? true : validarCpf(valor)) }}
                     render={({ field }) => (
                       <PatternFormat
                         id="usuario-cpf"
@@ -132,6 +134,7 @@ export function UsuariosConfig() {
               <div className={styles.field}>
                 <label>Senha {editandoId && '(deixe vazio para manter)'}</label>
                 <input type="password" {...register('senha')} placeholder={editandoId ? '••••••' : 'Mínimo 6 caracteres'} />
+                {errors.senha?.message && <span className={styles.fieldError}>{errors.senha.message}</span>}
               </div>
               <div className={styles.field}>
                 <label>Perfil</label>
@@ -140,10 +143,12 @@ export function UsuariosConfig() {
                     <option key={perfil} value={perfil}>{perfilLabels[perfil].label}</option>
                   ))}
                 </select>
+                {errors.perfil && <span className={styles.fieldError}>Selecione um perfil</span>}
               </div>
               <div className={styles.field}>
                 <label>CRN (opcional)</label>
                 <input {...register('crn')} placeholder="Ex: CRN-3 12345/P" maxLength={30} />
+                {errors.crn?.message && <span className={styles.fieldError}>{errors.crn.message}</span>}
               </div>
             </div>
             {mutation.isError && (
@@ -161,6 +166,12 @@ export function UsuariosConfig() {
         </div>
       )}
 
+      {excluirMutation.isError && (
+        <p className={styles.fieldError} role="alert">
+          {mensagemErroApi(excluirMutation.error, 'Erro ao excluir usuário')}
+        </p>
+      )}
+
       <div className={styles.container}>
         {usuarios.length === 0 ? (
           <div className={styles.empty}>Nenhum usuário cadastrado.</div>
@@ -170,7 +181,7 @@ export function UsuariosConfig() {
               <tr><th>Nome</th><th>E-mail</th><th>CRN</th><th>Perfil</th><th>Ações</th></tr>
             </thead>
             <tbody>
-              {usuarios.map((u: any) => (
+              {usuarios.map((u) => (
                 <tr key={u.id}>
                   <td data-label="Nome">{u.nome}</td>
                   <td data-label="E-mail">{u.email}</td>

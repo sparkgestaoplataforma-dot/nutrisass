@@ -3,6 +3,7 @@ import type {
   CreateUsuarioInput,
   UpdateUsuarioInput,
   UpdateMeuPerfilInput,
+  Perfil,
 } from "@nutricao/shared";
 import { api } from "./api";
 
@@ -58,9 +59,18 @@ export async function listarApenasNutricionistas(clinicaId: string) {
   return res.data!;
 }
 
-export async function listarUsuarios() {
-  const { data } = await api.get("/usuarios");
-  return data.data;
+/** Usuário com vínculo ativo na clínica, como `GET /usuarios` devolve. */
+export interface UsuarioDaClinica {
+  id: string;
+  nome: string;
+  email: string;
+  perfil: Perfil;
+  crn: string | null;
+}
+
+export async function listarUsuarios(): Promise<UsuarioDaClinica[]> {
+  const { data } = await api.get<ApiResponse<UsuarioDaClinica[]>>("/usuarios");
+  return data.data ?? [];
 }
 
 export async function criarUsuario(payload: CreateUsuarioInput) {
