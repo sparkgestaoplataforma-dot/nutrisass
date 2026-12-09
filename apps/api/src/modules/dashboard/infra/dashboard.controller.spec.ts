@@ -94,8 +94,8 @@ describe("dashboard.controller", () => {
       });
     });
 
-    it("ADMIN pode filtrar por profissional via query", async () => {
-      mockReq.user.perfil = "ADMIN";
+    it.each(["ADMIN", "PROPRIETARIO"])("%s pode filtrar por profissional via query", async (perfil) => {
+      mockReq.user.perfil = perfil;
       mockReq.query = { nutricionistaId: NUTRI_FILTRO };
 
       await getDashboard(req(), res());

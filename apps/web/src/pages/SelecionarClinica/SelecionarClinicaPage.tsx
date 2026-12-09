@@ -11,6 +11,7 @@ import { EmptyState } from '@/components/Loading/EmptyState';
 import styles from './SelecionarClinicaPage.module.scss';
 
 const perfilLabel: Record<Perfil, string> = {
+  PROPRIETARIO: 'Proprietário',
   ADMIN: 'Administrador',
   NUTRICIONISTA: 'Nutricionista',
   SECRETARIA: 'Secretária',

@@ -114,6 +114,10 @@ export function getSessao(req: Request): SessaoClaims {
  * Restringe a rota aos perfis informados, usando o perfil do vínculo ATIVO na
  * clínica da sessão (resolvido pelo `authMiddleware`). Não valida vínculo: deve
  * ser usado sempre após `authMiddleware`.
+ *
+ * O PROPRIETARIO pode tudo na própria clínica: passa mesmo sem estar na lista de
+ * perfis da rota (SAASN-200). Restrições específicas ao proprietário (ex.: ninguém
+ * altera nem exclui o vínculo dele) ficam nos services.
  */
 export function roleGuard(...roles: Perfil[]) {
   return (req: Request, _res: Response, next: NextFunction) => {
@@ -121,7 +125,7 @@ export function roleGuard(...roles: Perfil[]) {
       throw new AppError('Não autenticado', 401);
     }
 
-    if (req.user.tipoClinica === 'AUTONOMO') {
+    if (req.user.tipoClinica === 'AUTONOMO' || req.user.perfil === 'PROPRIETARIO') {
       return next();
     }
 

@@ -14,7 +14,7 @@ import {
 import { mensagemErroApi } from '@/services/api';
 import type { CreateUsuarioInput, UpdateUsuarioInput } from '@nutricao/shared';
 import { useAuthStore } from '@/stores/authStore';
-import { perfisConcedidosPor, podeEditarUsuario, podeExcluirUsuario } from './permissoesUsuarios';
+import { perfisConcedidosPor, podeEditarUsuario, podeExcluirUsuario, podeTrocarPerfil } from './permissoesUsuarios';
 import {
   resolverFormularioUsuario,
   valoresEdicaoUsuario,
@@ -25,6 +25,7 @@ import {
 import styles from '../ConfigPage.module.scss';
 
 const perfilLabels: Record<string, { label: string; className: string }> = {
+  PROPRIETARIO: { label: 'Proprietário', className: styles.proprietario },
   ADMIN: { label: 'Administrador', className: styles.admin },
   NUTRICIONISTA: { label: 'Nutricionista', className: styles.nutri },
   SECRETARIA: { label: 'Secretária', className: styles.secretaria },
@@ -35,12 +36,17 @@ export function UsuariosConfig() {
   const [editandoId, setEditandoId] = useState<string | null>(null);
   const queryClient = useQueryClient();
   const perfilLogado = useAuthStore((s) => s.user?.perfil);
+  const usuarioLogadoId = useAuthStore((s) => s.user?.userId);
   const perfisPermitidos = perfisConcedidosPor(perfilLogado);
 
   const { data: usuarios = [] } = useQuery({
     queryKey: ['usuarios-config'],
     queryFn: () => listarUsuarios(),
   });
+
+  // Na linha do proprietário o perfil não é exibido nem enviado (SAASN-200).
+  const usuarioEmEdicao = usuarios.find((u) => u.id === editandoId);
+  const exibirCampoPerfil = !usuarioEmEdicao || podeTrocarPerfil(usuarioEmEdicao.perfil);
 
   const {
     register,
@@ -136,15 +142,17 @@ export function UsuariosConfig() {
                 <input type="password" {...register('senha')} placeholder={editandoId ? '••••••' : 'Mínimo 6 caracteres'} />
                 {errors.senha?.message && <span className={styles.fieldError}>{errors.senha.message}</span>}
               </div>
-              <div className={styles.field}>
-                <label>Perfil</label>
-                <select {...register('perfil')}>
-                  {perfisPermitidos.map((perfil) => (
-                    <option key={perfil} value={perfil}>{perfilLabels[perfil].label}</option>
-                  ))}
-                </select>
-                {errors.perfil && <span className={styles.fieldError}>Selecione um perfil</span>}
-              </div>
+              {exibirCampoPerfil && (
+                <div className={styles.field}>
+                  <label>Perfil</label>
+                  <select {...register('perfil')}>
+                    {perfisPermitidos.map((perfil) => (
+                      <option key={perfil} value={perfil}>{perfilLabels[perfil].label}</option>
+                    ))}
+                  </select>
+                  {errors.perfil && <span className={styles.fieldError}>Selecione um perfil</span>}
+                </div>
+              )}
               <div className={styles.field}>
                 <label>CRN (opcional)</label>
                 <input {...register('crn')} placeholder="Ex: CRN-3 12345/P" maxLength={30} />
@@ -193,10 +201,10 @@ export function UsuariosConfig() {
                   </td>
                   <td data-label="Ações">
                     <div className={styles.actions}>
-                      {podeEditarUsuario(perfilLogado, u.perfil) && (
+                      {podeEditarUsuario(perfilLogado, u.perfil, { alvoEhOAtor: u.id === usuarioLogadoId }) && (
                         <button className={styles.actionBtn} onClick={() => editar(u)}><HugeiconsIcon icon={PencilEdit01Icon} size={16} strokeWidth={2} /></button>
                       )}
-                      {podeExcluirUsuario(perfilLogado) && (
+                      {podeExcluirUsuario(perfilLogado, u.perfil) && (
                         <button className={`${styles.actionBtn} ${styles.danger}`}
                           onClick={() => { if (confirm('Excluir usuário?')) excluirMutation.mutate(u.id); }}>
                           <HugeiconsIcon icon={Delete02Icon} size={16} strokeWidth={2} />

@@ -2,6 +2,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import type { Resolver } from 'react-hook-form';
 import { createUsuarioSchema, updateUsuarioSchema, type Perfil } from '@nutricao/shared';
 import type { UsuarioDaClinica } from '@/services/usuario';
+import { podeTrocarPerfil } from './permissoesUsuarios';
 
 /**
  * Valores do formulário de usuários (SAASN-188), todos como a tela os edita. A validação
@@ -14,7 +15,11 @@ export interface FormularioUsuario {
   email: string;
   cpf: string;
   senha: string;
-  perfil: Perfil | '';
+  /**
+   * Ausente na edição da linha do proprietário: o perfil dele não muda por aqui e o
+   * `updateUsuarioSchema` recusa `PROPRIETARIO` (SAASN-200).
+   */
+  perfil?: Perfil | '';
   crn: string;
 }
 
@@ -51,7 +56,7 @@ export function valoresEdicaoUsuario(usuario: UsuarioDaClinica): FormularioUsuar
     email: usuario.email,
     cpf: '',
     senha: '',
-    perfil: usuario.perfil,
+    perfil: podeTrocarPerfil(usuario.perfil) ? usuario.perfil : undefined,
     crn: usuario.crn ?? '',
   };
 }

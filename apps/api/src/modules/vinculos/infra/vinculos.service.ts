@@ -79,6 +79,16 @@ export async function listarClinicasAtivasDoUsuario(usuarioId: string): Promise<
 }
 
 /**
+ * Bloqueia a linha da clínica (`SELECT ... FOR UPDATE`) até o fim da transação.
+ * Serializa as operações que dependem da composição dos vínculos da clínica (quem é o
+ * proprietário, quantos administradores restam, troca de modo): a segunda requisição
+ * simultânea espera a primeira terminar e já lê os vínculos atualizados.
+ */
+export async function travarClinica(tx: Prisma.TransactionClient, clinicaId: string): Promise<void> {
+  await tx.$queryRaw`SELECT "id" FROM "clinicas" WHERE "id" = ${clinicaId} FOR UPDATE`;
+}
+
+/**
  * Garante que o profissional informado possui vínculo ATIVO com a clínica e um
  * dos perfis permitidos. Responde 404 para não revelar identidades de outras clínicas.
  */

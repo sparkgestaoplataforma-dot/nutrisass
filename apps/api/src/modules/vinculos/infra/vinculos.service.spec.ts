@@ -9,6 +9,7 @@ import {
   compartilhamentoHistoricoAutorizado,
   fichaDoPaciente,
   pacienteNaClinica,
+  travarClinica,
 } from "./vinculos.service";
 
 const CLINICA_A = "clinica-a";
@@ -100,6 +101,17 @@ describe("vinculos.service", () => {
         { clinicaId: CLINICA_A, nome: "A", logomarca: "data:image/png;base64,AA", perfil: "ADMIN", tipoClinica: "CLINICA" },
         { clinicaId: CLINICA_B, nome: "B", logomarca: null, perfil: "SECRETARIA", tipoClinica: "CLINICA" },
       ]);
+    });
+  });
+
+  describe("travarClinica", () => {
+    it("deve bloquear a linha da clínica informada com SELECT ... FOR UPDATE", async () => {
+      await travarClinica(prismaMock, CLINICA_A);
+
+      expect(prismaMock.$queryRaw).toHaveBeenCalledOnce();
+      const [sql, clinicaId] = prismaMock.$queryRaw.mock.calls[0] as unknown as [TemplateStringsArray, string];
+      expect(sql.join("?")).toBe('SELECT "id" FROM "clinicas" WHERE "id" = ? FOR UPDATE');
+      expect(clinicaId).toBe(CLINICA_A);
     });
   });
 

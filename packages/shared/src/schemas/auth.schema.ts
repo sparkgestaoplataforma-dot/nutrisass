@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { PERFIS_ATRIBUIVEIS } from "../constants/enums.js";
 import { cpfSchema } from "./cpf.schema.js";
 
 export const loginSchema = z.object({
@@ -21,7 +22,8 @@ export const createUsuarioSchema = z.object({
   /** Obrigatório e único entre usuários (independente do CPF de pacientes). */
   cpf: cpfSchema,
   senha: z.string().min(6, "Senha deve ter no mínimo 6 caracteres"),
-  perfil: z.enum(["ADMIN", "NUTRICIONISTA", "SECRETARIA"]),
+  /** Nunca PROPRIETARIO (ver `PERFIS_ATRIBUIVEIS`). */
+  perfil: z.enum(PERFIS_ATRIBUIVEIS),
   crn: z.string().trim().max(30, "CRN deve ter no máximo 30 caracteres").nullable().optional(),
 });
 
@@ -31,7 +33,8 @@ export const updateUsuarioSchema = z.object({
   nome: z.string().min(2, "Nome deve ter no mínimo 2 caracteres").optional(),
   email: z.string().email("E-mail inválido").optional(),
   senha: z.string().min(6, "Senha deve ter no mínimo 6 caracteres").optional().or(z.literal("")),
-  perfil: z.enum(["ADMIN", "NUTRICIONISTA", "SECRETARIA"]).optional(),
+  /** Nunca PROPRIETARIO (ver `PERFIS_ATRIBUIVEIS`). Opcional: a edição do proprietário não o envia. */
+  perfil: z.enum(PERFIS_ATRIBUIVEIS).optional(),
   crn: z.string().trim().max(30, "CRN deve ter no máximo 30 caracteres").nullable().optional(),
 });
 

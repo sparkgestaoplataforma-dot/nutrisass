@@ -109,7 +109,7 @@ describe("onboarding e login: mesmo contrato de antes", () => {
     admin: { nome: "Admin", email: "admin@x.com", cpf: "529.982.247-25", senha: "123456" },
   };
 
-  it("POST /clinica/onboarding com CPF cria clínica, conta (CPF só dígitos) e vínculo ADMIN", async () => {
+  it("POST /clinica/onboarding com CPF cria clínica, conta (CPF só dígitos) e vínculo PROPRIETARIO", async () => {
     prismaMock.usuario.findUnique.mockResolvedValue(null);
     prismaMock.usuario.create.mockResolvedValue({ id: ADMIN_ID } as never);
     prismaMock.clinica.create.mockResolvedValue({ id: CLINICA, nome: "Clínica X", tipo: "CLINICA" } as never);
@@ -121,7 +121,7 @@ describe("onboarding e login: mesmo contrato de antes", () => {
     expect(Object.keys(res.body.data.tokens).sort()).toEqual(["accessToken", "refreshToken"]);
     expect(prismaMock.usuario.create.mock.calls[0][0].data).toMatchObject({ cpf: "52998224725" });
     expect(prismaMock.clinica.create.mock.calls[0][0].data).toMatchObject({
-      vinculosUsuarios: { create: { usuarioId: ADMIN_ID, perfil: "ADMIN", status: "ATIVO" } },
+      vinculosUsuarios: { create: { usuarioId: ADMIN_ID, perfil: "PROPRIETARIO", status: "ATIVO" } },
     });
   });
 
