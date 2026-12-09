@@ -3,7 +3,7 @@
 Este documento consolida as decisões estratégicas, de produto, segurança e arquitetura para transformar o **NutriSaaS** em um SaaS modular escalável, com uma linha de produção de tarefas determinística para agentes de IA (**Antigravity** e **Claude Code**) integrada ao **DockNotes**.
 
 > [!NOTE]
-> **Última sincronização: 2026-12-07** — interrogatório de atualização do plano (perfil `PROPRIETARIO`, planos Gratuito/Plus/Pro, Operador da Plataforma, renome `AceiteTermo` e período de adaptação). As tasks atômicas (1 PR cada) estão em **`plan/backlog-fases-1-a-4.md`**. Para conferir se este plano ficou para trás em relação às regras, aos PRs e ao board, use a skill `sincronizar-plano`.
+> **Última sincronização: 2026-12-09** — interrogatório de atualização do plano em 2026-12-07 (perfil `PROPRIETARIO`, planos Gratuito/Plus/Pro, Operador da Plataforma, renome `AceiteTermo` e período de adaptação) e, em 2026-12-09, a linha de pacientes da matriz de permissões. As tasks atômicas (1 PR cada) estão em **`plan/backlog-fases-1-a-4.md`**. Para conferir se este plano ficou para trás em relação às regras, aos PRs e ao board, use a skill `sincronizar-plano`.
 
 ---
 
@@ -83,6 +83,8 @@ A vitrine tem **3 planos** e o **Pro é a âncora de preço** (o antigo VIP saiu
 | Convênios: criar, editar, excluir | ✅ | ✅ | ❌ | ❌ (só leitura) |
 | Catálogos clínicos (alimentos, exames base, questionários) | ✅ | ✅ | ✅ | ❌ |
 | Dados clínicos (`clinicalGuard`) | ✅ | ✅ | ✅ | ❌ |
+| Pacientes: cadastrar e editar a ficha | ✅ | ✅ | ✅ | ✅ |
+| Pacientes: excluir (encerrar o vínculo) e anonimizar a ficha (LGPD) | ✅ | ✅ | ❌ | ❌ |
 
 - **Ninguém** mexe no vínculo do proprietário (inativar, excluir, trocar perfil). Ele mesmo só edita os próprios dados pessoais; o perfil só muda por **transferência**.
 - A regra da `SECRETARIA` não muda (SAASN-175): só cria e edita usuários `SECRETARIA`, nunca concede perfil clínico nem edita um usuário clínico.
@@ -230,7 +232,7 @@ flowchart TD
 ### Fase 1 — Fundação do Motor de *Entitlements* (`SAASN-85` expandido)
 **Pré-requisitos**: 0.3a.1 e 0.3b mergeados (a migration da F1.1 parte do schema com `PROPRIETARIO` e sem a palavra "assinatura" nos termos).
 1. **F1.1** Schema (`Plano`, `Addon`, `AssinaturaClinica`, `AssinaturaAddon`, `ClinicaEntitlementOverride`, `Fatura`, `FaturaItem`, `ClinicaUsuario.motivoInativacao`/`inativadoEm`) + catálogo inicial (Gratuito, Plus, Pro e add-ons desativados) inserido **pela migration** + chaves de cota/feature em `@nutricao/shared`.
-2. **F1.2** *Backfill* da assinatura `GRATUITO` (só para dev/stage/seed) + onboarding e "criar nova clínica" gravando a assinatura na mesma transação.
+2. **F1.2** *Backfill* da assinatura `GRATUITO` (só para o dev e o seed) + onboarding e "criar nova clínica" gravando a assinatura na mesma transação.
 3. **F1.3** Motor puro `calcularEntitlements` (plano + add-ons + cortesias) + `obterEntitlements` com cache Redis e invalidação.
 4. **F1.4** `featureGuard`, `assertQuota` e contadores de uso únicos.
 5. **F1.5** `GET /api/assinaturas/meus-limites` (limite + uso, todos os perfis, sem dado financeiro) + hook `useEntitlements()`.

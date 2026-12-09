@@ -2,13 +2,13 @@
 
 Complemento da `plan/ordem-de-guerra-nutrisaas.md` (seção 5). Cada task abaixo é **1 PR** saindo da `develop`, no formato da skill `especificar-task`. A **Fase 0.3** e a **Fase 1** estão no contrato completo, prontas para virar card; as Fases 2 a 4 estão no contrato resumido e serão refinadas (`especificar-task`) quando a fase anterior estiver mergeada.
 
-> **Última sincronização: 2026-12-07.** Decisões do interrogatório de atualização: perfil `PROPRIETARIO`, ADMIN como gestor operacional, planos Gratuito/Plus/Pro, Operador da Plataforma, renome `AceiteTermo`, período de adaptação de 60 dias.
+> **Última sincronização: 2026-12-09.** Decisões do interrogatório de 2026-12-07: perfil `PROPRIETARIO`, ADMIN como gestor operacional, planos Gratuito/Plus/Pro, Operador da Plataforma, renome `AceiteTermo`, período de adaptação de 60 dias. Em 2026-12-09, depois da revisão dos PRs #33 (SAASN-188) e #35 (SAASN-195): linha de pacientes na matriz (0.3a.2) e ajustes de front na 0.3a.1.
 
 Convenções que valem para todas as tasks:
 - Erro de validação Zod responde **`422`** (é o que o `errorHandler` faz hoje), não `400`.
 - Código de erro estável vai no campo **`codigo`** da resposta (`AppError(message, status, codigo)` + `CODIGOS_ERRO` em `packages/shared/src/constants/erros.ts`), não `code`.
 - Migrations: gerar com `npx prisma migrate diff --from-schema <schema da develop> --to-schema prisma/schema.prisma --script -o <arquivo>` (o `--from-schema-datamodel` não existe mais no Prisma 7) e conferir o SQL à mão. Dados (catálogo, *backfill*) vão **dentro da migration**, nunca no `prisma/seed.ts` (o seed só roda em dev).
-- **Não há clínicas em produção**: *backfills* existem só para não quebrar dev, stage e seed.
+- **Não há clínicas em produção**: *backfills* existem só para não quebrar o dev e o seed (a `stage` não está em uso por enquanto).
 - Contagens e checagens sujeitas a corrida rodam dentro de `$transaction` **depois** de travar a linha da clínica (`SELECT ... FOR UPDATE`). Hoje esse bloqueio está inline em `garantirOutroAdminAtivo` (`usuarios.service.ts`); a 0.3a.1 o extrai para o helper `travarClinica(tx, clinicaId)` em `apps/api/src/modules/vinculos/infra/vinculos.service.ts`, reaproveitado depois por `assertQuota`.
 
 ---
@@ -82,6 +82,8 @@ Toda clínica passa a ter exatamente um vínculo `PROPRIETARIO`: o dono e respon
   - `apps/api/src/modules/usuarios/infra/usuarios.service.ts` (`excluirUsuario`, `editarUsuario`: vínculo `PROPRIETARIO` → `403`)
   - `apps/api/src/modules/clinica/infra/clinica.service.ts` (`perfilDoResponsavel` some: o criador vira sempre `PROPRIETARIO`; `alterarModoClinica` não altera perfil e exige, para ir a `AUTONOMO`, que o único vínculo ativo seja o do proprietário)
   - Web: `apps/web/src/hooks/useClinicalAccess.ts`, `apps/web/src/pages/Configuracoes/ConfigPage.tsx` (`isAdmin` inclui o proprietário), `apps/web/src/pages/Configuracoes/Usuarios/permissoesUsuarios.ts` (proprietário com os poderes atuais do ADMIN; linha do proprietário sem "Excluir" nem troca de perfil), rótulo "Proprietário" onde o perfil é exibido (`UsuariosConfig.tsx`, `SelecionarClinicaPage.tsx`)
+  - Web, edição da linha do proprietário em Configurações → Usuários (`UsuariosConfig.tsx` e, se o SAASN-188/PR #33 já estiver na develop, `formularioUsuario.ts`, que valida a edição com `updateUsuarioSchema`): o campo de perfil fica oculto e o `perfil` **não** é enviado (é opcional na edição). Sem isso o formulário recusa `PROPRIETARIO` e o proprietário não consegue salvar os próprios dados.
+  - Web, demais checagens de `'ADMIN'` que precisam incluir o proprietário: `pages/Agenda/AgendaPage.tsx`, `pages/Dashboard/DashboardPage.tsx`, `pages/Configuracoes/Convenios/ConveniosConfig.tsx`, `pages/Pacientes/Listagem/PacientesPage.tsx` (`podeCadastrarDefault`), `pages/Pacientes/Prontuario/components/planoAlimentarHelpers.ts` e, se o SAASN-195/PR #35 já estiver na develop, `pages/Pacientes/Listagem/anonimizacaoPaciente.ts` (`podeAnonimizarPaciente`).
   - Testes: `clinicalGuard.spec.ts`, `authMiddleware.spec.ts`, `usuarios.service.spec.ts`, `clinica.service.spec.ts`, `agenda.service.spec.ts`, `permissoesUsuarios.spec.ts`, `clinical-authorization.spec.ts` (acrescentar o perfil na matriz)
 - **Fora do escopo**: rebaixar o ADMIN e remover a regra do último ADMIN (0.3a.2); transferência (0.3a.3); regra 02 / `AGENTS.md` (atualizados na 0.3a.2, com a matriz completa).
 
@@ -91,7 +93,7 @@ Toda clínica passa a ter exatamente um vínculo `PROPRIETARIO`: o dono e respon
   1. Clínicas `CLINICA`: o vínculo `ADMIN` ATIVO com menor `criado_em` vira `PROPRIETARIO`.
   2. Clínicas `AUTONOMO`: o vínculo ATIVO (`NUTRICIONISTA`) vira `PROPRIETARIO`.
   3. `CREATE UNIQUE INDEX "clinica_usuario_um_proprietario" ON "clinica_usuario" ("clinica_id") WHERE "perfil" = 'PROPRIETARIO';`
-  4. Conferência: `SELECT c.id FROM clinicas c WHERE NOT EXISTS (SELECT 1 FROM clinica_usuario cu WHERE cu.clinica_id = c.id AND cu.perfil = 'PROPRIETARIO')` deve voltar vazio no dev/stage.
+  4. Conferência: `SELECT c.id FROM clinicas c WHERE NOT EXISTS (SELECT 1 FROM clinica_usuario cu WHERE cu.clinica_id = c.id AND cu.perfil = 'PROPRIETARIO')` deve voltar vazio no dev.
 - **Zod**: `createUsuarioSchema` e `updateUsuarioSchema` **não** aceitam `PROPRIETARIO` (o perfil só nasce no onboarding, na criação de clínica e na transferência). O tipo `Perfil` exportado inclui o valor novo.
 
 #### Matriz de Segurança, Multi-Tenancy e Plano
@@ -113,6 +115,7 @@ Toda clínica passa a ter exatamente um vínculo `PROPRIETARIO`: o dono e respon
 - [ ] `deve recusar PROPRIETARIO no payload de criar/editar usuário` (`422`)
 - [ ] `deve listar o PROPRIETARIO entre os profissionais de atendimento da agenda`
 - [ ] Web: `não deve exibir excluir nem troca de perfil na linha do proprietário`
+- [ ] Web: `deve salvar a edição da linha do proprietário sem enviar o perfil`
 
 #### Critérios de Aceite
 - [ ] As duas migrations aplicam do zero (`prisma migrate reset`) e sobre a develop; a conferência do *backfill* volta vazia.
@@ -135,8 +138,9 @@ Com o proprietário existindo, o `ADMIN` é rebaixado a gestor operacional: deix
   - `apps/api/src/modules/usuarios/infra/usuarios.service.ts` (`garantirPermissaoSobrePerfil` com 4 perfis; remover `garantirOutroAdminAtivo` e as checagens de último ADMIN e de único usuário em `excluirUsuario`)
   - `apps/api/src/modules/usuarios/infra/usuarios.routes.ts` (exclusão continua `roleGuard('ADMIN')`; o proprietário passa pelo `roleGuard`; a restrição por alvo fica no service)
   - `apps/web/src/pages/Configuracoes/Usuarios/permissoesUsuarios.ts` + spec, `UsuariosConfig.tsx`, `apps/web/src/pages/Configuracoes/ConfigPage.tsx` (abas de dados da clínica e de modo só para o proprietário)
-  - `.agents/rules/02-regras-negocio-seguranca.md` (seção 3 reescrita com a tabela da matriz; remover a regra do último ADMIN) e `AGENTS.md` (seção 3, item 3)
-  - Testes: `usuarios.service.spec.ts`, `clinica.controller.spec.ts`, `clinica.service.spec.ts`
+  - `apps/api/src/modules/pacientes/infra/pacientes.routes.ts` (`DELETE /:id`, que encerra o vínculo, passa a `roleGuard('ADMIN')`; a anonimização do SAASN-195 já usa `roleGuard('ADMIN')`) e `apps/web/src/pages/Pacientes/Listagem/PacientesPage.tsx` (botão "Excluir" só para `PROPRIETARIO` e `ADMIN`; no modo `AUTONOMO`, para o único usuário)
+  - `.agents/rules/02-regras-negocio-seguranca.md` (seção 3 reescrita com a tabela da matriz, incluindo as linhas de pacientes; remover a regra do último ADMIN; no §4.1.6, quem anonimiza passa a ser "o `PROPRIETARIO` ou o `ADMIN`", se o SAASN-195 já estiver na develop) e `AGENTS.md` (seção 3, item 3)
+  - Testes: `usuarios.service.spec.ts`, `clinica.controller.spec.ts`, `clinica.service.spec.ts`, `clinical-authorization.spec.ts` (exclusão de paciente por perfil)
 - **Fora do escopo**: transferência (0.3a.3); `/assinaturas` (Fase 1/2 já nasce com `roleGuard('PROPRIETARIO')` nas rotas financeiras).
 
 #### Contratos de Dados
@@ -151,6 +155,7 @@ Com o proprietário existindo, o `ADMIN` é rebaixado a gestor operacional: deix
 - `ADMIN` em `PUT /clinica` ou `PUT /clinica/tipo` → `403`.
 - `ADMIN` concedendo `ADMIN`, editando ou excluindo um `ADMIN` → `403`.
 - Travas no service (`garantirPermissaoSobrePerfil`), não só na rota.
+- Pacientes: `NUTRICIONISTA` ou `SECRETARIA` em `DELETE /pacientes/:id` → `403` no modo `CLINICA`; cadastrar e editar a ficha seguem abertos a todos os perfis.
 - No modo `AUTONOMO` só existe o proprietário; nada muda para ele.
 
 #### Plano de Testes (TDD)
@@ -161,6 +166,9 @@ Com o proprietário existindo, o `ADMIN` é rebaixado a gestor operacional: deix
 - [ ] `deve permitir ao ADMIN criar, editar e excluir NUTRICIONISTA e SECRETARIA`
 - [ ] `deve permitir ao PROPRIETARIO conceder ADMIN e excluir um ADMIN`
 - [ ] `deve permitir excluir o último ADMIN da clínica` (a regra antiga saiu)
+- [ ] `deve retornar 403 quando NUTRICIONISTA ou SECRETARIA excluir paciente no modo CLINICA`
+- [ ] `deve permitir ao PROPRIETARIO e ao ADMIN excluir paciente`
+- [ ] Web: `não deve exibir Excluir paciente para NUTRICIONISTA e SECRETARIA no modo CLINICA`
 - [ ] Web: `perfis concedíveis por ator seguem a matriz` (`permissoesUsuarios.spec.ts`)
 
 #### Critérios de Aceite
@@ -363,7 +371,7 @@ Arquivo: `apps/api/src/test/catalogo-entitlements.spec.ts`
 - **Depende de**: F1.1, 0.3c
 
 #### Contexto e Objetivo
-Toda clínica passa a ter exatamente uma `AssinaturaClinica`. As existentes (só dev/stage) recebem por migration de dados; as novas, no onboarding e na "criar nova clínica" (0.3c), na mesma transação que cria a clínica.
+Toda clínica passa a ter exatamente uma `AssinaturaClinica`. As existentes (só no dev) recebem por migration de dados; as novas, no onboarding e na "criar nova clínica" (0.3c), na mesma transação que cria a clínica.
 
 #### Escopo Fechado de Arquivos
 - **Criar/Editar**:
