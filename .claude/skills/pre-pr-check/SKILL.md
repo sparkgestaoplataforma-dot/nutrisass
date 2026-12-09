@@ -8,7 +8,7 @@ description: >-
 
 # Skill: Auditoria Pré-PR e Gate de Qualidade (`pre-pr-check`)
 
-Execute todos os passos abaixo antes de concluir uma entrega ou abrir um Pull Request para a `develop` (ou `main` em hotfix/release).
+Execute todos os passos abaixo antes de concluir uma entrega ou abrir um Pull Request para a `develop`. PRs para a `main` (release ou hotfix) são abertos e mergeados manualmente pelo humano (regra 04, seção 0).
 
 ## 1. Auditoria Arquitetural e de Segurança Rápida
 1. **Zero `prisma` em controllers**:
