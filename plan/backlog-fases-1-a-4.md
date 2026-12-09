@@ -22,7 +22,7 @@ Convenções que valem para todas as tasks:
 | P1 | Merge do #24 (SAASN-184) e do #27 (SAASN-190) | ✅ mergeados em 2026-12-07 |
 | P2 | Merge do #28 (SAASN-175) | ✅ mergeado em 2026-12-07 |
 | P3 | SAASN-197 (corrida no `excluirUsuario`) | Substituído pela 0.3a.1/0.3a.2: com o proprietário intocável, a regra do último ADMIN deixa de existir |
-| P4 | Atribuir responsáveis nos cards da Fase 0.3 e da Fase 1 | Humano (UI do DockNotes), depois da criação dos cards |
+| P4 | Atribuir responsáveis nos cards da Fase 0.3 e da Fase 1 | Cards criados (SAASN-200 a 210, ver 0.4); atribuição pelo humano na UI do DockNotes |
 | P5 | Consulta de clínicas órfãs em produção | Removido: não há clínicas em produção |
 
 ### 0.2. Decisões Tomadas (interrogatório de 2026-12-07)
@@ -39,6 +39,22 @@ Convenções que valem para todas as tasks:
 
 ### 0.3. Decisões em Aberto
 Ver a seção 6 do plano (A1 a A6).
+
+### 0.4. Cards no DockNotes (criados em 2026-12-09)
+
+| Task | Card | Responsável sugerido |
+| :--- | :--- | :--- |
+| 0.3a.1 | SAASN-200 | Jeffson |
+| 0.3a.2 | SAASN-201 | Jeffson |
+| 0.3a.3 | SAASN-202 | Jeffson |
+| 0.3b | SAASN-203 | Kevin (depois do SAASN-195) |
+| 0.3c | SAASN-204 | Kevin |
+| F1.1 | SAASN-205 | Jeffson |
+| F1.2 | SAASN-206 | Kevin |
+| F1.3 | SAASN-207 | Jeffson |
+| F1.4 | SAASN-208 | Jeffson |
+| F1.5 | SAASN-209 | Jeffson |
+| F1.6 | SAASN-210 | Kevin |
 
 ---
 
