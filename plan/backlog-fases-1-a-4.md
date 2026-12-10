@@ -556,13 +556,13 @@ Contrato resumido; refinar com `especificar-task` quando a Fase 1 estiver mergea
 
 ## Fase 3 — Painel do Operador da Plataforma (`/backoffice`)
 
-**Pré-requisito**: SAASN-195 (anonimização LGPD), porque o painel lista e suspende clínicas e usuários.
+O operador não anonimiza fichas de paciente: o pedido de eliminação do titular é atendido pela própria clínica (SAASN-195, regra 02 §4.1.6).
 
 | Task | Entrega | Pontos de atenção | Depende de |
 | :--- | :--- | :--- | :--- |
 | **F3.1** [Backoffice] Schema e bootstrap do operador | Modelos `OperadorPlataforma` e `BackofficeAuditLog` (`operadorId`); FK de `ClinicaEntitlementOverride.criadoPorOperadorId`; script CLI para criar operadores (senha digitada no terminal, nunca em arquivo ou seed). `JWT_BACKOFFICE_SECRET` no `env.ts`. | Vários operadores, mesmos poderes; variável no Railway (Talles) | Fase 1 |
 | **F3.2** [Backoffice] Autenticação isolada | `POST /api/backoffice/auth/login` com rate limit; `operadorMiddleware` exigindo `aud: "backoffice"`; token de `Usuario` recusado. Helper `registrarAuditoria(tx, ...)`. | Token de clínica → `401` no backoffice e vice-versa | F3.1 |
-| **F3.3** [Backoffice] Clínicas e usuários | Listagem/detalhe com **só contadores agregados**; suspender/reativar clínica (`Clinica.ativa`) e vínculo (`status` + `motivoInativacao = MANUAL`, nunca o proprietário); **transferência de propriedade** reaproveitando o service da 0.3a.3. Toda mutação audita na mesma transação. | Teste de não-vazamento de dado clínico | F3.2, SAASN-195 |
+| **F3.3** [Backoffice] Clínicas e usuários | Listagem/detalhe com **só contadores agregados**; suspender/reativar clínica (`Clinica.ativa`) e vínculo (`status` + `motivoInativacao = MANUAL`, nunca o proprietário); **transferência de propriedade** reaproveitando o service da 0.3a.3. Toda mutação audita na mesma transação. | Teste de não-vazamento de dado clínico | F3.2 |
 | **F3.4** [Backoffice] Assinaturas, catálogo e cortesias | Trocar plano e add-ons de uma clínica manualmente; CRUD de cortesias (`validoAte` com data ou indeterminada); editar catálogo de planos, add-ons e **pacotes de assento**. Toda escrita chama `invalidarEntitlements`. | *Grandfathering* testado | F3.2 |
 | **F3.5** [Backoffice] Dashboard de métricas | MRR, clínicas por plano e status, crescimento mensal, uso do provedor de e-mail. | Só agregados | F3.4 |
 | **F3.6** [Web] Login e layout do `/backoffice` | `React.lazy`, `backofficeAuthStore`, cliente HTTP próprio. | O bundle das clínicas não importa nada do backoffice | F3.2 |

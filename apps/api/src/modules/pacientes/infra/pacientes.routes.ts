@@ -9,7 +9,7 @@ import {
 } from "@nutricao/shared";
 
 import { validate } from "@/shared/middlewares/validate";
-import { authMiddleware } from "@/shared/middlewares/auth";
+import { authMiddleware, roleGuard } from "@/shared/middlewares/auth";
 import { clinicalGuard } from "@/shared/middlewares/clinicalGuard";
 import { consultaCpfRateLimiter, publicRateLimiter } from "@/shared/middlewares/rateLimiter";
 import * as controller from "./pacientes.controller.js";
@@ -25,13 +25,16 @@ router.post(
   controller.criarAvaliacao,
 );
 
-// Nome do paciente para a tela pública de questionário: rate limit contra varredura de ids (SAASN-190).
-router.get("/:id/nome", publicRateLimiter, controller.buscarNomePorId);
+// Nome do paciente para a tela pública de questionário, lido da ficha da clínica dona
+// do questionário (só vínculo ATIVO). Rate limit contra varredura de ids (SAASN-190).
+router.get("/:id/questionarios/:questionarioId/nome", publicRateLimiter, controller.buscarNomeNoQuestionario);
 
 // Rotas autenticadas
 router.use(authMiddleware);
 
 router.get("/", controller.listar);
+// Antes de "/:id". Pacientes "excluídos" para atender o pedido de eliminação (SAASN-195).
+router.get("/inativos", roleGuard("ADMIN"), controller.listarInativos);
 // CPF no corpo (não na URL) para não ser registrado em logs de acesso.
 router.post(
   "/verificar-cpf",
@@ -48,5 +51,8 @@ router.patch("/:id/identidade", validate(updateIdentidadePacienteSchema), contro
 router.get("/:id/compartilhamento", controller.situacaoCompartilhamento);
 router.post("/:id/compartilhamento/solicitar", controller.solicitarCompartilhamento);
 router.delete("/:id", controller.excluir);
+// Pedido de eliminação do titular (LGPD — SAASN-195): irreversível, somente ADMIN.
+router.get("/:id/anonimizacao/previa", roleGuard("ADMIN"), controller.previaAnonimizacao);
+router.post("/:id/anonimizar", roleGuard("ADMIN"), controller.anonimizar);
 
 export { router as pacientesRoutes };

@@ -1363,13 +1363,126 @@ describe("autorização clínica (HTTP)", () => {
     });
   });
 
+  describe("anonimização da ficha do paciente (LGPD — SAASN-195): somente ADMIN", () => {
+    const previa = (token?: string) => call("GET", `/api/pacientes/${PACIENTE_ID}/anonimizacao/previa`, token);
+    const anonimizar = (token?: string) => call("POST", `/api/pacientes/${PACIENTE_ID}/anonimizar`, token);
+
+    beforeEach(() => {
+      db.$transaction.mockImplementation(async (callback: (tx: typeof prismaMock) => unknown) => callback(prismaMock));
+      mockValue(db.$queryRaw, []);
+      mockValue(db.agendamento.count, 2);
+      mockValue(db.agendamento.deleteMany, { count: 2 });
+      mockValue(db.agendamento.updateMany, { count: 0 });
+      mockValue(db.clinicaPaciente.update, {});
+    });
+
+    const escritas = () => [db.agendamento.deleteMany, db.agendamento.updateMany, db.clinicaPaciente.update];
+
+    it("retorna 401 sem token e não toca o banco", async () => {
+      expect((await previa()).status).toBe(401);
+      expect((await anonimizar()).status).toBe(401);
+      expect(db.agendamento.count).not.toHaveBeenCalled();
+      escritas().forEach((fn) => expect(fn).not.toHaveBeenCalled());
+    });
+
+    it.each<Perfil>(["SECRETARIA", "NUTRICIONISTA"])("retorna 403 para %s em clínica e não toca o banco", async (perfil) => {
+      expect((await previa(tokenFor(perfil, "CLINICA"))).status).toBe(403);
+      expect((await anonimizar(tokenFor(perfil, "CLINICA"))).status).toBe(403);
+      expect(db.agendamento.count).not.toHaveBeenCalled();
+      escritas().forEach((fn) => expect(fn).not.toHaveBeenCalled());
+    });
+
+    it("ADMIN vê a prévia com a quantidade de agendamentos futuros desta clínica", async () => {
+      const res = await previa(tokenFor("ADMIN", "CLINICA"));
+      expect(res.status).toBe(200);
+      expect(res.body.data).toEqual({ agendamentosFuturos: 2 });
+      expect(db.agendamento.count.mock.calls[0][0].where).toMatchObject({ clinicaId: CLINICA_A, pacienteId: PACIENTE_ID });
+    });
+
+    it.each<[Perfil, TipoClinica]>([
+      ["ADMIN", "CLINICA"],
+      ["ADMIN", "AUTONOMO"],
+      ["NUTRICIONISTA", "AUTONOMO"],
+    ])("%s em %s anonimiza somente a ficha e a agenda DESTA clínica", async (perfil, tipoClinica) => {
+      const res = await anonimizar(tokenFor(perfil, tipoClinica));
+      expect(res.status).toBe(200);
+      expect(res.body.data).toEqual({ agendamentosExcluidos: 2 });
+      expect(db.clinicaPaciente.update.mock.calls[0][0].where).toEqual({
+        clinicaId_pacienteId: { clinicaId: CLINICA_A, pacienteId: PACIENTE_ID },
+      });
+      expect(db.agendamento.deleteMany.mock.calls[0][0].where).toMatchObject({ clinicaId: CLINICA_A, pacienteId: PACIENTE_ID });
+      expect(db.paciente.update).not.toHaveBeenCalled();
+      expect(db.paciente.delete).not.toHaveBeenCalled();
+    });
+
+    it("GET /pacientes/inativos: 401 sem token e 403 para SECRETARIA/NUTRICIONISTA, sem tocar o banco", async () => {
+      expect((await call("GET", "/api/pacientes/inativos")).status).toBe(401);
+      for (const perfil of ["SECRETARIA", "NUTRICIONISTA"] as const) {
+        expect((await call("GET", "/api/pacientes/inativos", tokenFor(perfil, "CLINICA"))).status).toBe(403);
+      }
+      expect(db.clinicaPaciente.findMany).not.toHaveBeenCalled();
+    });
+
+    it.each<[Perfil, TipoClinica]>([
+      ["ADMIN", "CLINICA"],
+      ["NUTRICIONISTA", "AUTONOMO"],
+    ])("GET /pacientes/inativos: %s em %s lista só vínculos INATIVOS não anonimizados desta clínica", async (perfil, tipoClinica) => {
+      mockValue(db.clinicaPaciente.findMany, []);
+      mockValue(db.clinicaPaciente.count, 0);
+      const res = await call("GET", "/api/pacientes/inativos", tokenFor(perfil, tipoClinica));
+      expect(res.status).toBe(200);
+      expect(db.clinicaPaciente.findMany.mock.calls[0][0].where).toMatchObject({
+        clinicaId: CLINICA_A,
+        status: "INATIVO",
+        anonimizadoEm: null,
+      });
+    });
+
+    it("ADMIN de uma clínica SEM vínculo com o paciente recebe 404 e nada é gravado", async () => {
+      vinculosPacientes.delete(CLINICA_B);
+      const token = tokenFor("ADMIN", "CLINICA", CLINICA_B);
+
+      expect((await previa(token)).status).toBe(404);
+      expect((await anonimizar(token)).status).toBe(404);
+      expect(db.agendamento.count).not.toHaveBeenCalled();
+      escritas().forEach((fn) => expect(fn).not.toHaveBeenCalled());
+    });
+  });
+
   describe("fluxo público de questionários", () => {
-    it("GET /pacientes/:id/nome responde sem token e expõe somente o nome", async () => {
-      mockValue(db.paciente.findUnique, { nome: "Ana" });
-      const res = await call("GET", `/api/pacientes/${PACIENTE_ID}/nome`);
+    const nomeNoQuestionario = () =>
+      call("GET", `/api/pacientes/${PACIENTE_ID}/questionarios/${QUESTIONARIO_ID}/nome`);
+
+    it("GET /pacientes/:id/questionarios/:qid/nome responde sem token com o nome da ficha da clínica do questionário", async () => {
+      mockValue(db.questionario.findUnique, { clinicaId: CLINICA_A });
+      mockValue(db.clinicaPaciente.findFirst, { nome: "Ana" });
+
+      const res = await nomeNoQuestionario();
+
       expect(res.status).toBe(200);
       expect(res.body.data).toEqual({ nome: "Ana" });
-      expect(db.paciente.findUnique.mock.calls[0][0].select).toEqual({ nome: true });
+      expect(db.clinicaPaciente.findFirst.mock.calls[0][0]).toEqual({
+        where: { clinicaId: CLINICA_A, pacienteId: PACIENTE_ID, status: "ATIVO" },
+        select: { nome: true },
+      });
+      expect(db.paciente.findUnique).not.toHaveBeenCalled();
+    });
+
+    it("GET .../nome não devolve nome de vínculo encerrado ou ficha anonimizada (404)", async () => {
+      mockValue(db.questionario.findUnique, { clinicaId: CLINICA_A });
+      mockValue(db.clinicaPaciente.findFirst, null);
+
+      const res = await nomeNoQuestionario();
+
+      expect(res.status).toBe(404);
+      expect(res.body.data).toBeUndefined();
+    });
+
+    it("a antiga rota pública GET /pacientes/:id/nome deixou de existir (sem token: 401) e não consulta o paciente", async () => {
+      const res = await call("GET", `/api/pacientes/${PACIENTE_ID}/nome`);
+
+      expect(res.status).toBe(401);
+      expect(db.paciente.findUnique).not.toHaveBeenCalled();
     });
 
     const questionarioDaClinicaA = {

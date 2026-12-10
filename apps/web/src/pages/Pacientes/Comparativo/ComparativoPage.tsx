@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import styles from "./ComparativoPage.module.scss";
 import { HeaderComparativo } from "./components/HeaderComparativo";
-import { buscarNomePacientePublico } from "@/services/pacientes";
+import { getPacientePorId } from "@/services/pacientes";
 import {
   getAvaliacoesPorPacienteId,
   DeleteAvaliacao,
@@ -80,9 +80,11 @@ export function ComparativoPage() {
   const [avaliacaoIdParaExcluir, setAvaliacaoIdParaExcluir] =
     useState<string>("");
 
+  // Nome da ficha desta clínica (rota autenticada), não da rota pública do questionário.
   const { data: nomePaciente, isLoading: isLoadingNome } = useQuery({
-    queryKey: ["paciente-nome-publico", pacienteId],
-    queryFn: () => buscarNomePacientePublico(pacienteId!),
+    queryKey: ["paciente", pacienteId],
+    queryFn: () => getPacientePorId(pacienteId!),
+    select: (paciente) => paciente?.nome ?? "",
     enabled: !!pacienteId,
     refetchOnMount: true,
     refetchOnWindowFocus: true,

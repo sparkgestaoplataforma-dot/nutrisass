@@ -9,11 +9,14 @@ import {
   editarPacienteClinica,
   corrigirIdentidadePaciente,
   encerrarVinculoPaciente,
+  previaAnonimizacaoPaciente,
+  anonimizarFichaPaciente,
   criarAvaliacaoPaciente,
-  pegarNomePacientePorId,
+  pegarNomePacienteDoQuestionario,
   pegarAvaliacoesPaciente,
 } from "./pacientes.service";
 import { AppError } from "@/shared/middlewares/errorHandler";
+import { NOME_PACIENTE_ANONIMIZADO } from "@nutricao/shared";
 import * as avaliacoesService from "../../avaliacoes/infra/avaliacoes.service";
 import * as consentimentos from "@/modules/consentimentos/infra/consentimentos.service";
 
@@ -118,6 +121,27 @@ describe("pacientes.service", () => {
       expect(result.total).toBe(1);
     });
 
+    it("situação INATIVO lista vínculos encerrados desta clínica que ainda não foram anonimizados (SAASN-195)", async () => {
+      prismaMock.clinicaPaciente.findMany.mockResolvedValue([]);
+      prismaMock.clinicaPaciente.count.mockResolvedValue(0);
+
+      await listarPacientesClinica(CLINICA, { situacao: "INATIVO", busca: "Maria" });
+
+      const { where } = prismaMock.clinicaPaciente.findMany.mock.calls[0][0] ?? {};
+      expect(where).toMatchObject({ clinicaId: CLINICA, status: "INATIVO", anonimizadoEm: null });
+      expect(prismaMock.clinicaPaciente.count.mock.calls[0][0]?.where).toEqual(where);
+    });
+
+    it("sem situação informada lista somente vínculos ATIVOS (sem filtro de anonimização)", async () => {
+      prismaMock.clinicaPaciente.findMany.mockResolvedValue([]);
+      prismaMock.clinicaPaciente.count.mockResolvedValue(0);
+
+      await listarPacientesClinica(CLINICA);
+
+      const { where } = prismaMock.clinicaPaciente.findMany.mock.calls[0][0] ?? {};
+      expect(where).toEqual({ clinicaId: CLINICA, status: "ATIVO" });
+    });
+
     it("busca por CPF mascarado também procura pelos dígitos", async () => {
       prismaMock.clinicaPaciente.findMany.mockResolvedValue([]);
       prismaMock.clinicaPaciente.count.mockResolvedValue(0);
@@ -219,9 +243,11 @@ describe("pacientes.service", () => {
       await criarPacienteClinica(CLINICA, { ...novo, dataNascimento: "1990-05-20", email: "m@x.com" });
 
       const { data } = prismaMock.paciente.create.mock.calls[0][0];
-      expect(data).toMatchObject({
+      // A identidade global guarda SOMENTE CPF, sexo, nascimento e o e-mail de
+      // identidade: a ficha (nome, contatos, endereço, documentos) fica só no vínculo.
+      const { vinculos: _vinculos, ...identidade } = data;
+      expect(identidade).toEqual({
         cpf: CPF,
-        nome: "Maria",
         sexo: "FEMININO",
         dataNascimento: new Date("1990-05-20"),
         email: "m@x.com",
@@ -407,6 +433,26 @@ describe("pacientes.service", () => {
       expect(prismaMock.paciente.update).not.toHaveBeenCalled();
     });
 
+    it("ficha anonimizada desta clínica é reposta com a NOVA ficha e a marca de anonimização é limpa (SAASN-195)", async () => {
+      identidadeExistente();
+      prismaMock.clinicaPaciente.findUnique.mockReset();
+      prismaMock.clinicaPaciente.findUnique
+        .mockResolvedValueOnce(statusVinculo("INATIVO"))
+        .mockResolvedValueOnce(vinculoCompleto());
+
+      await vincularPacienteExistente(CLINICA, USUARIO, ficha);
+
+      expect(prismaMock.clinicaPaciente.update).toHaveBeenCalledWith({
+        where: chaveVinculo(),
+        data: expect.objectContaining({
+          status: "ATIVO",
+          nome: "Maria (ficha da clínica 1)",
+          anonimizadoEm: null,
+          anonimizadoPorUsuarioId: null,
+        }),
+      });
+    });
+
     it("paciente já ATIVO nesta clínica → 409, sem gravar nada", async () => {
       identidadeExistente();
       prismaMock.clinicaPaciente.findUnique.mockReset();
@@ -588,25 +634,188 @@ describe("pacientes.service", () => {
     });
   });
 
-  describe("pegarNomePacientePorId", () => {
-    it("deve retornar o nome do paciente", async () => {
-      prismaMock.paciente.findUnique.mockResolvedValue({ nome: "João" } as never);
+  describe("previaAnonimizacaoPaciente (SAASN-195)", () => {
+    it("conta somente os agendamentos FUTUROS do paciente nesta clínica", async () => {
+      prismaMock.clinicaPaciente.findUnique.mockResolvedValue(statusVinculo("ATIVO"));
+      prismaMock.agendamento.count.mockResolvedValue(3);
 
-      const result = await pegarNomePacientePorId(PACIENTE);
+      const antes = Date.now();
+      await expect(previaAnonimizacaoPaciente(PACIENTE, CLINICA)).resolves.toEqual({ agendamentosFuturos: 3 });
 
-      expect(prismaMock.paciente.findUnique).toHaveBeenCalledWith({
-        where: { id: PACIENTE },
-        select: { nome: true },
-      });
-      expect(result).toBe("João");
+      const { where } = prismaMock.agendamento.count.mock.calls[0][0] as {
+        where: { clinicaId: string; pacienteId: string; dataHora: { gte: Date } };
+      };
+      expect(where.clinicaId).toBe(CLINICA);
+      expect(where.pacienteId).toBe(PACIENTE);
+      expect(where.dataHora.gte.getTime()).toBeGreaterThanOrEqual(antes);
     });
 
-    it("deve lançar erro se paciente não for encontrado", async () => {
-      prismaMock.paciente.findUnique.mockResolvedValue(null);
+    it("também vale para vínculo já encerrado (INATIVO)", async () => {
+      prismaMock.clinicaPaciente.findUnique.mockResolvedValue(statusVinculo("INATIVO"));
+      prismaMock.agendamento.count.mockResolvedValue(0);
 
-      await expect(pegarNomePacientePorId(PACIENTE)).rejects.toThrow(
-        new AppError("Paciente não encontrado", 404),
-      );
+      await expect(previaAnonimizacaoPaciente(PACIENTE, CLINICA)).resolves.toEqual({ agendamentosFuturos: 0 });
+    });
+
+    it("responde 404 sem vínculo nesta clínica, sem consultar a agenda", async () => {
+      prismaMock.clinicaPaciente.findUnique.mockResolvedValue(null);
+
+      await expect(previaAnonimizacaoPaciente(PACIENTE, CLINICA)).rejects.toMatchObject({ statusCode: 404 });
+      expect(prismaMock.agendamento.count).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("anonimizarFichaPaciente (LGPD art. 18, VI — SAASN-195)", () => {
+    function vinculoParaAnonimizar(status: "ATIVO" | "INATIVO" = "ATIVO", anonimizadoEm: Date | null = null) {
+      prismaMock.clinicaPaciente.findUnique.mockResolvedValue({ status, anonimizadoEm } as never);
+    }
+
+    beforeEach(() => {
+      prismaMock.$queryRaw.mockResolvedValue([] as never);
+      prismaMock.agendamento.deleteMany.mockResolvedValue({ count: 2 });
+      prismaMock.agendamento.updateMany.mockResolvedValue({ count: 1 });
+      prismaMock.clinicaPaciente.update.mockResolvedValue({} as never);
+    });
+
+    it("apaga os dados pessoais da ficha desta clínica, encerra o vínculo e registra quem e quando", async () => {
+      vinculoParaAnonimizar();
+
+      await anonimizarFichaPaciente(PACIENTE, CLINICA, USUARIO);
+
+      expect(prismaMock.clinicaPaciente.update).toHaveBeenCalledTimes(1);
+      expect(prismaMock.clinicaPaciente.update).toHaveBeenCalledWith({
+        where: chaveVinculo(),
+        data: {
+          nome: NOME_PACIENTE_ANONIMIZADO,
+          email: null,
+          telefone: null,
+          whatsapp: null,
+          identidade: null,
+          ufIdentidade: null,
+          orgaoExpedidor: null,
+          endereco: null,
+          bairro: null,
+          municipio: null,
+          uf: null,
+          cep: null,
+          profissao: null,
+          escolaridade: null,
+          nomeMae: null,
+          numeroCarteira: null,
+          validadeCarteira: null,
+          convenioId: null,
+          status: "INATIVO",
+          anonimizadoEm: expect.any(Date),
+          anonimizadoPorUsuarioId: USUARIO,
+        },
+      });
+    });
+
+    it("apaga os agendamentos FUTUROS desta clínica e só limpa a observação dos passados", async () => {
+      vinculoParaAnonimizar();
+
+      const result = await anonimizarFichaPaciente(PACIENTE, CLINICA, USUARIO);
+
+      const { anonimizadoEm } = prismaMock.clinicaPaciente.update.mock.calls[0][0].data as { anonimizadoEm: Date };
+      expect(prismaMock.agendamento.deleteMany).toHaveBeenCalledWith({
+        where: { clinicaId: CLINICA, pacienteId: PACIENTE, dataHora: { gte: anonimizadoEm } },
+      });
+      expect(prismaMock.agendamento.updateMany).toHaveBeenCalledWith({
+        where: { clinicaId: CLINICA, pacienteId: PACIENTE, dataHora: { lt: anonimizadoEm }, observacao: { not: null } },
+        data: { observacao: null },
+      });
+      expect(prismaMock.agendamento.delete).not.toHaveBeenCalled();
+      expect(result).toEqual({ agendamentosExcluidos: 2 });
+    });
+
+    it("executa tudo em uma única transação, com a identidade bloqueada", async () => {
+      vinculoParaAnonimizar();
+
+      await anonimizarFichaPaciente(PACIENTE, CLINICA, USUARIO);
+
+      expect(prismaMock.$transaction).toHaveBeenCalledTimes(1);
+      expect(prismaMock.$queryRaw).toHaveBeenCalledTimes(1);
+    });
+
+    it("nunca altera nem apaga a identidade global, outras fichas ou o histórico clínico", async () => {
+      vinculoParaAnonimizar();
+
+      await anonimizarFichaPaciente(PACIENTE, CLINICA, USUARIO);
+
+      expect(prismaMock.paciente.update).not.toHaveBeenCalled();
+      expect(prismaMock.paciente.delete).not.toHaveBeenCalled();
+      expect(prismaMock.clinicaPaciente.delete).not.toHaveBeenCalled();
+      expect(prismaMock.clinicaPaciente.updateMany).not.toHaveBeenCalled();
+      expect(prismaMock.evolucaoClinica.deleteMany).not.toHaveBeenCalled();
+      expect(prismaMock.medida.deleteMany).not.toHaveBeenCalled();
+      expect(prismaMock.planoAlimentar.deleteMany).not.toHaveBeenCalled();
+    });
+
+    it("também anonimiza um vínculo já encerrado (INATIVO)", async () => {
+      vinculoParaAnonimizar("INATIVO");
+
+      await anonimizarFichaPaciente(PACIENTE, CLINICA, USUARIO);
+
+      expect(prismaMock.clinicaPaciente.update).toHaveBeenCalledTimes(1);
+    });
+
+    it("responde 404 sem vínculo nesta clínica, sem gravar nada", async () => {
+      prismaMock.clinicaPaciente.findUnique.mockResolvedValue(null);
+
+      await expect(anonimizarFichaPaciente(PACIENTE, CLINICA, USUARIO)).rejects.toMatchObject({ statusCode: 404 });
+      expect(prismaMock.agendamento.deleteMany).not.toHaveBeenCalled();
+      expect(prismaMock.clinicaPaciente.update).not.toHaveBeenCalled();
+    });
+
+    it("responde 409 quando a ficha já foi anonimizada, sem gravar nada", async () => {
+      vinculoParaAnonimizar("INATIVO", new Date("2026-12-01"));
+
+      await expect(anonimizarFichaPaciente(PACIENTE, CLINICA, USUARIO)).rejects.toMatchObject({ statusCode: 409 });
+      expect(prismaMock.agendamento.deleteMany).not.toHaveBeenCalled();
+      expect(prismaMock.clinicaPaciente.update).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("pegarNomePacienteDoQuestionario (tela pública do questionário)", () => {
+    const QUESTIONARIO = "questionario-1";
+    const CLINICA_QUESTIONARIO = "clinica-do-questionario";
+
+    it("devolve o nome da ficha da clínica dona do questionário, só com vínculo ATIVO", async () => {
+      prismaMock.questionario.findUnique.mockResolvedValue({ clinicaId: CLINICA_QUESTIONARIO } as never);
+      prismaMock.clinicaPaciente.findFirst.mockResolvedValue({ nome: "Ana da Ficha" } as never);
+
+      await expect(pegarNomePacienteDoQuestionario(PACIENTE, QUESTIONARIO)).resolves.toBe("Ana da Ficha");
+
+      expect(prismaMock.questionario.findUnique).toHaveBeenCalledWith({
+        where: { id: QUESTIONARIO },
+        select: { clinicaId: true },
+      });
+      expect(prismaMock.clinicaPaciente.findFirst).toHaveBeenCalledWith({
+        where: { clinicaId: CLINICA_QUESTIONARIO, pacienteId: PACIENTE, status: "ATIVO" },
+        select: { nome: true },
+      });
+      // Nunca lê a identidade global.
+      expect(prismaMock.paciente.findUnique).not.toHaveBeenCalled();
+    });
+
+    it("vínculo encerrado ou ficha anonimizada (sempre INATIVO) → 404", async () => {
+      prismaMock.questionario.findUnique.mockResolvedValue({ clinicaId: CLINICA_QUESTIONARIO } as never);
+      prismaMock.clinicaPaciente.findFirst.mockResolvedValue(null);
+
+      await expect(pegarNomePacienteDoQuestionario(PACIENTE, QUESTIONARIO)).rejects.toMatchObject({
+        statusCode: 404,
+        message: "Paciente não encontrado",
+      });
+    });
+
+    it("questionário inexistente → mesmo 404, sem consultar o vínculo", async () => {
+      prismaMock.questionario.findUnique.mockResolvedValue(null);
+
+      await expect(pegarNomePacienteDoQuestionario(PACIENTE, QUESTIONARIO)).rejects.toMatchObject({
+        statusCode: 404,
+        message: "Paciente não encontrado",
+      });
+      expect(prismaMock.clinicaPaciente.findFirst).not.toHaveBeenCalled();
     });
   });
 

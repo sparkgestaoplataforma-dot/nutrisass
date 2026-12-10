@@ -1,9 +1,11 @@
 import axios from "axios";
 import { api } from "./api";
 import type {
+  AnonimizacaoPacienteResponse,
   ApiResponse,
   CreatePacienteInput,
   PaginatedResponse,
+  PreviaAnonimizacaoPacienteResponse,
   SituacaoCompartilhamentoHistorico,
   SituacaoCpfPaciente,
   SituacaoCpfPacienteResponse,
@@ -83,6 +85,14 @@ export async function listarPacientes(busca?: string) {
   return res.data!;
 }
 
+/** Pacientes "excluídos" (vínculo encerrado) ainda não anonimizados — só ADMIN (SAASN-195). */
+export async function listarPacientesInativos(busca?: string) {
+  const { data: res } = await api.get<
+    ApiResponse<PaginatedResponse<PacienteListItem>>
+  >("/pacientes/inativos", { params: { busca, limit: 100 } });
+  return res.data!;
+}
+
 export async function getPacientePorId(id: string) {
   const { data } = await api.get<ApiResponse<Paciente & { 
     dataNascimentoFormatada?: string;
@@ -99,9 +109,13 @@ export async function getPacientePorId(id: string) {
   return data.data;
 }
 
-export async function buscarNomePacientePublico(id: string) {
+/**
+ * Nome do paciente na tela PÚBLICA do questionário: vem da ficha da clínica dona do
+ * questionário (só vínculo ativo). Telas autenticadas usam `getPacientePorId`.
+ */
+export async function buscarNomePacientePublico(pacienteId: string, questionarioId: string) {
   const { data } = await publicApi.get<ApiResponse<{ nome: string }>>(
-    `/pacientes/${id}/nome`,
+    `/pacientes/${pacienteId}/questionarios/${questionarioId}/nome`,
   );
 
   return data.data?.nome ?? "";
@@ -161,5 +175,19 @@ export async function solicitarCompartilhamento(id: string) {
 export async function excluirPaciente(id: string) {
   const { data } = await api.delete(`/pacientes/${id}`);
   return data;
+}
+
+/** Quantos agendamentos futuros a anonimização apagará (diálogo de confirmação). */
+export async function obterPreviaAnonimizacao(id: string): Promise<PreviaAnonimizacaoPacienteResponse> {
+  const { data } = await api.get<ApiResponse<PreviaAnonimizacaoPacienteResponse>>(
+    `/pacientes/${id}/anonimizacao/previa`,
+  );
+  return data.data!;
+}
+
+/** Pedido de eliminação do titular (LGPD — SAASN-195): irreversível. */
+export async function anonimizarPaciente(id: string): Promise<AnonimizacaoPacienteResponse> {
+  const { data } = await api.post<ApiResponse<AnonimizacaoPacienteResponse>>(`/pacientes/${id}/anonimizar`);
+  return data.data!;
 }
 
