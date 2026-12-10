@@ -148,10 +148,11 @@ export async function criarAvaliacao(req: Request, res: Response) {
   });
 }
 
-export async function buscarNomePorId(req: Request<{ id: string }>, res: Response) {
-  const id = req.params.id as string;
-
-  const nome = await service.pegarNomePacientePorId(id);
+export async function buscarNomeNoQuestionario(
+  req: Request<{ id: string; questionarioId: string }>,
+  res: Response,
+) {
+  const nome = await service.pegarNomePacienteDoQuestionario(req.params.id, req.params.questionarioId);
 
   return res.json({ success: true, data: { nome } });
 }

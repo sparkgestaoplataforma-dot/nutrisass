@@ -1450,12 +1450,39 @@ describe("autorização clínica (HTTP)", () => {
   });
 
   describe("fluxo público de questionários", () => {
-    it("GET /pacientes/:id/nome responde sem token e expõe somente o nome", async () => {
-      mockValue(db.paciente.findUnique, { nome: "Ana" });
-      const res = await call("GET", `/api/pacientes/${PACIENTE_ID}/nome`);
+    const nomeNoQuestionario = () =>
+      call("GET", `/api/pacientes/${PACIENTE_ID}/questionarios/${QUESTIONARIO_ID}/nome`);
+
+    it("GET /pacientes/:id/questionarios/:qid/nome responde sem token com o nome da ficha da clínica do questionário", async () => {
+      mockValue(db.questionario.findUnique, { clinicaId: CLINICA_A });
+      mockValue(db.clinicaPaciente.findFirst, { nome: "Ana" });
+
+      const res = await nomeNoQuestionario();
+
       expect(res.status).toBe(200);
       expect(res.body.data).toEqual({ nome: "Ana" });
-      expect(db.paciente.findUnique.mock.calls[0][0].select).toEqual({ nome: true });
+      expect(db.clinicaPaciente.findFirst.mock.calls[0][0]).toEqual({
+        where: { clinicaId: CLINICA_A, pacienteId: PACIENTE_ID, status: "ATIVO" },
+        select: { nome: true },
+      });
+      expect(db.paciente.findUnique).not.toHaveBeenCalled();
+    });
+
+    it("GET .../nome não devolve nome de vínculo encerrado ou ficha anonimizada (404)", async () => {
+      mockValue(db.questionario.findUnique, { clinicaId: CLINICA_A });
+      mockValue(db.clinicaPaciente.findFirst, null);
+
+      const res = await nomeNoQuestionario();
+
+      expect(res.status).toBe(404);
+      expect(res.body.data).toBeUndefined();
+    });
+
+    it("a antiga rota pública GET /pacientes/:id/nome deixou de existir (sem token: 401) e não consulta o paciente", async () => {
+      const res = await call("GET", `/api/pacientes/${PACIENTE_ID}/nome`);
+
+      expect(res.status).toBe(401);
+      expect(db.paciente.findUnique).not.toHaveBeenCalled();
     });
 
     const questionarioDaClinicaA = {

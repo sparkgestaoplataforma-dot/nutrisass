@@ -109,9 +109,13 @@ export async function getPacientePorId(id: string) {
   return data.data;
 }
 
-export async function buscarNomePacientePublico(id: string) {
+/**
+ * Nome do paciente na tela PÚBLICA do questionário: vem da ficha da clínica dona do
+ * questionário (só vínculo ativo). Telas autenticadas usam `getPacientePorId`.
+ */
+export async function buscarNomePacientePublico(pacienteId: string, questionarioId: string) {
   const { data } = await publicApi.get<ApiResponse<{ nome: string }>>(
-    `/pacientes/${id}/nome`,
+    `/pacientes/${pacienteId}/questionarios/${questionarioId}/nome`,
   );
 
   return data.data?.nome ?? "";

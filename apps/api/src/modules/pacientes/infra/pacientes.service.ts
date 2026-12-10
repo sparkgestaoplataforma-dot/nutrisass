@@ -293,11 +293,12 @@ export async function criarPacienteClinica(clinicaId: string, input: CreatePacie
   const criado = await prisma.paciente
     .create({
       data: {
-        // Identidade global + cópia inicial dos dados cadastrais (compatibilidade).
-        ...ficha,
+        // Identidade global: só CPF, sexo, nascimento e o e-mail de identidade. A ficha
+        // fica somente no vínculo, sem cópia em `Paciente` (SAASN-195).
         cpf,
         sexo: input.sexo ?? null,
         dataNascimento: dataOuNull(input.dataNascimento),
+        email: ficha.email ?? null,
         vinculos: { create: { ...ficha, clinicaId, convenioId, status: "ATIVO" } },
       },
       select: { id: true },
@@ -632,17 +633,28 @@ export async function criarAvaliacaoPaciente(
   });
 }
 
-export async function pegarNomePacientePorId(id: string) {
-  const paciente = await prisma.paciente.findUnique({
-    where: { id },
+/**
+ * Nome do paciente para a tela PÚBLICA do questionário (link enviado ao paciente).
+ * Vem da ficha da clínica dona do questionário e só com vínculo ATIVO: vínculo
+ * encerrado ou ficha anonimizada (sempre INATIVO) respondem 404, com a mesma mensagem
+ * de questionário inexistente, para não revelar qual dos casos ocorreu.
+ */
+export async function pegarNomePacienteDoQuestionario(pacienteId: string, questionarioId: string) {
+  const naoEncontrado = () => new AppError("Paciente não encontrado", 404);
+
+  const questionario = await prisma.questionario.findUnique({
+    where: { id: questionarioId },
+    select: { clinicaId: true },
+  });
+  if (!questionario) throw naoEncontrado();
+
+  const ficha = await prisma.clinicaPaciente.findFirst({
+    where: { clinicaId: questionario.clinicaId, pacienteId, status: "ATIVO" },
     select: { nome: true },
   });
+  if (!ficha) throw naoEncontrado();
 
-  if (!paciente) {
-    throw new AppError("Paciente não encontrado", 404);
-  }
-
-  return paciente.nome;
+  return ficha.nome;
 }
 
 export async function pegarAvaliacoesPaciente(

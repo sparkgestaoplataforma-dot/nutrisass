@@ -25,8 +25,9 @@ router.post(
   controller.criarAvaliacao,
 );
 
-// Nome do paciente para a tela pública de questionário: rate limit contra varredura de ids (SAASN-190).
-router.get("/:id/nome", publicRateLimiter, controller.buscarNomePorId);
+// Nome do paciente para a tela pública de questionário, lido da ficha da clínica dona
+// do questionário (só vínculo ATIVO). Rate limit contra varredura de ids (SAASN-190).
+router.get("/:id/questionarios/:questionarioId/nome", publicRateLimiter, controller.buscarNomeNoQuestionario);
 
 // Rotas autenticadas
 router.use(authMiddleware);

@@ -12,7 +12,7 @@ import {
   previaAnonimizacaoPaciente,
   anonimizarFichaPaciente,
   criarAvaliacaoPaciente,
-  pegarNomePacientePorId,
+  pegarNomePacienteDoQuestionario,
   pegarAvaliacoesPaciente,
 } from "./pacientes.service";
 import { AppError } from "@/shared/middlewares/errorHandler";
@@ -243,9 +243,11 @@ describe("pacientes.service", () => {
       await criarPacienteClinica(CLINICA, { ...novo, dataNascimento: "1990-05-20", email: "m@x.com" });
 
       const { data } = prismaMock.paciente.create.mock.calls[0][0];
-      expect(data).toMatchObject({
+      // A identidade global guarda SOMENTE CPF, sexo, nascimento e o e-mail de
+      // identidade: a ficha (nome, contatos, endereço, documentos) fica só no vínculo.
+      const { vinculos: _vinculos, ...identidade } = data;
+      expect(identidade).toEqual({
         cpf: CPF,
-        nome: "Maria",
         sexo: "FEMININO",
         dataNascimento: new Date("1990-05-20"),
         email: "m@x.com",
@@ -774,25 +776,46 @@ describe("pacientes.service", () => {
     });
   });
 
-  describe("pegarNomePacientePorId", () => {
-    it("deve retornar o nome do paciente", async () => {
-      prismaMock.paciente.findUnique.mockResolvedValue({ nome: "João" } as never);
+  describe("pegarNomePacienteDoQuestionario (tela pública do questionário)", () => {
+    const QUESTIONARIO = "questionario-1";
+    const CLINICA_QUESTIONARIO = "clinica-do-questionario";
 
-      const result = await pegarNomePacientePorId(PACIENTE);
+    it("devolve o nome da ficha da clínica dona do questionário, só com vínculo ATIVO", async () => {
+      prismaMock.questionario.findUnique.mockResolvedValue({ clinicaId: CLINICA_QUESTIONARIO } as never);
+      prismaMock.clinicaPaciente.findFirst.mockResolvedValue({ nome: "Ana da Ficha" } as never);
 
-      expect(prismaMock.paciente.findUnique).toHaveBeenCalledWith({
-        where: { id: PACIENTE },
+      await expect(pegarNomePacienteDoQuestionario(PACIENTE, QUESTIONARIO)).resolves.toBe("Ana da Ficha");
+
+      expect(prismaMock.questionario.findUnique).toHaveBeenCalledWith({
+        where: { id: QUESTIONARIO },
+        select: { clinicaId: true },
+      });
+      expect(prismaMock.clinicaPaciente.findFirst).toHaveBeenCalledWith({
+        where: { clinicaId: CLINICA_QUESTIONARIO, pacienteId: PACIENTE, status: "ATIVO" },
         select: { nome: true },
       });
-      expect(result).toBe("João");
+      // Nunca lê a identidade global.
+      expect(prismaMock.paciente.findUnique).not.toHaveBeenCalled();
     });
 
-    it("deve lançar erro se paciente não for encontrado", async () => {
-      prismaMock.paciente.findUnique.mockResolvedValue(null);
+    it("vínculo encerrado ou ficha anonimizada (sempre INATIVO) → 404", async () => {
+      prismaMock.questionario.findUnique.mockResolvedValue({ clinicaId: CLINICA_QUESTIONARIO } as never);
+      prismaMock.clinicaPaciente.findFirst.mockResolvedValue(null);
 
-      await expect(pegarNomePacientePorId(PACIENTE)).rejects.toThrow(
-        new AppError("Paciente não encontrado", 404),
-      );
+      await expect(pegarNomePacienteDoQuestionario(PACIENTE, QUESTIONARIO)).rejects.toMatchObject({
+        statusCode: 404,
+        message: "Paciente não encontrado",
+      });
+    });
+
+    it("questionário inexistente → mesmo 404, sem consultar o vínculo", async () => {
+      prismaMock.questionario.findUnique.mockResolvedValue(null);
+
+      await expect(pegarNomePacienteDoQuestionario(PACIENTE, QUESTIONARIO)).rejects.toMatchObject({
+        statusCode: 404,
+        message: "Paciente não encontrado",
+      });
+      expect(prismaMock.clinicaPaciente.findFirst).not.toHaveBeenCalled();
     });
   });
 
