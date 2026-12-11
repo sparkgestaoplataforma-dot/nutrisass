@@ -73,8 +73,8 @@ function chaveVinculo(usuarioId: string, clinicaId: string) {
  * - SECRETARIA gerencia só SECRETARIA: conceder perfil clínico ou mexer na conta de um
  *   clínico daria a ela acesso a prontuário, que a LGPD/CFN reserva a profissionais de
  *   saúde. A autopromoção fica impedida pela mesma regra.
- * - Exceção: o próprio usuário edita os dados pessoais mantendo o perfil (o ADMIN no
- *   próprio cadastro). Qualquer perfil novo é negado por padrão.
+ * Qualquer perfil novo é negado por padrão. A exceção do próprio cadastro fica em
+ * `edicaoDosPropriosDados`, aplicada só na edição (excluir o próprio vínculo segue a matriz).
  */
 function garantirPermissaoSobrePerfil(
   ator: AtorGestaoUsuarios,
@@ -82,14 +82,24 @@ function garantirPermissaoSobrePerfil(
   alvo?: { usuarioId: string; perfilAtual: Perfil },
 ) {
   const geridos = perfisGeridosPor(ator.perfil);
-  const mantemPerfil = perfilDestino === undefined || perfilDestino === alvo?.perfilAtual;
-  if (alvo?.usuarioId === ator.usuarioId && mantemPerfil && geridos.length > 0) return;
-
   const destinoPermitido = perfilDestino === undefined || geridos.includes(perfilDestino);
   const alvoPermitido = alvo === undefined || geridos.includes(alvo.perfilAtual);
   if (!destinoPermitido || !alvoPermitido) {
     throw new AppError("Sem permissão para conceder ou alterar este perfil", 403);
   }
+}
+
+/**
+ * Exceção da matriz, só para a edição: quem gerencia usuários edita os próprios dados
+ * pessoais mantendo o perfil (ex.: o ADMIN no próprio cadastro).
+ */
+function edicaoDosPropriosDados(
+  ator: AtorGestaoUsuarios,
+  perfilDestino: Perfil | undefined,
+  alvo: { usuarioId: string; perfilAtual: Perfil },
+) {
+  const mantemPerfil = perfilDestino === undefined || perfilDestino === alvo.perfilAtual;
+  return alvo.usuarioId === ator.usuarioId && mantemPerfil && perfisGeridosPor(ator.perfil).length > 0;
 }
 
 const MSG_PROPRIETARIO_INTOCAVEL = "O proprietário da clínica não pode ser alterado";
@@ -287,7 +297,8 @@ export async function editarUsuario(
       if (!atual || atual.status !== "ATIVO") throw new AppError("Usuário não encontrado", 404);
 
       garantirProprietarioIntocado({ usuarioId: id, perfilAtual: atual.perfil }, ator, body.perfil);
-      garantirPermissaoSobrePerfil(ator, body.perfil, { usuarioId: id, perfilAtual: atual.perfil });
+      const alvo = { usuarioId: id, perfilAtual: atual.perfil };
+      if (!edicaoDosPropriosDados(ator, body.perfil, alvo)) garantirPermissaoSobrePerfil(ator, body.perfil, alvo);
 
       if (alteraIdentidade && (await identidadeCompartilhada(id, clinicaId, tx))) {
         throw new AppError(

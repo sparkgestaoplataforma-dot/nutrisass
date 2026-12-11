@@ -616,6 +616,16 @@ describe("usuarios.service (contrato atual sobre vínculos ClinicaUsuario)", () 
       expect(prismaMock.clinicaUsuario.update).not.toHaveBeenCalled();
     });
 
+    it("deve retornar 403 quando o ADMIN excluir o próprio vínculo: a exceção do próprio usuário vale só para editar os dados pessoais", async () => {
+      prismaMock.clinicaUsuario.findUnique.mockResolvedValue({ perfil: "ADMIN", status: "ATIVO" } as never);
+
+      await expect(excluirUsuario(ADMIN.usuarioId, CLINICA, ADMIN)).rejects.toThrow(
+        new AppError("Sem permissão para conceder ou alterar este perfil", 403),
+      );
+
+      expect(prismaMock.clinicaUsuario.update).not.toHaveBeenCalled();
+    });
+
     it("deve permitir excluir o último ADMIN da clínica (a regra antiga saiu): o proprietário continua", async () => {
       prismaMock.clinicaUsuario.findUnique.mockResolvedValue({ perfil: "ADMIN", status: "ATIVO" } as never);
 
