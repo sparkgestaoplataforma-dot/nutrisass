@@ -18,3 +18,6 @@ blob-report/
 
 # Configuração local do editor (não versionar)
 .vscode/settings.json
+
+# Worktrees isoladas dos subagentes (revisor adversarial)
+.claude/worktrees/
