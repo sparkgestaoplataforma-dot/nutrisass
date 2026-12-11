@@ -12,6 +12,8 @@ import { listarPacientes, excluirPaciente } from "@/services/pacientes";
 import { useDebounce } from "@/hooks/useDebounce";
 import { ehPerfilClinico } from "@nutricao/shared";
 import { useAuthStore } from "@/stores/authStore";
+import { useIsAutonomo } from "@/hooks/useIsAutonomo";
+import { podeExcluirPaciente } from "./permissoesPacientes";
 import { QuestionarioSelectorModal } from "@/components/QuestionarioSelectorModal/QuestionarioSelectorModal";
 import { DeleteConfirmModal } from "@/components/DeleteConfirmModal/DeleteConfirmModal";
 import { Skeleton } from "@/components/Loading/Skeleton";
@@ -41,6 +43,8 @@ export function PacientesPage() {
   const perfil = (user?.perfil || "").toUpperCase();
   const podeCadastrarDefault = ehPerfilClinico(perfil);
   const isSecretaria = perfil === "SECRETARIA";
+  const isAutonomo = useIsAutonomo();
+  const exibirExcluir = podeExcluirPaciente(perfil, isAutonomo);
 
   const { data, isLoading, isFetching } = useQuery({
     queryKey: ["pacientes", buscaDebounced],
@@ -202,17 +206,19 @@ export function PacientesPage() {
                               strokeWidth={2}
                             />
                           </button>
-                          <button
-                            className={`${styles.actionBtn} ${styles.danger}`}
-                            onClick={() => handleDelete({ id: p.id, nome: p.nome })}
-                            title="Excluir"
-                          >
-                            <HugeiconsIcon
-                              icon={Delete02Icon}
-                              size={16}
-                              strokeWidth={2}
-                            />
-                          </button>
+                          {exibirExcluir && (
+                            <button
+                              className={`${styles.actionBtn} ${styles.danger}`}
+                              onClick={() => handleDelete({ id: p.id, nome: p.nome })}
+                              title="Excluir"
+                            >
+                              <HugeiconsIcon
+                                icon={Delete02Icon}
+                                size={16}
+                                strokeWidth={2}
+                              />
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -268,17 +274,19 @@ export function PacientesPage() {
                         strokeWidth={2}
                       />
                     </button>
-                    <button
-                      className={`${styles.actionBtn} ${styles.danger}`}
-                      onClick={() => handleDelete({ id: p.id, nome: p.nome })}
-                      title="Excluir"
-                    >
-                      <HugeiconsIcon
-                        icon={Delete02Icon}
-                        size={16}
-                        strokeWidth={2}
-                      />
-                    </button>
+                    {exibirExcluir && (
+                      <button
+                        className={`${styles.actionBtn} ${styles.danger}`}
+                        onClick={() => handleDelete({ id: p.id, nome: p.nome })}
+                        title="Excluir"
+                      >
+                        <HugeiconsIcon
+                          icon={Delete02Icon}
+                          size={16}
+                          strokeWidth={2}
+                        />
+                      </button>
+                    )}
                   </div>
                 </div>
               ))}

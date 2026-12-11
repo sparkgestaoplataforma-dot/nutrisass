@@ -44,9 +44,10 @@ export function UsuariosConfig() {
     queryFn: () => listarUsuarios(),
   });
 
-  // Na linha do proprietário o perfil não é exibido nem enviado (SAASN-200).
+  // O perfil só é exibido e enviado quando o ator pode trocá-lo (SAASN-200 e SAASN-201):
+  // nunca na linha do proprietário nem na do próprio ADMIN.
   const usuarioEmEdicao = usuarios.find((u) => u.id === editandoId);
-  const exibirCampoPerfil = !usuarioEmEdicao || podeTrocarPerfil(usuarioEmEdicao.perfil);
+  const exibirCampoPerfil = !usuarioEmEdicao || podeTrocarPerfil(perfilLogado, usuarioEmEdicao.perfil);
 
   const {
     register,
@@ -89,7 +90,7 @@ export function UsuariosConfig() {
   function editar(usuario: UsuarioDaClinica) {
     setEditandoId(usuario.id);
     mutation.reset();
-    reset(valoresEdicaoUsuario(usuario));
+    reset(valoresEdicaoUsuario(usuario, perfilLogado));
     setFormAberto(true);
   }
 

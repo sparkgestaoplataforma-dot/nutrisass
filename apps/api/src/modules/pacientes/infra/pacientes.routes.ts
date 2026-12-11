@@ -9,7 +9,7 @@ import {
 } from "@nutricao/shared";
 
 import { validate } from "@/shared/middlewares/validate";
-import { authMiddleware } from "@/shared/middlewares/auth";
+import { authMiddleware, roleGuard } from "@/shared/middlewares/auth";
 import { clinicalGuard } from "@/shared/middlewares/clinicalGuard";
 import { consultaCpfRateLimiter, publicRateLimiter } from "@/shared/middlewares/rateLimiter";
 import * as controller from "./pacientes.controller.js";
@@ -47,6 +47,8 @@ router.put("/:id", validate(updatePacienteSchema), controller.editar);
 router.patch("/:id/identidade", validate(updateIdentidadePacienteSchema), controller.corrigirIdentidade);
 router.get("/:id/compartilhamento", controller.situacaoCompartilhamento);
 router.post("/:id/compartilhamento/solicitar", controller.solicitarCompartilhamento);
-router.delete("/:id", controller.excluir);
+// Excluir (encerrar o vínculo) é do PROPRIETARIO e do ADMIN; no modo AUTONOMO o roleGuard
+// libera o único usuário (SAASN-201).
+router.delete("/:id", roleGuard("ADMIN"), controller.excluir);
 
 export { router as pacientesRoutes };
