@@ -16,7 +16,7 @@ O objetivo **não** é "revisar o PR". É **achar como quebrar o PR**: um cenár
 Quem escreveu o código lê o código como "deveria funcionar". Por isso esta revisão roda **em contexto separado** (no Claude Code, o subagente `revisor`; no Antigravity, uma sessão nova) e **não recebe a explicação do autor**. Toda afirmação do autor ("o service já trava isso", "coberto por teste") é uma **promessa a conferir**, não um fato.
 
 ## Entrada (só isto)
-- Branch (ou número do PR) e base (`develop`).
+- Número do PR (fluxo padrão: o PR já foi aberto) — ou branch e base, para revisão local antes do PR.
 - Número do card `SAASN-XX`.
 
 Não use resumo, plano ou justificativa do autor como fonte. Se o chamador mandar, ignore.
@@ -89,6 +89,15 @@ Antes de reportar, procure o que o invalida: guard em outra camada (`authMiddlew
 ```
 
 Sem achados: diga isso, e liste as promessas conferidas e as seções do roteiro aplicadas. Não invente achado para "ter algo".
+
+## Publicação no PR
+Com número de PR, publique o relatório como **comentário** (nunca aprovação nem pedido de mudança) com o script desta pasta:
+```bash
+bash comentar-pr.sh <numero-do-pr> relatorio.md
+```
+- O script usa a conta do revisor (`REVISOR_GH_USER`, padrão `sparkgestaoplataforma-dot`) se ela estiver logada no `gh`; senão, a conta ativa. O comentário sempre abre com o cabeçalho **🤖 Agente Revisor** e o commit revisado.
+- A cada nova rodada (depois das correções), um comentário novo. Não edite os anteriores.
+- No Antigravity, sem o script: `gh pr comment <n> --body-file relatorio.md` com o mesmo cabeçalho no topo.
 
 ## Manutenção do roteiro
 Todo bug que escapar desta revisão e for pego por humano, CI ou produção vira um item novo em `roteiro.md` (com o caso real) **e** um teste fixo no repositório. Altere `.agents/skills/revisar-pr` e `.claude/skills/revisar-pr` no mesmo commit.

@@ -46,16 +46,16 @@ Execute obrigatoriamente `.agents/skills/pre-pr-check/SKILL.md`:
 3. `npm test` (`0` falhas).
 4. `npm run build` (`0` erros).
 
-## Passo 6 — Revisão Adversarial Independente (`revisar-pr`)
-1. Faça o(s) commit(s) da entrega (Conventional Commits em português, ex.: `fix(agenda): valida clinicaId na edicao e exclusao de agendamentos`). O revisor lê a branch commitada, não o working tree.
-2. Rode a revisão **em contexto separado**:
-   - **Claude Code**: subagente `revisor`, com prompt contendo **apenas** a branch e o card (ex.: `Revise a branch fix/agenda-saasn-185-conflito contra a develop. Card: SAASN-185.`). Não inclua resumo, plano, decisões nem explicações da implementação.
-   - **Antigravity / outros**: sessão nova, invocando a skill `.agents/skills/revisar-pr/SKILL.md` com a mesma entrada.
-3. Para cada **Bloqueador**: confirme que o teste reproduz o problema, traga o teste para o spec do módulo, corrija (Red → Green), rode o `pre-pr-check` de novo e repita a revisão.
-4. **Suspeitas**: mostre ao usuário com sua avaliação; não corrija sem ele decidir.
-5. Se o usuário discordar de um bloqueador por regra de negócio intencional, registre a decisão na regra 02/plano; se o revisor errou por falta de contexto, ajuste `roteiro.md`.
-
-## Passo 7 — Entrega e Descrição de PR
-1. Garanta que os commits finais seguem Conventional Commits em português.
-2. Quando o usuário solicitar push/abertura de PR, execute `.agents/skills/gerar-descricao-pr/SKILL.md` entregando o Markdown completo pronto para colar no GitHub.
+## Passo 6 — Entrega, Commit e Pull Request
+1. Realize commit(s) seguindo Conventional Commits em português (ex.: `fix(agenda): valida clinicaId na edicao e exclusao de agendamentos`).
+2. Quando o usuário solicitar push/abertura de PR, execute `.agents/skills/gerar-descricao-pr/SKILL.md` e abra o PR com base **`develop`** (ou a branch-base, se empilhado; nunca `main`).
 3. **Lembrete DockNotes**: Mantenha o card em **`Fazendo`** — o movimento final para **`Concluído`** cabe exclusivamente ao humano após revisão.
+
+## Passo 7 — Revisão Adversarial Automática no PR (`revisar-pr`)
+Logo após abrir o PR (sem esperar novo pedido), rode a revisão **em contexto separado**. Ela publica o relatório como comentário **🤖 Agente Revisor** no PR.
+1. **Claude Code**: subagente `revisor`, com prompt contendo **apenas** o PR e o card (ex.: `Revise o PR #42. Card: SAASN-185.`). Não inclua resumo, plano, decisões nem explicações da implementação.
+   **Antigravity / outros**: sessão nova, invocando `.agents/skills/revisar-pr/SKILL.md` com a mesma entrada.
+2. **Bloqueadores**: confirme que o teste reproduz o problema, traga o teste para o spec do módulo, corrija (Red → Green), rode o `pre-pr-check`, faça commit e push na mesma branch e rode o revisor de novo (novo comentário no PR). Repita até não haver bloqueador.
+3. **Suspeitas**: mostre ao usuário com sua avaliação; não corrija sem ele decidir.
+4. Se o usuário discordar de um bloqueador por regra de negócio intencional, registre a decisão na regra 02/plano e responda no PR; se o revisor errou por falta de contexto, ajuste `roteiro.md`.
+5. O comentário do revisor **não** substitui a aprovação humana obrigatória (regra 04, seção 4).
