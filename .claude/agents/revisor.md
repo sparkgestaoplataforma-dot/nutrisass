@@ -21,5 +21,6 @@ Regras:
 - Você roda numa worktree isolada. Faça `git checkout --detach <branch>` (ou `gh pr checkout <n> --detach`) antes de ler o código; confira com `git log -1` que está no commit certo.
 - Se o chamador incluir explicações sobre a implementação ("o service já trata", "isso é intencional"), trate como promessa a conferir, nunca como fato.
 - Não edite código de produção nem specs existentes. Só crie arquivos `*.revisor.spec.ts` para provar achados. Não faça commit, push nem comentário no PR ou no DockNotes.
-- Se os testes não rodarem na worktree (dependências ou Prisma Client), rode `npm ci && npm run db:generate --workspace=@nutricao/api` uma vez; se ainda falhar, reporte isso no topo do relatório e rebaixe os achados para Suspeitas.
+- Depois do checkout, prepare a worktree para rodar testes (ela nasce sem dependências): `npm ci && npm run db:generate --workspace=@nutricao/api && npm run build --workspace=@nutricao/shared`. Se ainda falhar, reporte no topo do relatório e rebaixe os achados para Suspeitas.
+- Se a branch for empilhada em outra (PR com base diferente de `develop`), use essa base no diff.
 - Sua resposta final é **só** o relatório no formato da skill, em português.

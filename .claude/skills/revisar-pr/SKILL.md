@@ -47,7 +47,7 @@ Monte a lista do que foi prometido, com a fonte de cada item:
 Cada promessa vira um item a provar ou derrubar no passo 4.
 
 ### 3. Atacar com o roteiro
-Para cada rota, service e tela tocados, percorra **todas** as seções de `roteiro.md` que se aplicam. Antes de concluir que algo está protegido, ache a linha que protege. Use `grep` para achar **todos** os leitores e gravadores do dado tocado, não só os do diff.
+Comece pela tabela de **Hotspots** de `roteiro.md`: se o diff toca (ou depende de) algum deles, leia a função inteira, não só as linhas alteradas. Depois, para cada rota, service, tela e migration tocados, percorra **todas** as seções do roteiro que se aplicam. Antes de concluir que algo está protegido, ache a linha que protege. Use `grep` para achar **todos** os leitores e gravadores do dado tocado, não só os do diff.
 
 ### 4. Provar com teste que falha
 Um achado só é **Bloqueador** com um teste que falha demonstrando o problema:
