@@ -242,7 +242,7 @@ describe("usuarios.service (contrato atual sobre vínculos ClinicaUsuario)", () 
       });
       // Nome, e-mail, CPF e senha da identidade global nunca são sobrescritos.
       expect(prismaMock.usuario.update).not.toHaveBeenCalled();
-      expect(prismaMock.$transaction).not.toHaveBeenCalled();
+      expect(prismaMock.$transaction).toHaveBeenCalledOnce();
       expect(prismaMock.clinicaUsuario.update).toHaveBeenCalledWith(
         expect.objectContaining({ where: chave, data: { status: "ATIVO", perfil: "NUTRICIONISTA" } }),
       );
@@ -303,6 +303,35 @@ describe("usuarios.service (contrato atual sobre vínculos ClinicaUsuario)", () 
       ).rejects.toMatchObject({ statusCode: 403 });
       expect(prismaMock.clinicaUsuario.create).not.toHaveBeenCalled();
       expect(prismaMock.clinicaUsuario.update).not.toHaveBeenCalled();
+    });
+
+    describe("concorrência com a troca de modo da clínica (review do PR #37)", () => {
+      it("deve bloquear a clínica antes de ler o modo e criar o vínculo na mesma transação", async () => {
+        prismaMock.clinica.findUnique.mockResolvedValue({ tipo: "CLINICA" } as never);
+        prismaMock.usuario.findUnique.mockResolvedValue(null);
+        prismaMock.clinicaUsuario.create.mockResolvedValue(vinculo("NUTRICIONISTA"));
+
+        await criarUsuario(CLINICA, novoUsuario, ADMIN);
+
+        expect(prismaMock.$transaction).toHaveBeenCalledOnce();
+        const lock = prismaMock.$queryRaw.mock.invocationCallOrder[0];
+        expect(lock).toBeLessThan(prismaMock.clinica.findUnique.mock.invocationCallOrder[0]);
+        expect(prismaMock.clinica.findUnique.mock.invocationCallOrder[0]).toBeLessThan(
+          prismaMock.clinicaUsuario.create.mock.invocationCallOrder[0],
+        );
+      });
+
+      it("deve recusar a reativação (400) quando a clínica já estiver AUTONOMO ao obter a trava", async () => {
+        prismaMock.clinica.findUnique.mockResolvedValue({ tipo: "AUTONOMO" } as never);
+        usuariosExistentes({ email: { id: USUARIO } });
+        prismaMock.clinicaUsuario.findUnique.mockResolvedValue({ status: "INATIVO" } as never);
+
+        await expect(criarUsuario(CLINICA, novoUsuario, ADMIN)).rejects.toMatchObject({ statusCode: 400 });
+
+        expect(prismaMock.$queryRaw).toHaveBeenCalledOnce();
+        expect(prismaMock.clinicaUsuario.update).not.toHaveBeenCalled();
+        expect(prismaMock.clinicaUsuario.create).not.toHaveBeenCalled();
+      });
     });
 
     it("SECRETARIA cadastra outra SECRETARIA", async () => {

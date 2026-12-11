@@ -88,7 +88,7 @@ const MSG_PROPRIETARIO_INTOCAVEL = "O proprietário da clínica não pode ser al
 /** O perfil PROPRIETARIO nunca é concedido pela gestão de usuários (defesa além do Zod). */
 function garantirPerfilConcedivel(perfil: Perfil | undefined) {
   if (perfil === "PROPRIETARIO") {
-    throw new AppError("O perfil de proprietário só é atribuído na transferência de propriedade", 403);
+    throw new AppError("O perfil de proprietário não pode ser atribuído pela gestão de usuários", 403);
   }
 }
 
@@ -165,13 +165,23 @@ function conflitoDeIdentidade(err: unknown): never {
  * consulta apenas `Usuario`: o mesmo CPF pode existir em `Paciente`.
  * `usuarioIdPermitido` é a própria identidade em uma reativação.
  */
-export async function garantirCpfDisponivelParaUsuario(cpf: string, usuarioIdPermitido?: string) {
-  const dono = await prisma.usuario.findUnique({ where: { cpf }, select: { id: true } });
+export async function garantirCpfDisponivelParaUsuario(
+  cpf: string,
+  usuarioIdPermitido?: string,
+  db: Prisma.TransactionClient = prisma,
+) {
+  const dono = await db.usuario.findUnique({ where: { cpf }, select: { id: true } });
   if (dono && dono.id !== usuarioIdPermitido) {
     throw new AppError("CPF já cadastrado", 409);
   }
 }
 
+/**
+ * Cadastra (ou reativa) um usuário na clínica. Roda com a clínica bloqueada
+ * (`travarClinica`) e lê o modo dentro da transação: uma troca simultânea para
+ * AUTONOMO (`alterarModoClinica`, que usa a mesma trava) não deixa a clínica no modo
+ * Autônomo com um segundo vínculo ativo.
+ */
 export async function criarUsuario(
   clinicaId: string,
   data: CreateUsuarioInput,
@@ -179,67 +189,73 @@ export async function criarUsuario(
 ) {
   garantirPerfilConcedivel(data.perfil);
 
-  const clinica = await prisma.clinica.findUnique({
-    where: { id: clinicaId },
-    select: { tipo: true },
-  });
-
-  if (clinica?.tipo === "AUTONOMO") {
-    throw new AppError(
-      "Não é possível adicionar novos usuários no modo Autônomo. Migre para o modo Clínica primeiro.",
-      400,
-    );
-  }
-
-  garantirPermissaoSobrePerfil(ator, data.perfil);
-
+  // A identidade global é buscada antes da transação (usuários nunca são apagados e a
+  // unicidade do e-mail é garantida pelo banco). O hash só é gerado para cadastro novo e
+  // fora da transação, para não segurar o bloqueio da clínica durante o bcrypt.
   const existente = await prisma.usuario.findUnique({
     where: { email: data.email },
     select: { id: true },
   });
+  const senhaHash = existente ? null : await bcrypt.hash(data.senha, 10);
 
-  if (existente) {
-    // Mesmo comportamento de antes: e-mail em uso → 409. Única exceção: usuário que já
-    // foi "excluído" desta clínica e não pertence a nenhuma outra — recadastrá-lo
-    // reativa o VÍNCULO. A reativação altera somente o vínculo (situação e perfil
-    // permitido): nome, e-mail, CPF e senha da identidade global nunca são
-    // sobrescritos por esta operação.
-    const vinculo = await prisma.clinicaUsuario.findUnique({
-      where: chaveVinculo(existente.id, clinicaId),
-      select: { status: true },
-    });
-    const podeReativar =
-      vinculo?.status === "INATIVO" && !(await identidadeCompartilhada(existente.id, clinicaId));
-    if (!podeReativar) throw new AppError("E-mail já cadastrado", 409);
+  const vinculo = await prisma
+    .$transaction(async (tx) => {
+      await travarClinica(tx, clinicaId);
 
-    const reativado = await prisma.clinicaUsuario.update({
-      where: chaveVinculo(existente.id, clinicaId),
-      data: { status: "ATIVO", perfil: data.perfil },
-      select: selectUsuarioDaClinica,
-    });
-    return paraUsuarioDaClinica(reativado);
-  }
+      const clinica = await tx.clinica.findUnique({
+        where: { id: clinicaId },
+        select: { tipo: true },
+      });
+      if (clinica?.tipo === "AUTONOMO") {
+        throw new AppError(
+          "Não é possível adicionar novos usuários no modo Autônomo. Migre para o modo Clínica primeiro.",
+          400,
+        );
+      }
 
-  const cpf = normalizarCpf(data.cpf);
-  await garantirCpfDisponivelParaUsuario(cpf);
+      garantirPermissaoSobrePerfil(ator, data.perfil);
 
-  const dadosIdentidade = {
-    nome: data.nome,
-    email: data.email,
-    cpf,
-    senha: await bcrypt.hash(data.senha, 10),
-    crn: data.crn?.trim() || null,
-  };
+      if (existente) {
+        // Mesmo comportamento de antes: e-mail em uso → 409. Única exceção: usuário que já
+        // foi "excluído" desta clínica e não pertence a nenhuma outra — recadastrá-lo
+        // reativa o VÍNCULO. A reativação altera somente o vínculo (situação e perfil
+        // permitido): nome, e-mail, CPF e senha da identidade global nunca são
+        // sobrescritos por esta operação.
+        const atual = await tx.clinicaUsuario.findUnique({
+          where: chaveVinculo(existente.id, clinicaId),
+          select: { status: true },
+        });
+        const podeReativar =
+          atual?.status === "INATIVO" && !(await identidadeCompartilhada(existente.id, clinicaId, tx));
+        if (!podeReativar) throw new AppError("E-mail já cadastrado", 409);
 
-  const vinculo = await prisma.clinicaUsuario
-    .create({
-      data: {
-        perfil: data.perfil,
-        status: "ATIVO",
-        clinica: { connect: { id: clinicaId } },
-        usuario: { create: dadosIdentidade },
-      },
-      select: selectUsuarioDaClinica,
+        return tx.clinicaUsuario.update({
+          where: chaveVinculo(existente.id, clinicaId),
+          data: { status: "ATIVO", perfil: data.perfil },
+          select: selectUsuarioDaClinica,
+        });
+      }
+
+      const cpf = normalizarCpf(data.cpf);
+      await garantirCpfDisponivelParaUsuario(cpf, undefined, tx);
+
+      return tx.clinicaUsuario.create({
+        data: {
+          perfil: data.perfil,
+          status: "ATIVO",
+          clinica: { connect: { id: clinicaId } },
+          usuario: {
+            create: {
+              nome: data.nome,
+              email: data.email,
+              cpf,
+              senha: senhaHash as string,
+              crn: data.crn?.trim() || null,
+            },
+          },
+        },
+        select: selectUsuarioDaClinica,
+      });
     })
     .catch(conflitoDeIdentidade);
 
