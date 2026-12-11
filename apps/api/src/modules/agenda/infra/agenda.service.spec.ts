@@ -45,7 +45,10 @@ function vinculoPaciente(status: "ATIVO" | "INATIVO" | null) {
   prismaMock.clinicaPaciente.findUnique.mockResolvedValue(status ? ({ status } as never) : null);
 }
 
-function vinculoProfissional(perfil: "NUTRICIONISTA" | "ADMIN" | "SECRETARIA", status = "ATIVO") {
+function vinculoProfissional(
+  perfil: "PROPRIETARIO" | "NUTRICIONISTA" | "ADMIN" | "SECRETARIA",
+  status = "ATIVO",
+) {
   prismaMock.clinicaUsuario.findUnique.mockResolvedValue({
     perfil,
     status,
@@ -248,6 +251,16 @@ describe("agenda.service", () => {
         message: "Profissional não encontrado",
       });
       expect(prismaMock.agendamento.create).not.toHaveBeenCalled();
+    });
+
+    it("deve aceitar o PROPRIETARIO como profissional de atendimento da agenda", async () => {
+      vinculoPaciente("ATIVO");
+      vinculoProfissional("PROPRIETARIO");
+      prismaMock.agendamento.create.mockResolvedValue({ paciente: { id: "p", vinculos: [] } } as never);
+
+      await criarAgendamento(input(), USUARIO, CLINICA);
+
+      expect(prismaMock.agendamento.create).toHaveBeenCalledTimes(1);
     });
 
     it("responde 404 se o profissional for SECRETARIA na clínica", async () => {

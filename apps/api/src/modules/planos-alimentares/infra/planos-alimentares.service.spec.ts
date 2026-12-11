@@ -391,6 +391,7 @@ describe("planos-alimentares.service", () => {
     const atorNutri = { usuarioId: "usuario-1", perfil: "NUTRICIONISTA", tipoClinica: "CLINICA" as const };
     const outroNutri = { usuarioId: "usuario-2", perfil: "NUTRICIONISTA", tipoClinica: "CLINICA" as const };
     const atorAdmin = { usuarioId: "admin-1", perfil: "ADMIN", tipoClinica: "CLINICA" as const };
+    const atorProprietario = { usuarioId: "dono-1", perfil: "PROPRIETARIO", tipoClinica: "CLINICA" as const };
     const atorAutonomo = { usuarioId: "usuario-2", perfil: "NUTRICIONISTA", tipoClinica: "AUTONOMO" as const };
 
     function modelo() {
@@ -451,11 +452,14 @@ describe("planos-alimentares.service", () => {
       expect(result.success).toBe(true);
     });
 
-    it("permite que ADMIN exclua modelo compartilhado de outro profissional em CLINICA", async () => {
+    it.each([
+      ["ADMIN", atorAdmin],
+      ["PROPRIETARIO", atorProprietario],
+    ])("permite que %s exclua modelo compartilhado de outro profissional em CLINICA", async (_perfil, ator) => {
       prismaMock.planoAlimentar.findFirst.mockResolvedValue(modelo());
       prismaMock.planoAlimentar.delete.mockResolvedValue({ id: "tpl-1" } as never);
 
-      const result = await excluirPlanoAlimentar("tpl-1", CLINICA, atorAdmin);
+      const result = await excluirPlanoAlimentar("tpl-1", CLINICA, ator);
 
       expect(prismaMock.planoAlimentar.delete).toHaveBeenCalledWith({ where: { id: "tpl-1" } });
       expect(result.success).toBe(true);

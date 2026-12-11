@@ -205,7 +205,7 @@ export function OnboardingPage() {
               <h3 className={styles.sectionTitle}>
                 {tipoSelecionado === "AUTONOMO"
                   ? "Seu Acesso"
-                  : "Seu Acesso (Administrador)"}
+                  : "Seu Acesso (Proprietário)"}
               </h3>
 
               <div className={styles.field}>

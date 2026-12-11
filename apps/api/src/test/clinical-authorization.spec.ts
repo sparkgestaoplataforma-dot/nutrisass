@@ -43,7 +43,7 @@ const EXAME_BASE_ID = "66666666-6666-4666-8666-666666666666";
 const QUESTIONARIO_ID = "77777777-7777-4777-8777-777777777777";
 const PERGUNTA_ID = "88888888-8888-4888-8888-888888888888";
 
-type Perfil = "ADMIN" | "SECRETARIA" | "NUTRICIONISTA";
+type Perfil = "PROPRIETARIO" | "ADMIN" | "SECRETARIA" | "NUTRICIONISTA";
 type TipoClinica = "CLINICA" | "AUTONOMO";
 type MockFn = ReturnType<typeof vi.fn>;
 
@@ -645,7 +645,7 @@ describe("autorização clínica (HTTP)", () => {
       endpoint.dbCalls().forEach((fn) => expect(fn).not.toHaveBeenCalled());
     });
 
-    it.each<Perfil>(["NUTRICIONISTA", "ADMIN"])(
+    it.each<Perfil>(["PROPRIETARIO", "NUTRICIONISTA", "ADMIN"])(
       "permite %s em clínica e aplica o efeito no banco",
       async (perfil) => {
         endpoint.arrange();
@@ -655,7 +655,7 @@ describe("autorização clínica (HTTP)", () => {
       },
     );
 
-    it.each<Perfil>(["ADMIN", "SECRETARIA", "NUTRICIONISTA"])(
+    it.each<Perfil>(["PROPRIETARIO", "ADMIN", "SECRETARIA", "NUTRICIONISTA"])(
       "mantém acesso total para %s em clínica AUTONOMO",
       async (perfil) => {
         endpoint.arrange();
@@ -666,6 +666,7 @@ describe("autorização clínica (HTTP)", () => {
     );
 
     it.each<[Perfil, TipoClinica]>([
+      ["PROPRIETARIO", "CLINICA"],
       ["NUTRICIONISTA", "CLINICA"],
       ["ADMIN", "CLINICA"],
       ["NUTRICIONISTA", "AUTONOMO"],
@@ -1129,8 +1130,8 @@ describe("autorização clínica (HTTP)", () => {
     });
   });
 
-  describe("rotas cadastrais e administrativas permanecem acessíveis a ADMIN e SECRETARIA", () => {
-    describe.each<Perfil>(["ADMIN", "SECRETARIA"])("%s", (perfil) => {
+  describe("rotas cadastrais e administrativas permanecem acessíveis a PROPRIETARIO, ADMIN e SECRETARIA", () => {
+    describe.each<Perfil>(["PROPRIETARIO", "ADMIN", "SECRETARIA"])("%s", (perfil) => {
       const token = () => tokenFor(perfil, "CLINICA");
 
       // Vínculo com a ficha DESTA clínica + identidade global (CPF, sexo, nascimento).
@@ -1640,6 +1641,7 @@ describe("alimentos da clínica: escrita restrita a perfis clínicos (SAASN-183)
     });
 
     it.each<[Perfil, TipoClinica]>([
+      ["PROPRIETARIO", "CLINICA"],
       ["NUTRICIONISTA", "CLINICA"],
       ["ADMIN", "CLINICA"],
       ["SECRETARIA", "AUTONOMO"],

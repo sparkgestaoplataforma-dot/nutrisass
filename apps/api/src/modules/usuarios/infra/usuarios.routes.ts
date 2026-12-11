@@ -28,7 +28,7 @@ router.put("/meu-perfil", validate(updateMeuPerfilSchema), controller.atualizarM
 // sempre da sessão (impede listar profissionais de outra clínica).
 router.get("/nutricionistas/clinicaId/:clinicaId", roleGuard("ADMIN", "NUTRICIONISTA", "SECRETARIA"), controller.listarNutricionistas);
 
-// Gerenciamento de usuários (ADMIN e SECRETARIA)
+// Gerenciamento de usuários (PROPRIETARIO, ADMIN e SECRETARIA; o roleGuard sempre libera o PROPRIETARIO)
 router.get("/", roleGuard("ADMIN", "SECRETARIA"), controller.listar);
 router.post("/", validate(createUsuarioSchema), roleGuard("ADMIN", "SECRETARIA"), controller.criar);
 router.put("/:id", validate(updateUsuarioSchema), roleGuard("ADMIN", "SECRETARIA"), controller.editar);

@@ -1,6 +1,6 @@
 import { prisma, type Prisma } from "@/shared/providers/prisma";
 import { AppError } from "@/shared/middlewares/errorHandler";
-import { CreatePlanoAlimentarInput, UpdatePlanoAlimentarInput } from "@nutricao/shared";
+import { CreatePlanoAlimentarInput, UpdatePlanoAlimentarInput, ehPerfilAdministrador } from "@nutricao/shared";
 import {
   escopoLeituraHistorico,
   escopoLeituraRegistro,
@@ -354,7 +354,7 @@ export async function excluirPlanoAlimentar(
   await garantirPlanoEditavel(existente, clinicaId);
 
   if (existente.isTemplate && actor.tipoClinica !== "AUTONOMO") {
-    const isAdmin = actor.perfil === "ADMIN";
+    const isAdmin = ehPerfilAdministrador(actor.perfil);
     const isAutor = existente.usuarioId === actor.usuarioId;
     if (!isAdmin && !isAutor) {
       throw new AppError(

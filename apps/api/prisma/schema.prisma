@@ -12,7 +12,10 @@ enum TipoClinica {
   CLINICA
 }
 
+/// Perfil do vínculo com a clínica. PROPRIETARIO: dono da clínica, exatamente um por
+/// clínica (ver o índice parcial em `ClinicaUsuario`).
 enum Perfil {
+  PROPRIETARIO
   ADMIN
   NUTRICIONISTA
   SECRETARIA
@@ -139,6 +142,13 @@ model Usuario {
 /// Vínculo entre um `Usuario` (identidade global) e uma `Clinica`.
 /// `perfil` e `status` pertencem ao vínculo, não à identidade global —
 /// um mesmo usuário pode ter perfis diferentes em clínicas diferentes.
+///
+/// Exatamente um PROPRIETARIO por clínica: índice único PARCIAL
+/// `clinica_usuario_um_proprietario` (`clinica_id` WHERE `perfil` = 'PROPRIETARIO'),
+/// criado na migration `*_backfill_proprietario`. O Prisma não representa índices
+/// parciais no schema: migrations geradas com `prisma migrate diff --from-schema`
+/// não o removem, mas, se o `prisma migrate dev` propuser
+/// `DROP INDEX "clinica_usuario_um_proprietario"`, apague essa linha da migration.
 model ClinicaUsuario {
   id           String        @id @default(uuid())
   clinicaId    String        @map("clinica_id")

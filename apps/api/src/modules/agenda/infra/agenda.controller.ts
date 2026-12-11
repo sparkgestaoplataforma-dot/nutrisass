@@ -1,4 +1,5 @@
 import { Request, Response } from "express";
+import { ehPerfilAdministrador } from "@nutricao/shared";
 import { getIO } from "@/shared/providers/socket";
 import { getClinicaId, getUsuarioId } from "@/shared/middlewares/auth";
 import { AppError } from "@/shared/middlewares/errorHandler";
@@ -40,7 +41,7 @@ export async function listar(req: Request, res: Response) {
   const isAutonomo = req.user!.tipoClinica === "AUTONOMO";
   const targetNutricionistaId = isAutonomo
     ? usuarioId
-    : usuarioPerfil === "SECRETARIA" || usuarioPerfil === "ADMIN"
+    : usuarioPerfil === "SECRETARIA" || ehPerfilAdministrador(usuarioPerfil)
       ? nutricionistaId
         ? (nutricionistaId as string)
         : undefined

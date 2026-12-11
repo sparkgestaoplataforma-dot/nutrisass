@@ -10,6 +10,7 @@ import {
 } from "@hugeicons/core-free-icons";
 import { listarPacientes, excluirPaciente } from "@/services/pacientes";
 import { useDebounce } from "@/hooks/useDebounce";
+import { ehPerfilClinico } from "@nutricao/shared";
 import { useAuthStore } from "@/stores/authStore";
 import { QuestionarioSelectorModal } from "@/components/QuestionarioSelectorModal/QuestionarioSelectorModal";
 import { DeleteConfirmModal } from "@/components/DeleteConfirmModal/DeleteConfirmModal";
@@ -38,7 +39,7 @@ export function PacientesPage() {
   const user = useAuthStore((state) => state.user);
 
   const perfil = (user?.perfil || "").toUpperCase();
-  const podeCadastrarDefault = perfil === "ADMIN" || perfil === "NUTRICIONISTA";
+  const podeCadastrarDefault = ehPerfilClinico(perfil);
   const isSecretaria = perfil === "SECRETARIA";
 
   const { data, isLoading, isFetching } = useQuery({

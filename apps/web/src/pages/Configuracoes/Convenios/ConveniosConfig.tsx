@@ -19,7 +19,7 @@ import {
 import { useAuthStore } from '@/stores/authStore';
 import { useIsAutonomo } from '@/hooks/useIsAutonomo';
 import { useDebounce } from '@/hooks/useDebounce';
-import type { CreateConvenioInput } from '@nutricao/shared';
+import { ehPerfilAdministrador, type CreateConvenioInput } from '@nutricao/shared';
 import styles from '../ConfigPage.module.scss';
 import { LogoUpload } from '../components/LogoUpload';
 import { Skeleton } from '@/components/Loading/Skeleton';
@@ -34,7 +34,7 @@ interface Convenio {
 export function ConveniosConfig() {
   const user = useAuthStore((s) => s.user);
   const isAutonomo = useIsAutonomo();
-  const isAdmin = user?.perfil === 'ADMIN' || isAutonomo;
+  const isAdmin = ehPerfilAdministrador(user?.perfil) || isAutonomo;
 
   const [formAberto, setFormAberto] = useState(false);
   const [editandoId, setEditandoId] = useState<string | null>(null);

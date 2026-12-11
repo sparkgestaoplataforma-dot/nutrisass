@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ehPerfilAdministrador } from "@nutricao/shared";
 import { prisma } from "@/shared/providers/prisma";
 import { fichaDoPaciente, pacienteNaClinica } from "@/modules/vinculos/infra/vinculos.service";
 
@@ -7,7 +8,7 @@ export async function pegarDadosDashboard(
   usuarioId?: string,
   perfil?: string,
 ) {
-  const isSecretariaOrAdmin = perfil === "SECRETARIA" || perfil === "ADMIN";
+  const isSecretariaOrAdmin = perfil === "SECRETARIA" || ehPerfilAdministrador(perfil);
 
   const schema = z.object({
     clinicaId: z.string().uuid("ID da clínica inválido"),

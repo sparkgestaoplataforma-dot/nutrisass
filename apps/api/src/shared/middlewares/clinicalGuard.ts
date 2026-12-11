@@ -1,4 +1,5 @@
 import { Request, Response, NextFunction } from 'express';
+import { ehPerfilClinico } from '@nutricao/shared';
 import { AppError } from './errorHandler.js';
 
 /**
@@ -7,7 +8,7 @@ import { AppError } from './errorHandler.js';
  * a partir do vínculo `ClinicaUsuario` ATIVO na clínica da sessão (nunca do token).
  *
  * - AUTONOMO: acesso total aos recursos da própria clínica (mesma regra do `roleGuard`).
- * - ADMIN, NUTRICIONISTA: acesso permitido.
+ * - PROPRIETARIO, ADMIN, NUTRICIONISTA (`PERFIS_CLINICOS`): acesso permitido.
  * - SECRETARIA e qualquer outro perfil: acesso negado (403).
  *
  * Não substitui o isolamento por `clinicaId`, que continua sendo aplicado nas consultas.
@@ -21,7 +22,7 @@ export function clinicalGuard(req: Request, _res: Response, next: NextFunction) 
     return next();
   }
 
-  if (req.user.perfil !== 'NUTRICIONISTA' && req.user.perfil !== 'ADMIN') {
+  if (!ehPerfilClinico(req.user.perfil)) {
     throw new AppError('Sem permissão para acessar registros clínicos', 403);
   }
 

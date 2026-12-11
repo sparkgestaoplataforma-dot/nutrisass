@@ -11,7 +11,7 @@ router.use(authMiddleware);
 
 router.get("/", controller.listar);
 router.get("/:id", controller.buscarPorId);
-// Escrita restrita a perfis clínicos (ADMIN/NUTRICIONISTA; AUTONOMO libera todos).
+// Escrita restrita a perfis clínicos (PROPRIETARIO/ADMIN/NUTRICIONISTA; AUTONOMO libera todos).
 router.post("/", clinicalGuard, validate(alimentoSchema), controller.criar);
 router.put("/:id", clinicalGuard, validate(alimentoSchema), controller.atualizar);
 router.delete("/:id", clinicalGuard, controller.excluir);
