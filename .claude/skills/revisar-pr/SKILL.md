@@ -96,7 +96,7 @@ Com número de PR, publique o relatório como **comentário** (nunca aprovação
 bash comentar-pr.sh <numero-do-pr> relatorio.md
 ```
 - O script usa a conta do revisor (`REVISOR_GH_USER`, padrão `sparkgestaoplataforma-dot`) se ela estiver logada no `gh`; senão, a conta ativa. O comentário sempre abre com o cabeçalho **🤖 Agente Revisor** e o commit revisado.
-- A cada nova rodada (depois das correções), um comentário novo. Não edite os anteriores.
+- Só a primeira rodada, logo após abrir o PR, é automática. Rodadas seguintes só com aval explícito do usuário; cada uma gera um comentário novo (não edite os anteriores).
 - No Antigravity, sem o script: `gh pr comment <n> --body-file relatorio.md` com o mesmo cabeçalho no topo.
 
 ## Manutenção do roteiro
