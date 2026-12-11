@@ -88,7 +88,7 @@ describe('valores iniciais do formulário', () => {
       email: 'bia@clinica.com',
       perfil: 'SECRETARIA',
       crn: null,
-    });
+    }, 'ADMIN');
     expect(valores).toEqual({
       nome: 'Bia',
       email: 'bia@clinica.com',
@@ -110,7 +110,7 @@ describe('edição da linha do proprietário (SAASN-200)', () => {
   };
 
   it('deve salvar a edição da linha do proprietário sem enviar o perfil', async () => {
-    const valores = valoresEdicaoUsuario(proprietario);
+    const valores = valoresEdicaoUsuario(proprietario, 'PROPRIETARIO');
     expect(valores.perfil).toBeUndefined();
 
     const r = await validar('edicao', { ...valores, nome: 'Dona Clínica Silva' });
@@ -123,5 +123,15 @@ describe('edição da linha do proprietário (SAASN-200)', () => {
   it('o contrato de edição continua recusando o perfil PROPRIETARIO no payload', async () => {
     const r = await validar('edicao', { ...novoValido, cpf: '', senha: '', perfil: 'PROPRIETARIO' });
     expect(r.errors.perfil).toBeDefined();
+  });
+});
+
+describe('edição do próprio cadastro pelo ADMIN (SAASN-201)', () => {
+  it('não carrega o perfil: o ADMIN não troca o próprio perfil, só os dados pessoais', () => {
+    const valores = valoresEdicaoUsuario(
+      { id: 'adm', nome: 'Gestor', email: 'gestor@clinica.com', perfil: 'ADMIN', crn: null },
+      'ADMIN',
+    );
+    expect(valores.perfil).toBeUndefined();
   });
 });

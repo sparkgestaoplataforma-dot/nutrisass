@@ -9,7 +9,8 @@ const clinicaRoutes = Router();
 
 clinicaRoutes.post('/onboarding', onboardingRateLimiter, validate(onboardingSchema), controller.onboarding);
 clinicaRoutes.get('/', authMiddleware, controller.getClinica);
-clinicaRoutes.put('/', authMiddleware, roleGuard('ADMIN'), validate(updateClinicaSchema), controller.atualizarClinica);
-clinicaRoutes.put('/tipo', authMiddleware, roleGuard('ADMIN'), validate(alterarTipoSchema), controller.alterarTipoClinica);
+// Dados da clínica e modo de operação são só do proprietário (SAASN-201).
+clinicaRoutes.put('/', authMiddleware, roleGuard('PROPRIETARIO'), validate(updateClinicaSchema), controller.atualizarClinica);
+clinicaRoutes.put('/tipo', authMiddleware, roleGuard('PROPRIETARIO'), validate(alterarTipoSchema), controller.alterarTipoClinica);
 
 export { clinicaRoutes };

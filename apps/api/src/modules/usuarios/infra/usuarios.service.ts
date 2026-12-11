@@ -1,8 +1,8 @@
 import bcrypt from "bcryptjs";
 import {
   normalizarCpf,
-  PERFIS_ADMINISTRADORES,
   PERFIS_CLINICOS,
+  perfisGeridosPor,
   type CreateUsuarioInput,
   type Perfil,
   type UpdateMeuPerfilInput,
@@ -29,6 +29,9 @@ import { emailRedefinicaoSenha } from "./usuarios.emails.js";
  * - O vínculo PROPRIETARIO (dono da clínica, SAASN-200) é intocável por aqui: ninguém o
  *   concede, exclui ou altera; o próprio dono só edita os dados pessoais. Ele nasce no
  *   onboarding/criação de clínica e muda de mãos apenas pela transferência de propriedade.
+ * - Quem concede, edita e exclui cada perfil segue a matriz `perfisGeridosPor`
+ *   (`@nutricao/shared`, SAASN-201), a mesma que a tela usa. Como a clínica sempre tem o
+ *   proprietário, não há regra de "último ADMIN" nem de "único usuário".
  */
 
 /** Quem executa a operação, com o perfil do vínculo na clínica ativa. */
@@ -63,22 +66,28 @@ function chaveVinculo(usuarioId: string, clinicaId: string) {
 }
 
 /**
- * SECRETARIA gerencia apenas vínculos SECRETARIA (SAASN-175). Conceder um perfil
- * clínico (ADMIN/NUTRICIONISTA) ou mexer na conta de um clínico (PROPRIETARIO incluído) daria
- * a ela acesso a prontuário, que a LGPD/CFN reserva a profissionais de saúde.
- * Como o alvo também precisa ser SECRETARIA e o destino só pode ser SECRETARIA, a
- * autopromoção fica impedida pela mesma regra. Qualquer perfil novo é negado por padrão.
+ * Matriz da gestão de usuários (SAASN-175 e SAASN-201), na tabela `perfisGeridosPor`:
+ * o ator só concede perfis que gerencia e só edita ou exclui quem tem um desses perfis.
+ * - ADMIN, gestor operacional, gerencia NUTRICIONISTA e SECRETARIA: não concede ADMIN
+ *   nem mexe em outro ADMIN. O PROPRIETARIO gerencia também o ADMIN.
+ * - SECRETARIA gerencia só SECRETARIA: conceder perfil clínico ou mexer na conta de um
+ *   clínico daria a ela acesso a prontuário, que a LGPD/CFN reserva a profissionais de
+ *   saúde. A autopromoção fica impedida pela mesma regra.
+ * - Exceção: o próprio usuário edita os dados pessoais mantendo o perfil (o ADMIN no
+ *   próprio cadastro). Qualquer perfil novo é negado por padrão.
  */
 function garantirPermissaoSobrePerfil(
   ator: AtorGestaoUsuarios,
   perfilDestino: Perfil | undefined,
-  alvo?: { perfilAtual: Perfil },
+  alvo?: { usuarioId: string; perfilAtual: Perfil },
 ) {
-  if (ator.perfil !== "SECRETARIA") return;
+  const geridos = perfisGeridosPor(ator.perfil);
+  const mantemPerfil = perfilDestino === undefined || perfilDestino === alvo?.perfilAtual;
+  if (alvo?.usuarioId === ator.usuarioId && mantemPerfil && geridos.length > 0) return;
 
-  const concedePerfilClinico = perfilDestino !== undefined && perfilDestino !== "SECRETARIA";
-  const alvoClinico = alvo !== undefined && alvo.perfilAtual !== "SECRETARIA";
-  if (concedePerfilClinico || alvoClinico) {
+  const destinoPermitido = perfilDestino === undefined || geridos.includes(perfilDestino);
+  const alvoPermitido = alvo === undefined || geridos.includes(alvo.perfilAtual);
+  if (!destinoPermitido || !alvoPermitido) {
     throw new AppError("Sem permissão para conceder ou alterar este perfil", 403);
   }
 }
@@ -105,17 +114,6 @@ function garantirProprietarioIntocado(
   if (ator.usuarioId !== alvo.usuarioId || perfilDestino !== undefined) {
     throw new AppError(MSG_PROPRIETARIO_INTOCAVEL, 403);
   }
-}
-
-/**
- * Quantos administradores (PROPRIETARIO + ADMIN) ativos a clínica tem. Deve rodar com
- * a clínica bloqueada (`travarClinica`): operações simultâneas que tiram administradores
- * são serializadas e a segunda vê a contagem já atualizada.
- */
-function contarAdministradoresAtivos(tx: Prisma.TransactionClient, clinicaId: string) {
-  return tx.clinicaUsuario.count({
-    where: { clinicaId, status: "ATIVO", perfil: { in: [...PERFIS_ADMINISTRADORES] } },
-  });
 }
 
 export async function pegarUsuarios(clinicaId: string) {
@@ -280,8 +278,7 @@ export async function editarUsuario(
 
   const vinculo = await prisma
     .$transaction(async (tx) => {
-      // Bloqueio antes da leitura: o perfil lido (proprietário, último administrador)
-      // não muda até o fim da transação.
+      // Bloqueio antes da leitura: o perfil lido não muda até o fim da transação.
       await travarClinica(tx, clinicaId);
       const atual = await tx.clinicaUsuario.findUnique({
         where: chaveVinculo(id, clinicaId),
@@ -290,18 +287,13 @@ export async function editarUsuario(
       if (!atual || atual.status !== "ATIVO") throw new AppError("Usuário não encontrado", 404);
 
       garantirProprietarioIntocado({ usuarioId: id, perfilAtual: atual.perfil }, ator, body.perfil);
-      garantirPermissaoSobrePerfil(ator, body.perfil, { perfilAtual: atual.perfil });
+      garantirPermissaoSobrePerfil(ator, body.perfil, { usuarioId: id, perfilAtual: atual.perfil });
 
       if (alteraIdentidade && (await identidadeCompartilhada(id, clinicaId, tx))) {
         throw new AppError(
           "Os dados pessoais deste usuário são compartilhados com outra clínica e só podem ser alterados por ele mesmo.",
           403,
         );
-      }
-
-      const rebaixaAdmin = atual.perfil === "ADMIN" && body.perfil !== undefined && body.perfil !== "ADMIN";
-      if (rebaixaAdmin && (await contarAdministradoresAtivos(tx, clinicaId)) <= 1) {
-        throw new AppError("Não é possível rebaixar o último administrador", 400);
       }
 
       if (alteraIdentidade) {
@@ -319,12 +311,12 @@ export async function editarUsuario(
 }
 
 /**
- * "Excluir usuário" da tela atual: encerra o vínculo com a clínica (INATIVO), com as
- * mesmas regras de antes. A identidade global e o histórico não são apagados.
- * O vínculo do proprietário não pode ser encerrado (403). Roda com a clínica bloqueada:
- * duas exclusões simultâneas não deixam a clínica sem usuário ou sem administrador.
+ * "Excluir usuário" da tela atual: encerra o vínculo com a clínica (INATIVO). A identidade
+ * global e o histórico não são apagados. O vínculo do proprietário não pode ser encerrado
+ * (403) e o ator só exclui perfis que gerencia (o ADMIN não exclui outro ADMIN). Roda com
+ * a clínica bloqueada, para o perfil lido não mudar até o fim da transação.
  */
-export async function excluirUsuario(id: string, clinicaId: string) {
+export async function excluirUsuario(id: string, clinicaId: string, ator: AtorGestaoUsuarios) {
   await prisma.$transaction(async (tx) => {
     await travarClinica(tx, clinicaId);
     const atual = await tx.clinicaUsuario.findUnique({
@@ -333,17 +325,7 @@ export async function excluirUsuario(id: string, clinicaId: string) {
     });
     if (!atual || atual.status !== "ATIVO") throw new AppError("Usuário não encontrado", 404);
     if (atual.perfil === "PROPRIETARIO") throw new AppError(MSG_PROPRIETARIO_INTOCAVEL, 403);
-
-    const totalUsuarios = await tx.clinicaUsuario.count({
-      where: { clinicaId, status: "ATIVO" },
-    });
-    if (totalUsuarios <= 1) {
-      throw new AppError("Não é possível excluir o único usuário do consultório/clínica.", 400);
-    }
-
-    if (atual.perfil === "ADMIN" && (await contarAdministradoresAtivos(tx, clinicaId)) <= 1) {
-      throw new AppError("Não é possível excluir o último administrador", 400);
-    }
+    garantirPermissaoSobrePerfil(ator, undefined, { usuarioId: id, perfilAtual: atual.perfil });
 
     await tx.clinicaUsuario.update({
       where: chaveVinculo(id, clinicaId),

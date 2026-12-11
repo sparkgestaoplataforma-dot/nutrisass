@@ -18,6 +18,7 @@ import { relatoriosRoutes } from "@/modules/relatorios/infra/relatorios.routes";
 import { dashboardRoutes } from "@/modules/dashboard/infra/dashboard.routes";
 import { alimentosRoutes } from "@/modules/alimentos/infra/alimentos.routes";
 import { usuariosRoutes } from "@/modules/usuarios/infra/usuarios.routes";
+import { clinicaRoutes } from "@/modules/clinica/infra/clinica.routes";
 
 // Evita conexão real com o Redis. `sessoes` simula o refresh token VIGENTE de cada
 // sessão: o authMiddleware só aceita access tokens do contexto (`ctx`) registrado.
@@ -66,6 +67,7 @@ beforeAll(async () => {
   app.use("/api/dashboard", dashboardRoutes);
   app.use("/api/alimentos", alimentosRoutes);
   app.use("/api/usuarios", usuariosRoutes);
+  app.use("/api/clinica", clinicaRoutes);
   app.use(errorHandler);
 
   await new Promise<void>((resolve) => {
@@ -1290,16 +1292,6 @@ describe("autorização clínica (HTTP)", () => {
         });
       });
 
-      it("DELETE /pacientes/:id encerra o vínculo sem excluir a identidade nem o histórico", async () => {
-        const res = await call("DELETE", `/api/pacientes/${PACIENTE_ID}`, token());
-        expect(res.status).toBe(200);
-        expect(db.clinicaPaciente.update).toHaveBeenCalledWith({
-          where: { clinicaId_pacienteId: { clinicaId: CLINICA_A, pacienteId: PACIENTE_ID } },
-          data: { status: "INATIVO" },
-        });
-        expect(db.paciente.delete).not.toHaveBeenCalled();
-      });
-
       it("GET /exames/base (catálogo) retorna 200", async () => {
         mockValue(db.exameBase.findMany, []);
         const res = await call("GET", "/api/exames/base", token());
@@ -1362,6 +1354,30 @@ describe("autorização clínica (HTTP)", () => {
         expect(res.body.data).not.toHaveProperty("medidas");
       });
     });
+  });
+
+  describe("exclusão de paciente: só PROPRIETARIO e ADMIN (SAASN-201)", () => {
+    it.each<Perfil>(["PROPRIETARIO", "ADMIN"])(
+      "deve permitir ao %s excluir paciente: encerra o vínculo sem excluir a identidade nem o histórico",
+      async (perfil) => {
+        const res = await call("DELETE", `/api/pacientes/${PACIENTE_ID}`, tokenFor(perfil, "CLINICA"));
+        expect(res.status).toBe(200);
+        expect(db.clinicaPaciente.update).toHaveBeenCalledWith({
+          where: { clinicaId_pacienteId: { clinicaId: CLINICA_A, pacienteId: PACIENTE_ID } },
+          data: { status: "INATIVO" },
+        });
+        expect(db.paciente.delete).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each<Perfil>(["NUTRICIONISTA", "SECRETARIA"])(
+      "deve retornar 403 quando %s excluir paciente no modo CLINICA",
+      async (perfil) => {
+        const res = await call("DELETE", `/api/pacientes/${PACIENTE_ID}`, tokenFor(perfil, "CLINICA"));
+        expect(res.status).toBe(403);
+        expect(db.clinicaPaciente.update).not.toHaveBeenCalled();
+      },
+    );
   });
 
   describe("fluxo público de questionários", () => {
@@ -1735,11 +1751,89 @@ describe("gestão de usuários: SECRETARIA só gerencia SECRETARIA (SAASN-175)",
     expect(db.usuario.update).toHaveBeenCalledTimes(1);
   });
 
-  it("PUT /usuarios/:id: ADMIN não rebaixa o último ADMIN da clínica (400)", async () => {
+});
+
+/**
+ * Matriz de permissões (SAASN-201): o ADMIN é gestor operacional. Dados da clínica e
+ * modo de operação são do PROPRIETARIO; só ele concede, edita e exclui ADMIN.
+ */
+describe("matriz de permissões: ADMIN como gestor operacional (SAASN-201)", () => {
+  const ALVO_ID = "99999999-9999-4999-8999-999999999999";
+  const formulario = {
+    nome: "Maria",
+    email: "maria@nutri.com",
+    cpf: "529.982.247-25",
+    senha: "segredo1",
+    crn: "",
+  };
+  const vinculoCriado = (perfil: Perfil) => ({
+    perfil,
+    usuario: { id: ALVO_ID, nome: "Maria", email: "maria@nutri.com", crn: null, criadoEm: new Date("2026-01-01") },
+  });
+
+  beforeEach(() => {
+    mockValue(db.clinica.findUnique, { tipo: "CLINICA" });
+    mockValue(db.usuario.findUnique, null);
+    mockValue(db.clinicaUsuario.count, 0);
+    db.$transaction.mockImplementation(async (callback: any) => callback(prismaMock));
+  });
+
+  it.each<Perfil>(["ADMIN", "NUTRICIONISTA", "SECRETARIA"])(
+    "deve retornar 403 quando %s editar dados da clínica ou trocar o modo",
+    async (perfil) => {
+      const token = tokenFor(perfil, "CLINICA");
+      const dados = await call("PUT", "/api/clinica", token, { nome: "Outra Clínica" });
+      const modo = await call("PUT", "/api/clinica/tipo", token, { tipo: "AUTONOMO" });
+      expect(dados.status).toBe(403);
+      expect(modo.status).toBe(403);
+      expect(db.clinica.update).not.toHaveBeenCalled();
+      expect(db.$transaction).not.toHaveBeenCalled();
+    },
+  );
+
+  it("deve permitir ao PROPRIETARIO editar dados da clínica e trocar o modo", async () => {
+    mockValue(db.clinica.update, { id: CLINICA_A, nome: "Clínica Nova" });
+    const token = tokenFor("PROPRIETARIO", "CLINICA");
+
+    const dados = await call("PUT", "/api/clinica", token, { nome: "Clínica Nova" });
+    expect(dados.status).toBe(200);
+    expect(db.clinica.update).toHaveBeenCalledWith(expect.objectContaining({ where: { id: CLINICA_A } }));
+
+    const modo = await call("PUT", "/api/clinica/tipo", token, { tipo: "AUTONOMO" });
+    expect(modo.status).toBe(200);
+    expect(modo.body.data).toMatchObject({ tipo: "AUTONOMO", perfil: "PROPRIETARIO" });
+  });
+
+  it("deve retornar 403 quando ADMIN conceder o perfil ADMIN", async () => {
+    const res = await call("POST", "/api/usuarios", tokenFor("ADMIN"), { ...formulario, perfil: "ADMIN" });
+    expect(res.status).toBe(403);
+    expect(db.clinicaUsuario.create).not.toHaveBeenCalled();
+  });
+
+  it("deve retornar 403 quando ADMIN editar ou excluir outro ADMIN", async () => {
+    const token = tokenFor("ADMIN");
     registrarVinculo(ALVO_ID, CLINICA_A, "ADMIN", "CLINICA");
-    mockValue(db.clinicaUsuario.count, 1);
-    const res = await call("PUT", `/api/usuarios/${ALVO_ID}`, tokenFor("ADMIN"), { perfil: "NUTRICIONISTA" });
-    expect(res.status).toBe(400);
+
+    const edicao = await call("PUT", `/api/usuarios/${ALVO_ID}`, token, { nome: "Outro Nome" });
+    const exclusao = await call("DELETE", `/api/usuarios/${ALVO_ID}`, token);
+
+    expect(edicao.status).toBe(403);
+    expect(exclusao.status).toBe(403);
+    expect(db.usuario.update).not.toHaveBeenCalled();
     expect(db.clinicaUsuario.update).not.toHaveBeenCalled();
+  });
+
+  it("deve permitir ao PROPRIETARIO conceder ADMIN e excluir um ADMIN", async () => {
+    const token = tokenFor("PROPRIETARIO");
+    mockValue(db.clinicaUsuario.create, vinculoCriado("ADMIN"));
+    const criacao = await call("POST", "/api/usuarios", token, { ...formulario, perfil: "ADMIN" });
+    expect(criacao.status).toBe(201);
+
+    registrarVinculo(ALVO_ID, CLINICA_A, "ADMIN", "CLINICA");
+    const exclusao = await call("DELETE", `/api/usuarios/${ALVO_ID}`, token);
+    expect(exclusao.status).toBe(200);
+    expect(db.clinicaUsuario.update).toHaveBeenCalledWith(
+      expect.objectContaining({ data: { status: "INATIVO" } }),
+    );
   });
 });

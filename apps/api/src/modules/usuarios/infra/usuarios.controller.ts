@@ -46,9 +46,9 @@ export async function editar(req: Request<{ id: string }>, res: Response) {
 }
 
 export async function excluir(req: Request<{ id: string }>, res: Response) {
-  const clinicaId = getClinicaId(req);
+  const { clinicaId, userId, perfil } = getUsuarioAutenticado(req);
   const { id } = req.params;
-  const resultado = await service.excluirUsuario(id, clinicaId);
+  const resultado = await service.excluirUsuario(id, clinicaId, { usuarioId: userId, perfil });
   return res.json({ success: true, ...resultado });
 }
 
