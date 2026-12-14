@@ -87,7 +87,7 @@ describe("clinica.controller", () => {
   });
 
   describe("onboarding", () => {
-    it("fluxo atual: cria identidade global, clínica com vínculo ADMIN ATIVO e sessão", async () => {
+    it("fluxo atual: cria identidade global, clínica com vínculo PROPRIETARIO ATIVO e sessão", async () => {
       mockReq.body = onboardingBody;
       prismaMock.usuario.findUnique.mockResolvedValue(null);
       prismaMock.usuario.create.mockResolvedValue({ id: "new-admin" } as never);
@@ -114,7 +114,7 @@ describe("clinica.controller", () => {
           nome: "Clinica X",
           cnpj: null,
           tipo: "CLINICA",
-          vinculosUsuarios: { create: { usuarioId: "new-admin", perfil: "ADMIN", status: "ATIVO" } },
+          vinculosUsuarios: { create: { usuarioId: "new-admin", perfil: "PROPRIETARIO", status: "ATIVO" } },
           convenios: { create: { nome: "Particular" } },
         }),
       });
@@ -122,7 +122,7 @@ describe("clinica.controller", () => {
       expect(mockRes.status).toHaveBeenCalledWith(201);
     });
 
-    it("AUTONOMO: o responsável recebe vínculo NUTRICIONISTA", async () => {
+    it("AUTONOMO: o responsável também recebe vínculo PROPRIETARIO", async () => {
       mockReq.body = { ...onboardingBody, tipo: "AUTONOMO" };
       prismaMock.usuario.findUnique.mockResolvedValue(null);
       prismaMock.usuario.create.mockResolvedValue({ id: "new-admin" } as never);
@@ -132,7 +132,7 @@ describe("clinica.controller", () => {
 
       expect(prismaMock.clinica.create).toHaveBeenCalledWith({
         data: expect.objectContaining({
-          vinculosUsuarios: { create: { usuarioId: "new-admin", perfil: "NUTRICIONISTA", status: "ATIVO" } },
+          vinculosUsuarios: { create: { usuarioId: "new-admin", perfil: "PROPRIETARIO", status: "ATIVO" } },
         }),
       });
     });

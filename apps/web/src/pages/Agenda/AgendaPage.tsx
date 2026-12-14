@@ -17,7 +17,7 @@ import {
   useExcluirAgendamento,
 } from './hooks/useAgenda';
 import { useSocket, useSocketEvent } from '@/hooks/useSocket';
-import { SOCKET_EVENTS } from '@nutricao/shared';
+import { SOCKET_EVENTS, ehPerfilAdministrador } from '@nutricao/shared';
 import { TabelaAgenda } from './components/TabelaAgenda';
 import { AgendamentoModal } from './components/AgendamentoModal';
 import { ConflictConfirmModal } from '@/components/ConflictConfirmModal/ConflictConfirmModal';
@@ -36,7 +36,7 @@ export function AgendaPage() {
 
   const [dataSelecionada, setDataSelecionada] = useState(formatDate(new Date()));
   const [nutricionistaId, setNutricionistaId] = useState(
-    (user?.perfil === 'SECRETARIA' || user?.perfil === 'ADMIN') ? "" : (user?.userId || "")
+    (user?.perfil === 'SECRETARIA' || ehPerfilAdministrador(user?.perfil)) ? "" : (user?.userId || "")
   );
   const [modalAberto, setModalAberto] = useState(false);
   const [agendamentoEditando, setAgendamentoEditando] =
@@ -248,7 +248,7 @@ export function AgendaPage() {
                 value={nutricionistaId}
                 onChange={(e) => setNutricionistaId(e.target.value)}
               >
-                {(user?.perfil === 'SECRETARIA' || user?.perfil === 'ADMIN') && <option value="">Todos os Nutricionistas</option>}
+                {(user?.perfil === 'SECRETARIA' || ehPerfilAdministrador(user?.perfil)) && <option value="">Todos os Nutricionistas</option>}
                 {nutricionistas.map((n: any) => (
                   <option key={n.id} value={n.id}>{n.nome}</option>
                 ))}

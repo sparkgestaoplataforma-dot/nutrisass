@@ -37,13 +37,15 @@ async function main() {
     },
   });
 
+  // O responsável pela Clínica Demo é o proprietário (exatamente um por clínica).
+  // Em bancos já existentes, a migration `*_backfill_proprietario` faz a mesma escolha.
   await prisma.clinicaUsuario.upsert({
     where: { clinicaId_usuarioId: { clinicaId: clinica.id, usuarioId: adminUser.id } },
     update: {},
     create: {
       clinicaId: clinica.id,
       usuarioId: adminUser.id,
-      perfil: "ADMIN",
+      perfil: "PROPRIETARIO",
       status: "ATIVO",
     },
   });
@@ -198,7 +200,7 @@ async function main() {
 
   // ===== Segunda clínica + usuário multi-clínica =====
   // - "Clínica Parceira": segunda clínica do seed, com o questionário padrão.
-  // - Usuário multi-clínica: NUTRICIONISTA na Clínica Demo e ADMIN na Clínica
+  // - Usuário multi-clínica: NUTRICIONISTA na Clínica Demo e PROPRIETARIO da Clínica
   //   Parceira (o perfil pertence ao vínculo). Após o login ele escolhe em qual
   //   clínica entrar. As credenciais (exclusivas de desenvolvimento) são exibidas ao
   //   final do seed.
@@ -235,7 +237,7 @@ async function main() {
 
   const vinculosMulti = [
     { clinicaId: clinica.id, perfil: "NUTRICIONISTA" as const },
-    { clinicaId: clinicaParceira.id, perfil: "ADMIN" as const },
+    { clinicaId: clinicaParceira.id, perfil: "PROPRIETARIO" as const },
   ];
   for (const { clinicaId, perfil } of vinculosMulti) {
     await prisma.clinicaUsuario.upsert({

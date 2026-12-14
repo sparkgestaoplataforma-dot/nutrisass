@@ -10,13 +10,10 @@ import {
 } from '@nutricao/shared';
 import { emitirSessao } from '@/modules/auth/application/sessao';
 import { garantirCpfDisponivelParaUsuario } from '@/modules/usuarios/infra/usuarios.service';
+import { travarClinica } from '@/modules/vinculos/infra/vinculos.service';
 
 type TipoClinica = 'CLINICA' | 'AUTONOMO';
 type DadosNovaClinica = OnboardingInput['clinica'];
-
-function perfilDoResponsavel(tipo: TipoClinica) {
-  return tipo === 'AUTONOMO' ? 'NUTRICIONISTA' : 'ADMIN';
-}
 
 async function garantirCnpjDisponivel(cnpj?: string) {
   if (!cnpj) return;
@@ -24,7 +21,10 @@ async function garantirCnpjDisponivel(cnpj?: string) {
   if (existente) throw new AppError('CNPJ já cadastrado', 409);
 }
 
-/** Cria a clínica com o vínculo ATIVO do responsável e o convênio padrão "Particular". */
+/**
+ * Cria a clínica com o vínculo ATIVO do responsável e o convênio padrão "Particular".
+ * Quem cria a clínica é sempre o PROPRIETARIO, nos dois modos (SAASN-200).
+ */
 function criarClinicaComResponsavel(
   tx: Prisma.TransactionClient,
   usuarioId: string,
@@ -40,7 +40,7 @@ function criarClinicaComResponsavel(
       endereco: clinica.endereco || null,
       tipo,
       vinculosUsuarios: {
-        create: { usuarioId, perfil: perfilDoResponsavel(tipo), status: 'ATIVO' },
+        create: { usuarioId, perfil: 'PROPRIETARIO', status: 'ATIVO' },
       },
       convenios: { create: { nome: 'Particular' } },
     },
@@ -56,7 +56,7 @@ function conflitoDeCadastro(err: unknown): never {
 
 /**
  * Cadastro público (mesmo fluxo de antes): cria a identidade global do responsável,
- * a clínica e o vínculo ATIVO entre eles (ADMIN, ou NUTRICIONISTA no modo Autônomo).
+ * a clínica e o vínculo ATIVO entre eles, com o perfil PROPRIETARIO.
  */
 export async function realizarOnboardingClinica(dados: OnboardingInput) {
   const { tipo, clinica, admin } = dados;
@@ -105,6 +105,14 @@ export async function atualizarDadosClinica(clinicaId: string, dados: UpdateClin
     .catch(conflitoDeCadastro);
 }
 
+/**
+ * Troca o modo da clínica (CLINICA ↔ AUTONOMO). O perfil do vínculo não muda: o
+ * proprietário continua PROPRIETARIO nos dois modos (SAASN-200). Para ir ao modo
+ * Autônomo, o único vínculo ATIVO deve ser o do proprietário.
+ *
+ * Roda com a clínica bloqueada (`travarClinica`): a contagem de vínculos e a troca de
+ * modo acontecem sem que outro usuário seja incluído ou reativado no meio do caminho.
+ */
 export async function alterarModoClinica(params: {
   clinicaId: string;
   userId: string;
@@ -113,39 +121,40 @@ export async function alterarModoClinica(params: {
 }) {
   const { clinicaId, userId, sid, tipo } = params;
 
-  const clinica = await prisma.clinica.findUnique({ where: { id: clinicaId } });
-  if (!clinica) throw new AppError('Clínica não encontrada', 404);
+  const perfil = await prisma.$transaction(async (tx) => {
+    await travarClinica(tx, clinicaId);
 
-  if (clinica.tipo === tipo) {
-    throw new AppError(`A clínica já está no modo ${tipo}`, 400);
-  }
+    const clinica = await tx.clinica.findUnique({ where: { id: clinicaId }, select: { tipo: true } });
+    if (!clinica) throw new AppError('Clínica não encontrada', 404);
 
-  if (tipo === 'AUTONOMO') {
-    // Vínculos INATIVOS (usuários excluídos) não contam.
-    const vinculosAtivos = await prisma.clinicaUsuario.count({
-      where: { clinicaId, status: 'ATIVO' },
-    });
-    if (vinculosAtivos > 1) {
-      throw new AppError(
-        'Para migrar para o modo Autônomo, a clínica deve ter apenas 1 usuário. Remova os demais primeiro.',
-        400,
-      );
+    if (clinica.tipo === tipo) {
+      throw new AppError(`A clínica já está no modo ${tipo}`, 400);
     }
-  }
 
-  const novoPerfil = tipo === 'AUTONOMO' ? 'NUTRICIONISTA' : 'ADMIN';
+    if (tipo === 'AUTONOMO') {
+      // Vínculos INATIVOS (usuários excluídos) não contam.
+      const outrosVinculosAtivos = await tx.clinicaUsuario.count({
+        where: { clinicaId, status: 'ATIVO', perfil: { not: 'PROPRIETARIO' } },
+      });
+      if (outrosVinculosAtivos > 0) {
+        throw new AppError(
+          'Para migrar para o modo Autônomo, a clínica deve ter apenas o proprietário. Remova os demais usuários primeiro.',
+          400,
+        );
+      }
+    }
 
-  await prisma.$transaction(async (tx) => {
     await tx.clinica.update({
       where: { id: clinicaId },
       data: { tipo },
     });
 
-    // O perfil pertence ao vínculo nesta clínica, não à identidade global do usuário.
-    await tx.clinicaUsuario.update({
+    const vinculo = await tx.clinicaUsuario.findUnique({
       where: { clinicaId_usuarioId: { clinicaId, usuarioId: userId } },
-      data: { perfil: novoPerfil },
+      select: { perfil: true },
     });
+    if (!vinculo) throw new AppError('Usuário não encontrado', 404);
+    return vinculo.perfil;
   });
 
   // Perfil e tipo são resolvidos do vínculo a cada requisição; a sessão atual é
@@ -154,8 +163,7 @@ export async function alterarModoClinica(params: {
 
   return {
     tipo,
-    perfil: novoPerfil,
+    perfil,
     tokens,
   };
 }
-

@@ -1,4 +1,5 @@
 import { Request, Response } from "express";
+import { ehPerfilAdministrador } from "@nutricao/shared";
 import {
   getClinicaId,
   getUsuarioId,
@@ -12,12 +13,12 @@ export async function getDashboard(req: Request, res: Response) {
   const usuarioPerfil = req.user!.perfil;
 
   // Se for AUTONOMO, forçar o próprio ID
-  // Se for SECRETARIA (ou ADMIN), pode filtrar por nutri
+  // Se for SECRETARIA (ou PROPRIETARIO/ADMIN), pode filtrar por nutri
   // Se for NUTRICIONISTA (Clínica), usa o próprio ID
   const isAutonomo = req.user!.tipoClinica === 'AUTONOMO';
   const targetId = isAutonomo
     ? usuarioId
-    : (usuarioPerfil === 'SECRETARIA' || usuarioPerfil === 'ADMIN') 
+    : (usuarioPerfil === 'SECRETARIA' || ehPerfilAdministrador(usuarioPerfil))
       ? (nutricionistaId ? (nutricionistaId as string) : undefined)
       : usuarioId;
 

@@ -294,4 +294,20 @@ describe("roleGuard com perfis por vínculo", () => {
     expect(executar(emA.req.user!).next).toHaveBeenCalledOnce();
     expect(executar(emB.req.user!).error?.statusCode).toBe(403);
   });
+
+  it("deixa o PROPRIETARIO passar mesmo sem estar na lista de perfis da rota (modo CLINICA)", () => {
+    const proprietario = {
+      userId: USER,
+      clinicaId: CLINICA_A,
+      sid: "sid",
+      email: "dono@x.com",
+      perfil: "PROPRIETARIO",
+      tipoClinica: "CLINICA",
+    } as RequestUser;
+    const next = vi.fn();
+
+    roleGuard("SECRETARIA")({ user: proprietario } as Request, {} as never, next);
+
+    expect(next).toHaveBeenCalledOnce();
+  });
 });

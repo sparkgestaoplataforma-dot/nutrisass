@@ -5,6 +5,7 @@ import type {
   TokenPayload,
 } from "@nutricao/shared";
 import type { PlanoAlimentarAPI } from "@/services/planoAlimentar";
+import { ehPerfilAdministrador } from "@nutricao/shared";
 import { hidratarAlimentoSalvo, type AlimentoCalculavel } from "@/utils/nutricaoCalculos";
 
 export const MAX_OPCOES_REFEICAO = 10;
@@ -117,7 +118,7 @@ export function podeExcluirModeloClinica(
 ): boolean {
   if (!usuario) return true;
   if (usuario.tipoClinica === "AUTONOMO") return true;
-  if (usuario.perfil === "ADMIN") return true;
+  if (ehPerfilAdministrador(usuario.perfil)) return true;
   return modelo.usuarioId === usuario.userId;
 }
 

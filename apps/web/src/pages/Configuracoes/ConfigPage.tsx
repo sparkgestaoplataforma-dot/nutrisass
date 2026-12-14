@@ -5,6 +5,7 @@ import { ExamesBaseConfig } from './ExamesBase/ExamesBaseConfig';
 import { UsuariosConfig } from './Usuarios/UsuariosConfig';
 import { ClinicaConfig } from './Clinica/ClinicaConfig';
 import { PerfilConfig } from './Perfil/PerfilConfig';
+import { ehPerfilAdministrador } from '@nutricao/shared';
 import { useAuthStore } from '@/stores/authStore';
 import { useIsAutonomo } from '@/hooks/useIsAutonomo';
 import styles from './ConfigPage.module.scss';
@@ -15,7 +16,7 @@ export function ConfigPage() {
   const [tab, setTab] = useState<Tab>('convenios');
   const user = useAuthStore((s) => s.user);
   const isAutonomo = useIsAutonomo();
-  const isAdmin = user?.perfil === 'ADMIN' || isAutonomo;
+  const isAdmin = ehPerfilAdministrador(user?.perfil) || isAutonomo;
 
   useEffect(() => {
     if (tab === 'clinica' && !isAdmin) {

@@ -51,6 +51,22 @@ const CLINICA = "clinica-1";
 const USUARIO = "usuario-1";
 const ADMIN: AtorGestaoUsuarios = { usuarioId: "admin-1", perfil: "ADMIN" };
 const SECRETARIA: AtorGestaoUsuarios = { usuarioId: "sec-1", perfil: "SECRETARIA" };
+const PROPRIETARIO: AtorGestaoUsuarios = { usuarioId: "dono-1", perfil: "PROPRIETARIO" };
+
+/** Consultas `clinicaUsuario.count` que contam administradores (filtram por perfil). */
+function contagensDeAdministradores() {
+  return prismaMock.clinicaUsuario.count.mock.calls.filter(
+    ([args]) => (args as { where: { perfil?: unknown } }).where.perfil !== undefined,
+  );
+}
+
+/** A linha da clínica foi bloqueada (`travarClinica`) antes de o vínculo ser lido. */
+function clinicaBloqueadaAntesDaLeitura() {
+  expect(prismaMock.$queryRaw).toHaveBeenCalled();
+  expect(prismaMock.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
+    prismaMock.clinicaUsuario.findUnique.mock.invocationCallOrder[0],
+  );
+}
 
 const chave = { clinicaId_usuarioId: { clinicaId: CLINICA, usuarioId: USUARIO } };
 
@@ -111,7 +127,7 @@ describe("usuarios.service (contrato atual sobre vínculos ClinicaUsuario)", () 
   });
 
   describe("pegarTodosNutricionistas", () => {
-    it("lista apenas vínculos ATIVOS com perfil clínico da clínica informada", async () => {
+    it("lista apenas vínculos ATIVOS com perfil clínico da clínica informada, incluindo o PROPRIETARIO", async () => {
       prismaMock.clinicaUsuario.findMany.mockResolvedValue([
         { perfil: "NUTRICIONISTA", usuario: { id: "n-1", nome: "Maria", crn: "CRN" } },
       ] as never);
@@ -120,7 +136,11 @@ describe("usuarios.service (contrato atual sobre vínculos ClinicaUsuario)", () 
 
       expect(prismaMock.clinicaUsuario.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
-          where: { clinicaId: CLINICA, status: "ATIVO", perfil: { in: ["NUTRICIONISTA", "ADMIN"] } },
+          where: {
+            clinicaId: CLINICA,
+            status: "ATIVO",
+            perfil: { in: ["PROPRIETARIO", "ADMIN", "NUTRICIONISTA"] },
+          },
         }),
       );
       expect(result).toEqual([{ id: "n-1", nome: "Maria", perfil: "NUTRICIONISTA", crn: "CRN" }]);
@@ -222,7 +242,7 @@ describe("usuarios.service (contrato atual sobre vínculos ClinicaUsuario)", () 
       });
       // Nome, e-mail, CPF e senha da identidade global nunca são sobrescritos.
       expect(prismaMock.usuario.update).not.toHaveBeenCalled();
-      expect(prismaMock.$transaction).not.toHaveBeenCalled();
+      expect(prismaMock.$transaction).toHaveBeenCalledOnce();
       expect(prismaMock.clinicaUsuario.update).toHaveBeenCalledWith(
         expect.objectContaining({ where: chave, data: { status: "ATIVO", perfil: "NUTRICIONISTA" } }),
       );
@@ -275,6 +295,43 @@ describe("usuarios.service (contrato atual sobre vínculos ClinicaUsuario)", () 
 
       await expect(criarUsuario(CLINICA, novoUsuario, SECRETARIA)).rejects.toMatchObject({ statusCode: 403 });
       expect(prismaMock.clinicaUsuario.update).not.toHaveBeenCalled();
+    });
+
+    it("ninguém cadastra um usuário como PROPRIETARIO: o perfil só nasce no onboarding, na criação de clínica e na transferência (403)", async () => {
+      await expect(
+        criarUsuario(CLINICA, { ...novoUsuario, perfil: "PROPRIETARIO" as never }, PROPRIETARIO),
+      ).rejects.toMatchObject({ statusCode: 403 });
+      expect(prismaMock.clinicaUsuario.create).not.toHaveBeenCalled();
+      expect(prismaMock.clinicaUsuario.update).not.toHaveBeenCalled();
+    });
+
+    describe("concorrência com a troca de modo da clínica (review do PR #37)", () => {
+      it("deve bloquear a clínica antes de ler o modo e criar o vínculo na mesma transação", async () => {
+        prismaMock.clinica.findUnique.mockResolvedValue({ tipo: "CLINICA" } as never);
+        prismaMock.usuario.findUnique.mockResolvedValue(null);
+        prismaMock.clinicaUsuario.create.mockResolvedValue(vinculo("NUTRICIONISTA"));
+
+        await criarUsuario(CLINICA, novoUsuario, ADMIN);
+
+        expect(prismaMock.$transaction).toHaveBeenCalledOnce();
+        const lock = prismaMock.$queryRaw.mock.invocationCallOrder[0];
+        expect(lock).toBeLessThan(prismaMock.clinica.findUnique.mock.invocationCallOrder[0]);
+        expect(prismaMock.clinica.findUnique.mock.invocationCallOrder[0]).toBeLessThan(
+          prismaMock.clinicaUsuario.create.mock.invocationCallOrder[0],
+        );
+      });
+
+      it("deve recusar a reativação (400) quando a clínica já estiver AUTONOMO ao obter a trava", async () => {
+        prismaMock.clinica.findUnique.mockResolvedValue({ tipo: "AUTONOMO" } as never);
+        usuariosExistentes({ email: { id: USUARIO } });
+        prismaMock.clinicaUsuario.findUnique.mockResolvedValue({ status: "INATIVO" } as never);
+
+        await expect(criarUsuario(CLINICA, novoUsuario, ADMIN)).rejects.toMatchObject({ statusCode: 400 });
+
+        expect(prismaMock.$queryRaw).toHaveBeenCalledOnce();
+        expect(prismaMock.clinicaUsuario.update).not.toHaveBeenCalled();
+        expect(prismaMock.clinicaUsuario.create).not.toHaveBeenCalled();
+      });
     });
 
     it("SECRETARIA cadastra outra SECRETARIA", async () => {
@@ -401,7 +458,7 @@ describe("usuarios.service (contrato atual sobre vínculos ClinicaUsuario)", () 
         prismaMock.clinicaUsuario.findUnique.mockResolvedValue({ perfil: "ADMIN", status: "ATIVO" } as never);
       });
 
-      it("não pode ser rebaixado (400), com a clínica bloqueada na transação", async () => {
+      it("não pode ser rebaixado sem outro administrador (proprietário ou ADMIN) ativo (400), com a clínica bloqueada na transação", async () => {
         prismaMock.clinicaUsuario.count.mockResolvedValue(1);
 
         await expect(
@@ -410,7 +467,7 @@ describe("usuarios.service (contrato atual sobre vínculos ClinicaUsuario)", () 
 
         expect(prismaMock.$queryRaw).toHaveBeenCalledOnce();
         expect(prismaMock.clinicaUsuario.count).toHaveBeenCalledWith({
-          where: { clinicaId: CLINICA, status: "ATIVO", perfil: "ADMIN" },
+          where: { clinicaId: CLINICA, status: "ATIVO", perfil: { in: ["PROPRIETARIO", "ADMIN"] } },
         });
         expect(prismaMock.clinicaUsuario.update).not.toHaveBeenCalled();
       });
@@ -425,9 +482,65 @@ describe("usuarios.service (contrato atual sobre vínculos ClinicaUsuario)", () 
 
       it("reenviar o mesmo perfil não conta administradores", async () => {
         await editarUsuario(USUARIO, CLINICA, { nome: "Ana", perfil: "ADMIN" }, ADMIN);
-        expect(prismaMock.$queryRaw).not.toHaveBeenCalled();
+        expect(contagensDeAdministradores()).toHaveLength(0);
         expect(prismaMock.usuario.update).toHaveBeenCalledTimes(1);
       });
+    });
+
+    describe("proprietário da clínica (SAASN-200)", () => {
+      beforeEach(() => {
+        prismaMock.clinicaUsuario.findUnique.mockResolvedValue({ perfil: "PROPRIETARIO", status: "ATIVO" } as never);
+      });
+
+      it("deve retornar 403 ao trocar o perfil do PROPRIETARIO (ator ADMIN), checado com a clínica bloqueada", async () => {
+        await expect(
+          editarUsuario(USUARIO, CLINICA, { perfil: "NUTRICIONISTA" }, ADMIN),
+        ).rejects.toThrow(new AppError("O proprietário da clínica não pode ser alterado", 403));
+
+        clinicaBloqueadaAntesDaLeitura();
+        expect(prismaMock.clinicaUsuario.update).not.toHaveBeenCalled();
+      });
+
+      it("deve retornar 403 quando o ADMIN tentar trocar a senha, o e-mail ou o nome do PROPRIETARIO", async () => {
+        await expect(
+          editarUsuario(USUARIO, CLINICA, { senha: "tomada", email: "invasor@x.com", nome: "Outro" }, ADMIN),
+        ).rejects.toMatchObject({ statusCode: 403 });
+        expect(prismaMock.usuario.update).not.toHaveBeenCalled();
+        expect(prismaMock.clinicaUsuario.update).not.toHaveBeenCalled();
+      });
+
+      it("deve retornar 403 quando a SECRETARIA tentar editar o PROPRIETARIO", async () => {
+        await expect(editarUsuario(USUARIO, CLINICA, { nome: "Outro" }, SECRETARIA)).rejects.toMatchObject({
+          statusCode: 403,
+        });
+        expect(prismaMock.usuario.update).not.toHaveBeenCalled();
+      });
+
+      it("deve permitir ao PROPRIETARIO editar os próprios dados pessoais sem alterar o perfil", async () => {
+        prismaMock.clinicaUsuario.update.mockResolvedValue(vinculo("PROPRIETARIO", PROPRIETARIO.usuarioId));
+
+        await editarUsuario(PROPRIETARIO.usuarioId, CLINICA, { nome: "Dona", senha: "nova-senha" }, PROPRIETARIO);
+
+        expect(prismaMock.usuario.update).toHaveBeenCalledWith({
+          where: { id: PROPRIETARIO.usuarioId },
+          data: { nome: "Dona", senha: "hashed_password" },
+        });
+        expect(prismaMock.clinicaUsuario.update).toHaveBeenCalledWith(expect.objectContaining({ data: {} }));
+      });
+
+      it("deve retornar 403 quando o PROPRIETARIO tentar trocar o próprio perfil (só muda por transferência)", async () => {
+        await expect(
+          editarUsuario(PROPRIETARIO.usuarioId, CLINICA, { perfil: "ADMIN" }, PROPRIETARIO),
+        ).rejects.toThrow(new AppError("O proprietário da clínica não pode ser alterado", 403));
+        expect(prismaMock.clinicaUsuario.update).not.toHaveBeenCalled();
+      });
+    });
+
+    it("ninguém concede o perfil PROPRIETARIO pela edição de usuário (403)", async () => {
+      await expect(
+        editarUsuario(USUARIO, CLINICA, { perfil: "PROPRIETARIO" as never }, PROPRIETARIO),
+      ).rejects.toMatchObject({ statusCode: 403 });
+      expect(prismaMock.clinicaUsuario.update).not.toHaveBeenCalled();
     });
 
     it("SECRETARIA edita os próprios dados reenviando o mesmo perfil (formulário atual)", async () => {
@@ -463,15 +576,37 @@ describe("usuarios.service (contrato atual sobre vínculos ClinicaUsuario)", () 
       expect(prismaMock.clinicaUsuario.update).not.toHaveBeenCalled();
     });
 
-    it("não exclui o último ADMIN ativo", async () => {
+    it("não exclui o último administrador ativo (proprietário e ADMIN contam juntos)", async () => {
       prismaMock.clinicaUsuario.findUnique.mockResolvedValue({ perfil: "ADMIN", status: "ATIVO" } as never);
-      prismaMock.clinicaUsuario.count.mockImplementation((async (args: { where: { perfil?: string } }) =>
-        args.where.perfil === "ADMIN" ? 1 : 4) as never);
+      prismaMock.clinicaUsuario.count.mockImplementation((async (args: { where: { perfil?: unknown } }) =>
+        args.where.perfil !== undefined ? 1 : 4) as never);
 
       await expect(excluirUsuario(USUARIO, CLINICA)).rejects.toThrow(
         new AppError("Não é possível excluir o último administrador", 400),
       );
       expect(prismaMock.clinicaUsuario.update).not.toHaveBeenCalled();
+    });
+
+    it("deve retornar 403 ao excluir o PROPRIETARIO, checado com a clínica bloqueada", async () => {
+      prismaMock.clinicaUsuario.findUnique.mockResolvedValue({ perfil: "PROPRIETARIO", status: "ATIVO" } as never);
+      prismaMock.clinicaUsuario.count.mockResolvedValue(5);
+
+      await expect(excluirUsuario(USUARIO, CLINICA)).rejects.toThrow(
+        new AppError("O proprietário da clínica não pode ser alterado", 403),
+      );
+
+      clinicaBloqueadaAntesDaLeitura();
+      expect(prismaMock.clinicaUsuario.update).not.toHaveBeenCalled();
+    });
+
+    it("pode excluir um ADMIN quando o proprietário também administra a clínica", async () => {
+      prismaMock.clinicaUsuario.findUnique.mockResolvedValue({ perfil: "ADMIN", status: "ATIVO" } as never);
+      prismaMock.clinicaUsuario.count.mockImplementation((async (args: { where: { perfil?: unknown } }) =>
+        args.where.perfil !== undefined ? 2 : 3) as never);
+
+      await excluirUsuario(USUARIO, CLINICA);
+
+      expect(prismaMock.clinicaUsuario.update).toHaveBeenCalledWith({ where: chave, data: { status: "INATIVO" } });
     });
 
     it("404 para usuário já excluído ou sem vínculo com a clínica", async () => {

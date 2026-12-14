@@ -99,3 +99,29 @@ describe('valores iniciais do formulário', () => {
     });
   });
 });
+
+describe('edição da linha do proprietário (SAASN-200)', () => {
+  const proprietario = {
+    id: 'dono',
+    nome: 'Dona Clínica',
+    email: 'dona@clinica.com',
+    perfil: 'PROPRIETARIO' as const,
+    crn: 'CRN-3 1',
+  };
+
+  it('deve salvar a edição da linha do proprietário sem enviar o perfil', async () => {
+    const valores = valoresEdicaoUsuario(proprietario);
+    expect(valores.perfil).toBeUndefined();
+
+    const r = await validar('edicao', { ...valores, nome: 'Dona Clínica Silva' });
+
+    expect(r.errors).toEqual({});
+    expect(r.values).toMatchObject({ nome: 'Dona Clínica Silva', email: 'dona@clinica.com' });
+    expect((r.values as Partial<FormularioUsuario>).perfil).toBeUndefined();
+  });
+
+  it('o contrato de edição continua recusando o perfil PROPRIETARIO no payload', async () => {
+    const r = await validar('edicao', { ...novoValido, cpf: '', senha: '', perfil: 'PROPRIETARIO' });
+    expect(r.errors.perfil).toBeDefined();
+  });
+});

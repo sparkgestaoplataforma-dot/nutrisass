@@ -15,7 +15,7 @@ import {
 import { useAuthStore } from "@/stores/authStore";
 import { listarApenasNutricionistas } from "@/services/usuario";
 import { alterarStatus } from "@/services/agenda";
-import type { UpdateStatusInput } from "@nutricao/shared";
+import { ehPerfilAdministrador, type UpdateStatusInput } from "@nutricao/shared";
 import { pegarDadosDashboard } from "@/services/dashboard";
 import { useIsAutonomo } from "@/hooks/useIsAutonomo";
 import { useClinicalAccess } from "@/hooks/useClinicalAccess";
@@ -73,13 +73,13 @@ export function DashboardPage() {
   const isAutonomo = useIsAutonomo();
   const hasClinicalAccess = useClinicalAccess();
   const [nutricionistaId, setNutricionistaId] = useState<string | undefined>(
-    (user?.perfil === "SECRETARIA" || user?.perfil === "ADMIN") ? undefined : user?.userId,
+    (user?.perfil === "SECRETARIA" || ehPerfilAdministrador(user?.perfil)) ? undefined : user?.userId,
   );
 
   const { data: nutricionistas = [] } = useQuery({
     queryKey: ["nutricionistas-list", user?.clinicaId],
     queryFn: () => listarApenasNutricionistas(user!.clinicaId),
-    enabled: !!user?.clinicaId && (user?.perfil === "SECRETARIA" || user?.perfil === "ADMIN"),
+    enabled: !!user?.clinicaId && (user?.perfil === "SECRETARIA" || ehPerfilAdministrador(user?.perfil)),
   });
 
   const { data, isLoading } = useQuery({
@@ -142,7 +142,7 @@ export function DashboardPage() {
 
   return (
     <div className={styles.page}>
-      {(user?.perfil === "SECRETARIA" || user?.perfil === "ADMIN") && (
+      {(user?.perfil === "SECRETARIA" || ehPerfilAdministrador(user?.perfil)) && (
         <div className={styles.header}>
           <div className={styles.titleGroup}>
             <h1>Dashboard da Clínica</h1>

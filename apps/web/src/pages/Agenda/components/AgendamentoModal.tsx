@@ -249,7 +249,8 @@ export function AgendamentoModal({
         nutricionistaId: agendamento.nutricionistaId,
       });
     } else {
-      const idUnico = (user?.perfil === 'NUTRICIONISTA' ? user?.userId : (nutricionistasData?.length === 1 ? nutricionistasData[0].id : undefined)) || "";
+      // No modo Autônomo o profissional é sempre o próprio usuário (o PROPRIETARIO).
+      const idUnico = (user?.perfil === 'NUTRICIONISTA' || isAutonomo ? user?.userId : (nutricionistasData?.length === 1 ? nutricionistasData[0].id : undefined)) || "";
       reset({
         tipo: 'CONSULTA',
         status: 'AGENDADO',
@@ -259,7 +260,7 @@ export function AgendamentoModal({
         nutricionistaId: idUnico,
       });
     }
-  }, [agendamento, dataSelecionada, reset, user?.userId, nutricionistasData]);
+  }, [agendamento, dataSelecionada, reset, user?.userId, user?.perfil, isAutonomo, nutricionistasData]);
 
   return (
     <div className={styles.overlay} onClick={onClose}>
