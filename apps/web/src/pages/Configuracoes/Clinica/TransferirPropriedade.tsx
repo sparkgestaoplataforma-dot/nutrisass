@@ -26,9 +26,13 @@ export function TransferirPropriedade() {
 
   const mutation = useMutation({
     mutationFn: (usuarioId: string) => transferirPropriedade(usuarioId),
-    onSuccess: async () => {
+    onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['usuarios-config'] });
-      setUser(await getMe());
+      // A transferência já foi gravada: se a recarga do perfil falhar, não vira erro da
+      // mutação; a página recarrega e o `ClinicaSelecionadaRoute` busca o perfil de novo.
+      getMe()
+        .then(setUser)
+        .catch(() => window.location.reload());
     },
   });
 
@@ -39,7 +43,8 @@ export function TransferirPropriedade() {
       </div>
       <p className={styles.hint}>
         Passe a clínica para um ADMIN ou NUTRICIONISTA ativo da equipe. Ele vira o novo
-        proprietário e você passa a ADMIN. Só ele poderá devolver a propriedade.
+        proprietário e você passa a ADMIN. Só ele poderá devolver a propriedade ou remover
+        você da equipe.
       </p>
 
       <div className={styles.formCard}>
@@ -72,8 +77,8 @@ export function TransferirPropriedade() {
             {confirmando && destino && (
               <p className={styles.fieldError}>
                 Confirma a transferência da clínica para <strong>{destino.nome}</strong>? Você
-                deixará de ser o proprietário e perderá o acesso aos dados da clínica, ao modo de
-                operação e à gestão de ADMINs.
+                passa a ADMIN: deixa de editar os dados e o modo de operação da clínica e de
+                gerenciar ADMINs. O novo proprietário decide se você continua na equipe.
               </p>
             )}
             {mutation.isError && (
@@ -97,8 +102,8 @@ export function TransferirPropriedade() {
                   <button
                     type="button"
                     className={styles.submitBtn}
-                    onClick={() => mutation.mutate(destinoId)}
-                    disabled={mutation.isPending}
+                    onClick={() => destino && mutation.mutate(destino.id)}
+                    disabled={mutation.isPending || !destino}
                   >
                     {mutation.isPending ? 'Transferindo...' : 'Confirmar transferência'}
                   </button>
