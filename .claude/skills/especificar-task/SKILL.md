@@ -55,7 +55,7 @@ Ao gerar cada task, apresente os **Metadados do DockNotes** seguidos do **Corpo 
 ## Matriz de Segurança, Multi-Tenancy e Plano
 - **Guard e Perfis permitidos**: <Ex.: `authMiddleware` + `roleGuard('ADMIN')` | `clinicalGuard` | `operadorMiddleware`>
 - **Isolamento `clinicaId` e FKs do Payload**: <Ex.: validar `id` da rota + validar `convenioId` e `nutricionistaId` pertencentes à `clinicaId` retornando `404` se inválido>
-- **Entitlements / Cotas**: <Nenhuma trava OU `featureGuard('...')` / `assertQuota(tx, clinicaId, '...', count)`>
+- **Entitlements / Cotas**: <Nenhuma trava OU `featureGuard('...')` / `assertQuota(tx, clinicaId, '...', count)`>. Cota, recurso ou adicional novo entra como chave em `CHAVES_COTA`/`CHAVES_RECURSO` + linha no catálogo via migration; o efeito de cada adicional é declarado em `Adicional.efeitoJson` (`PACOTE_COTA`, `COTA_ILIMITADA` ou `LIBERA_RECURSO`, validado por `efeitoAdicionalSchema`), nunca em coluna nova ou `if` por código.
 - **LGPD / Status de Conta**: <Observações de não-vazamento clínico para `SECRETARIA` ou `/backoffice`>
 
 ## Plano de Testes Obrigatórios (TDD Red -> Green)

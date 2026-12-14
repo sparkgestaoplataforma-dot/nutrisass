@@ -29,6 +29,12 @@ Responda explicitamente para o endpoint:
 3. **Limites do Plano (`.agents/rules/05-saas-planos-e-backoffice.md`)**:
    - Exige módulo pago? → `featureGuard('chave')` na rota (`402 FEATURE_LOCKED`).
    - Possui limite de quantidade no Gratuito? → `assertQuota(tx, clinicaId, 'chave', countAtual)` dentro de `prisma.$transaction` (`402 QUOTA_EXCEEDED`). **Proibido** usar `if (plano === 'PRO')`.
+   - Precisa de uma cota, um recurso ou um adicional novo? Não crie coluna, `if` por código de adicional nem regra no service: registre a chave em `CHAVES_COTA`/`CHAVES_RECURSO` (`packages/shared/src/constants/limites.ts`) e coloque os valores no catálogo via migration (`Plano.cotasJson`/`recursosJson`). O que cada adicional libera fica declarado em **`Adicional.efeitoJson`**, validado por `efeitoAdicionalSchema`:
+     - `{"tipo": "PACOTE_COTA", "cota": "<chave>", "incremento": N}` soma `N` à cota, multiplicado pela `AssinaturaAdicional.quantidade` quando `multiplicavel = true` (pacotes de assentos);
+     - `{"tipo": "COTA_ILIMITADA", "cota": "<chave>"}` torna a cota ilimitada (`null`);
+     - `{"tipo": "LIBERA_RECURSO", "recurso": "<chave>"}` liga o recurso.
+
+     O motor de limites aplica esses efeitos de forma genérica sobre o plano; por isso um adicional novo é só uma linha nova no catálogo, sem código novo.
 
 ## Passo 3 — Escrever o Teste Unitário do Service Primeiro (TDD - Red)
 1. Em `apps/api/src/modules/<modulo>/infra/<modulo>.service.spec.ts`, escreva os casos de teste usando `prismaMock` (`@/shared/providers/__mocks__/prisma`):
