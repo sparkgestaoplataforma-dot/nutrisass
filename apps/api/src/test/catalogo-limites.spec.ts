@@ -64,6 +64,11 @@ describe("catálogo de limites (SAASN-205)", () => {
     expect(jsonsDaLinha("PRO")[0]).toMatchObject({ max_profissionais_clinicos: 5, max_secretarias: 3, max_alimentos_custom: null });
     expect(jsonsDaLinha("GRATUITO")[1]).toEqual({ [CHAVES_RECURSO.RELATORIOS_COMPLETOS]: false });
     expect(jsonsDaLinha("PLUS")[1]).toEqual({ [CHAVES_RECURSO.RELATORIOS_COMPLETOS]: true });
+    expect(Object.values(jsonsDaLinha("PRO")[1] as Record<string, boolean>).every(Boolean), "PRO libera todos os recursos").toBe(true);
+  });
+
+  it("deve impedir alteração de COTAS_GRATUITAS em tempo de execução", () => {
+    expect(Object.isFrozen(COTAS_GRATUITAS)).toBe(true);
   });
 
   it("deve aceitar no efeitoAdicionalSchema o efeito de cada adicional da migration", () => {

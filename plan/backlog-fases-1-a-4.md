@@ -379,6 +379,14 @@ Arquivo: `apps/api/src/test/catalogo-limites.spec.ts`
 - [ ] `npx prisma validate` ok; migration aplica do zero e sobre a develop.
 - [ ] `npm run lint`, `npm test`, `npm run build` com 0 erros.
 
+#### Entregue além do card (revisão do PR #43) e herança para as próximas tasks
+- `excluirUsuario` grava `motivoInativacao = MANUAL` + `inativadoEm`; a reativação em `criarUsuario` limpa os dois. A migration preenche os vínculos INATIVOS antigos com `MANUAL` e o CHECK `clinica_usuario_inativacao_chk` exige motivo e data juntos com INATIVO e nulos com ATIVO. **Todo caminho novo que inativa ou reativa vínculo (F3.3, F3.8, F4.3) tem de gravar/limpar os dois campos**, senão o banco recusa.
+- A reativação automática (`reativarVinculosDeDowngrade`, F4.3) só pode reativar vínculos com `DOWNGRADE_PLANO`; `MANUAL` nunca volta sozinho.
+- `Fatura` usa FK composta `(assinaturaId, clinicaId)`: a fatura só aponta para assinatura da mesma clínica. `gatewayAssinaturaId` e `gatewayFaturaId` são únicos (idempotência dos webhooks, F4.1).
+- CHECK `assinaturas_clinicas_tolerancia_chk`: `EM_TOLERANCIA` exige `toleranciaAte`.
+- Fica para os services (o banco não consegue checar entre tabelas): adicional com `multiplicavel = false` só com `quantidade = 1` (F3.4 e F4.4); o motor (F1.3) faz `parse` dos JSONs com os schemas da F1.1 antes de usar.
+- Sem `@@unique([assinaturaId, competencia])` em `Fatura` de propósito: a troca de plano no meio do ciclo pode gerar mais de uma cobrança na mesma competência. Decidir na F4.2.
+
 ---
 
 ### F1.2 — [Assinaturas] Assinatura GRATUITO no backfill, no onboarding e na criação de clínica

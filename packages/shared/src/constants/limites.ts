@@ -36,14 +36,19 @@ export type ChaveRecurso = (typeof CHAVES_RECURSO)[keyof typeof CHAVES_RECURSO];
 export type CotasClinica = Record<ChaveCota, number | null>;
 export type RecursosClinica = Record<ChaveRecurso, boolean>;
 
-/** Cotas do plano Gratuito, também usadas quando a clínica não tem assinatura válida. */
-export const COTAS_GRATUITAS: CotasClinica = {
+/**
+ * Cotas do Gratuito no catálogo inicial. Servem de piso de segurança quando o plano
+ * Gratuito não pode ser lido do banco; a fonte da verdade continua sendo
+ * `Plano.cotasJson` do GRATUITO (que o operador pode editar depois). O teste do
+ * catálogo garante que a migration nasce com estes mesmos valores.
+ */
+export const COTAS_GRATUITAS: Readonly<CotasClinica> = Object.freeze({
   max_profissionais_clinicos: 1,
   max_secretarias: 1,
   max_templates_plano: 2,
   max_questionarios: 1,
   max_alimentos_custom: 10,
-};
+});
 
 /** Limites efetivos de uma clínica: plano + adicionais + cortesias vigentes. */
 export interface LimitesClinica {

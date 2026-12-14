@@ -392,7 +392,7 @@ describe("gestão de usuários: mesmos payloads e respostas da tela atual", () =
     expect(res.body).toEqual({ success: true, message: "Usuário excluído" });
     expect(prismaMock.clinicaUsuario.update).toHaveBeenCalledWith({
       where: { clinicaId_usuarioId: { clinicaId: CLINICA, usuarioId: OUTRO_ID } },
-      data: { status: "INATIVO" },
+      data: { status: "INATIVO", motivoInativacao: "MANUAL", inativadoEm: expect.any(Date) },
     });
     expect(prismaMock.usuario.delete).not.toHaveBeenCalled();
   });

@@ -1948,7 +1948,7 @@ describe("matriz de permissões: ADMIN como gestor operacional (SAASN-201)", () 
     const exclusao = await call("DELETE", `/api/usuarios/${ALVO_ID}`, token);
     expect(exclusao.status).toBe(200);
     expect(db.clinicaUsuario.update).toHaveBeenCalledWith(
-      expect.objectContaining({ data: { status: "INATIVO" } }),
+      expect.objectContaining({ data: { status: "INATIVO", motivoInativacao: "MANUAL", inativadoEm: expect.any(Date) } }),
     );
   });
 });

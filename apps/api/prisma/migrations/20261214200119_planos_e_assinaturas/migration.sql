@@ -136,7 +136,13 @@ CREATE UNIQUE INDEX "adicionais_codigo_key" ON "adicionais"("codigo");
 CREATE UNIQUE INDEX "assinaturas_clinicas_clinica_id_key" ON "assinaturas_clinicas"("clinica_id");
 
 -- CreateIndex
+CREATE UNIQUE INDEX "assinaturas_clinicas_gateway_assinatura_id_key" ON "assinaturas_clinicas"("gateway_assinatura_id");
+
+-- CreateIndex
 CREATE INDEX "assinaturas_clinicas_plano_id_idx" ON "assinaturas_clinicas"("plano_id");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "assinaturas_clinicas_id_clinica_id_key" ON "assinaturas_clinicas"("id", "clinica_id");
 
 -- CreateIndex
 CREATE INDEX "assinaturas_adicionais_adicional_id_idx" ON "assinaturas_adicionais"("adicional_id");
@@ -146,6 +152,9 @@ CREATE UNIQUE INDEX "assinaturas_adicionais_assinatura_id_adicional_id_key" ON "
 
 -- CreateIndex
 CREATE INDEX "cortesias_clinicas_clinica_id_idx" ON "cortesias_clinicas"("clinica_id");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "faturas_gateway_fatura_id_key" ON "faturas"("gateway_fatura_id");
 
 -- CreateIndex
 CREATE INDEX "faturas_clinica_id_idx" ON "faturas"("clinica_id");
@@ -175,11 +184,27 @@ ALTER TABLE "cortesias_clinicas" ADD CONSTRAINT "cortesias_clinicas_clinica_id_f
 ALTER TABLE "faturas" ADD CONSTRAINT "faturas_clinica_id_fkey" FOREIGN KEY ("clinica_id") REFERENCES "clinicas"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
 
 -- AddForeignKey
-ALTER TABLE "faturas" ADD CONSTRAINT "faturas_assinatura_id_fkey" FOREIGN KEY ("assinatura_id") REFERENCES "assinaturas_clinicas"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+ALTER TABLE "faturas" ADD CONSTRAINT "faturas_assinatura_id_clinica_id_fkey" FOREIGN KEY ("assinatura_id", "clinica_id") REFERENCES "assinaturas_clinicas"("id", "clinica_id") ON DELETE RESTRICT ON UPDATE CASCADE;
 
 -- AddForeignKey
 ALTER TABLE "faturas_itens" ADD CONSTRAINT "faturas_itens_fatura_id_fkey" FOREIGN KEY ("fatura_id") REFERENCES "faturas"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
+
+-- Vínculos já inativos antes desta migration vieram todos da exclusão manual na gestão
+-- de usuários (o rebaixamento de plano ainda não existia): recebem MANUAL e a última
+-- atualização como data da inativação. A partir daqui, motivo e data andam junto com o
+-- status: preenchidos quando INATIVO e nulos quando ATIVO.
+UPDATE "clinica_usuario"
+   SET "motivo_inativacao" = 'MANUAL', "inativado_em" = "atualizado_em"
+ WHERE "status" = 'INATIVO';
+
+ALTER TABLE "clinica_usuario" ADD CONSTRAINT "clinica_usuario_inativacao_chk" CHECK (
+  ("status" = 'ATIVO' AND "motivo_inativacao" IS NULL AND "inativado_em" IS NULL)
+  OR ("status" = 'INATIVO' AND "motivo_inativacao" IS NOT NULL AND "inativado_em" IS NOT NULL)
+);
+
+-- Assinatura em tolerância precisa dizer até quando.
+ALTER TABLE "assinaturas_clinicas" ADD CONSTRAINT "assinaturas_clinicas_tolerancia_chk" CHECK ("status" <> 'EM_TOLERANCIA' OR "tolerancia_ate" IS NOT NULL);
 -- Proteções de domínio (o Prisma não modela CHECK): valores em centavos nunca
 -- negativos, quantidades positivas, vencimento entre os dias 1 e 28 e competência
 -- no formato AAAA-MM.
