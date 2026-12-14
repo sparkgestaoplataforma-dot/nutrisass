@@ -4,6 +4,7 @@ import { AppError } from '@/shared/middlewares/errorHandler';
 import { isViolacaoUnicidade } from '@/shared/utils/prisma-errors';
 import {
   normalizarCpf,
+  PERFIS_RECEBEM_PROPRIEDADE,
   type AuthTokens,
   type OnboardingInput,
   type UpdateClinicaInput,
@@ -166,4 +167,51 @@ export async function alterarModoClinica(params: {
     perfil,
     tokens,
   };
+}
+
+/**
+ * Transferência de propriedade pelo próprio proprietário (SAASN-202): o destino, um
+ * ADMIN ou NUTRICIONISTA com vínculo ATIVO nesta clínica, vira PROPRIETARIO e o ator
+ * vira ADMIN. A transferência pelo Operador da Plataforma (F3.3) reaproveita este service.
+ *
+ * Roda com a clínica bloqueada (`travarClinica`) e confere de novo, já com a trava, que
+ * o ator ainda é o proprietário: duas transferências simultâneas não passam juntas.
+ */
+export async function transferirPropriedade(clinicaId: string, atorId: string, destinoUsuarioId: string) {
+  if (destinoUsuarioId === atorId) {
+    throw new AppError('Você já é o proprietário desta clínica', 400);
+  }
+
+  const chave = (usuarioId: string) => ({ clinicaId_usuarioId: { clinicaId, usuarioId } });
+
+  await prisma.$transaction(async (tx) => {
+    await travarClinica(tx, clinicaId);
+
+    const ator = await tx.clinicaUsuario.findUnique({
+      where: chave(atorId),
+      select: { perfil: true, status: true },
+    });
+    if (ator?.status !== 'ATIVO' || ator.perfil !== 'PROPRIETARIO') {
+      throw new AppError('Apenas o proprietário pode transferir a propriedade da clínica', 403);
+    }
+
+    // 404 sem distinguir "não existe" de "é de outra clínica" ou "foi excluído".
+    const destino = await tx.clinicaUsuario.findUnique({
+      where: chave(destinoUsuarioId),
+      select: { perfil: true, status: true },
+    });
+    if (destino?.status !== 'ATIVO') {
+      throw new AppError('Usuário não encontrado', 404);
+    }
+    if (!(PERFIS_RECEBEM_PROPRIEDADE as readonly string[]).includes(destino.perfil)) {
+      throw new AppError('A propriedade só pode ser transferida para um ADMIN ou NUTRICIONISTA da clínica', 400);
+    }
+
+    // Nesta ordem: o índice único parcial `clinica_usuario_um_proprietario` admite um
+    // só PROPRIETARIO por clínica, então o antigo dono deixa o perfil antes do destino.
+    await tx.clinicaUsuario.update({ where: chave(atorId), data: { perfil: 'ADMIN' } });
+    await tx.clinicaUsuario.update({ where: chave(destinoUsuarioId), data: { perfil: 'PROPRIETARIO' } });
+  });
+
+  return { proprietarioId: destinoUsuarioId, perfil: 'ADMIN' as const };
 }

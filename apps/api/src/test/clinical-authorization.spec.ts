@@ -1952,3 +1952,67 @@ describe("matriz de permissões: ADMIN como gestor operacional (SAASN-201)", () 
     );
   });
 });
+
+/**
+ * Transferência de propriedade (SAASN-202): só o PROPRIETARIO passa a clínica para um
+ * ADMIN ou NUTRICIONISTA ATIVO dela. Quem recebe vira PROPRIETARIO e o antigo dono, ADMIN.
+ */
+describe("transferência de propriedade pelo proprietário (SAASN-202)", () => {
+  const DESTINO_ID = "99999999-9999-4999-8999-999999999999";
+  const URL = "/api/clinica/proprietario";
+
+  beforeEach(() => {
+    db.$transaction.mockImplementation(async (callback: any) => callback(prismaMock));
+  });
+
+  it("deve retornar 401 sem token", async () => {
+    const res = await call("POST", URL, undefined, { usuarioId: DESTINO_ID });
+    expect(res.status).toBe(401);
+    expect(db.$transaction).not.toHaveBeenCalled();
+  });
+
+  it.each<Perfil>(["ADMIN", "NUTRICIONISTA", "SECRETARIA"])(
+    "deve retornar 403 quando %s tentar transferir",
+    async (perfil) => {
+      registrarVinculo(DESTINO_ID, CLINICA_A, "NUTRICIONISTA", "CLINICA");
+      const res = await call("POST", URL, tokenFor(perfil), { usuarioId: DESTINO_ID });
+      expect(res.status).toBe(403);
+      expect(db.$transaction).not.toHaveBeenCalled();
+      expect(db.clinicaUsuario.update).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    ["sem usuarioId", {}],
+    ["usuarioId fora do formato uuid", { usuarioId: "nao-e-uuid" }],
+  ])("deve rejeitar payload inválido via Zod (422): %s", async (_caso, body) => {
+    const res = await call("POST", URL, tokenFor("PROPRIETARIO"), body);
+    expect(res.status).toBe(422);
+    expect(db.$transaction).not.toHaveBeenCalled();
+  });
+
+  it("deve retornar 404 quando o destino for de outra clínica", async () => {
+    registrarVinculo(DESTINO_ID, CLINICA_B, "NUTRICIONISTA", "CLINICA");
+    const res = await call("POST", URL, tokenFor("PROPRIETARIO"), { usuarioId: DESTINO_ID });
+    expect(res.status).toBe(404);
+    expect(db.clinicaUsuario.update).not.toHaveBeenCalled();
+  });
+
+  it("deve permitir ao PROPRIETARIO transferir para um NUTRICIONISTA ativo da clínica", async () => {
+    const token = tokenFor("PROPRIETARIO");
+    registrarVinculo(DESTINO_ID, CLINICA_A, "NUTRICIONISTA", "CLINICA");
+
+    const res = await call("POST", URL, token, { usuarioId: DESTINO_ID });
+
+    expect(res.status).toBe(200);
+    expect(res.body.data).toEqual({ proprietarioId: DESTINO_ID, perfil: "ADMIN" });
+    expect(db.clinicaUsuario.update).toHaveBeenNthCalledWith(1, {
+      where: { clinicaId_usuarioId: { clinicaId: CLINICA_A, usuarioId: USER_ID } },
+      data: { perfil: "ADMIN" },
+    });
+    expect(db.clinicaUsuario.update).toHaveBeenNthCalledWith(2, {
+      where: { clinicaId_usuarioId: { clinicaId: CLINICA_A, usuarioId: DESTINO_ID } },
+      data: { perfil: "PROPRIETARIO" },
+    });
+  });
+});

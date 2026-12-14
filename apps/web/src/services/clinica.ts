@@ -53,3 +53,12 @@ export async function alterarTipoClinica(tipo: 'AUTONOMO' | 'CLINICA') {
     tokens: AuthTokens;
   };
 }
+
+/** Passa a clínica para um ADMIN ou NUTRICIONISTA ativo; o usuário logado vira ADMIN (SAASN-202). */
+export async function transferirPropriedade(usuarioId: string) {
+  const { data } = await api.post<ApiResponse<{ proprietarioId: string; perfil: 'ADMIN' }>>(
+    '/clinica/proprietario',
+    { usuarioId },
+  );
+  return data.data!;
+}

@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, type Mock } from "vitest";
 import type { Request, Response } from "express";
-import { getClinica, atualizarClinica, onboarding } from "./clinica.controller";
+import { getClinica, atualizarClinica, onboarding, transferirPropriedade } from "./clinica.controller";
+import * as clinicaService from "./clinica.service";
 import { prismaMock } from "@/shared/providers/__mocks__/prisma";
 import bcrypt from "bcryptjs";
 import * as sessao from "@/modules/auth/application/sessao";
@@ -83,6 +84,23 @@ describe("clinica.controller", () => {
       await atualizarClinica(req(), res());
 
       expect(prismaMock.clinica.update).toHaveBeenCalledWith({ where: { id: "clinica-1" }, data: { cnpj: null } });
+    });
+  });
+
+  describe("transferirPropriedade (SAASN-202)", () => {
+    it("deve transferir a partir da sessão (clínica e ator) e do usuarioId do body", async () => {
+      mockReq.body = { usuarioId: "destino-1" };
+      const transferir = vi
+        .spyOn(clinicaService, "transferirPropriedade")
+        .mockResolvedValue({ proprietarioId: "destino-1", perfil: "ADMIN" });
+
+      await transferirPropriedade(req(), res());
+
+      expect(transferir).toHaveBeenCalledWith("clinica-1", "user-1", "destino-1");
+      expect(mockRes.json).toHaveBeenCalledWith({
+        success: true,
+        data: { proprietarioId: "destino-1", perfil: "ADMIN" },
+      });
     });
   });
 

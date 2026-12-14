@@ -41,3 +41,10 @@ export async function alterarTipoClinica(req: Request, res: Response) {
     data,
   });
 }
+
+export async function transferirPropriedade(req: Request, res: Response) {
+  const { clinicaId, userId } = getUsuarioAutenticado(req);
+  const data = await clinicaService.transferirPropriedade(clinicaId, userId, req.body.usuarioId);
+
+  return res.json({ success: true, data });
+}

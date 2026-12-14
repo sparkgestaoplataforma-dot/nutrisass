@@ -101,4 +101,130 @@ describe('Clinica Service (TDD - Clean Architecture)', () => {
       expect(prismaMock.clinica.update).not.toHaveBeenCalled();
     });
   });
+
+  describe('transferência de propriedade (SAASN-202)', () => {
+    const donoId = 'dono-1';
+    const destinoId = 'destino-1';
+    type Vinculo = { perfil: string; status: 'ATIVO' | 'INATIVO' };
+    type ChaveVinculo = { where: { clinicaId_usuarioId: { clinicaId: string; usuarioId: string } } };
+
+    /**
+     * Vínculos `ClinicaUsuario` da clínica em memória. O `update` aplica o índice único
+     * parcial `clinica_usuario_um_proprietario`: um segundo PROPRIETARIO na mesma clínica
+     * falha como no Postgres (P2002).
+     */
+    function vinculosDaClinica(iniciais: Record<string, Vinculo>) {
+      const vinculos = new Map(Object.entries(iniciais).map(([id, v]) => [id, { ...v }]));
+      const doOutroLado = (args: ChaveVinculo) => {
+        expect(args.where.clinicaId_usuarioId.clinicaId).toBe(clinicaId);
+        return args.where.clinicaId_usuarioId.usuarioId;
+      };
+
+      prismaMock.clinicaUsuario.findUnique.mockImplementation((async (args: ChaveVinculo) => {
+        const vinculo = vinculos.get(doOutroLado(args));
+        return vinculo ? { ...vinculo } : null;
+      }) as never);
+
+      prismaMock.clinicaUsuario.update.mockImplementation((async (
+        args: ChaveVinculo & { data: { perfil: string } },
+      ) => {
+        const usuarioId = doOutroLado(args);
+        const outroDono = [...vinculos].some(
+          ([id, v]) => id !== usuarioId && v.perfil === 'PROPRIETARIO',
+        );
+        if (args.data.perfil === 'PROPRIETARIO' && outroDono) {
+          throw Object.assign(new Error('Unique constraint failed'), { code: 'P2002' });
+        }
+        vinculos.get(usuarioId)!.perfil = args.data.perfil;
+        return { ...vinculos.get(usuarioId) };
+      }) as never);
+
+      return {
+        perfil: (id: string) => vinculos.get(id)?.perfil,
+        proprietarios: () => [...vinculos.values()].filter((v) => v.perfil === 'PROPRIETARIO').length,
+      };
+    }
+
+    beforeEach(() => {
+      prismaMock.$transaction.mockImplementation((async (fn: (tx: typeof prismaMock) => unknown) =>
+        fn(prismaMock)) as never);
+    });
+
+    it.each(['ADMIN', 'NUTRICIONISTA'])(
+      'deve transferir a propriedade e rebaixar o antigo dono a ADMIN na mesma transação (destino %s)',
+      async (perfilDestino) => {
+        const clinica = vinculosDaClinica({
+          [donoId]: { perfil: 'PROPRIETARIO', status: 'ATIVO' },
+          [destinoId]: { perfil: perfilDestino, status: 'ATIVO' },
+        });
+
+        const res = await clinicaService.transferirPropriedade(clinicaId, donoId, destinoId);
+
+        expect(prismaMock.$transaction).toHaveBeenCalledOnce();
+        expect(prismaMock.$queryRaw).toHaveBeenCalledOnce();
+        // A clínica é travada antes de ler os vínculos.
+        expect(prismaMock.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
+          prismaMock.clinicaUsuario.findUnique.mock.invocationCallOrder[0],
+        );
+        expect(clinica.perfil(destinoId)).toBe('PROPRIETARIO');
+        expect(clinica.perfil(donoId)).toBe('ADMIN');
+        expect(res).toEqual({ proprietarioId: destinoId, perfil: 'ADMIN' });
+      },
+    );
+
+    it('deve manter exatamente um PROPRIETARIO na clínica após a transferência', async () => {
+      const clinica = vinculosDaClinica({
+        [donoId]: { perfil: 'PROPRIETARIO', status: 'ATIVO' },
+        [destinoId]: { perfil: 'NUTRICIONISTA', status: 'ATIVO' },
+        'outro-1': { perfil: 'ADMIN', status: 'ATIVO' },
+      });
+
+      await clinicaService.transferirPropriedade(clinicaId, donoId, destinoId);
+      expect(clinica.proprietarios()).toBe(1);
+
+      // Segunda transferência do antigo dono (ex.: requisição concorrente que esperou a
+      // trava): ele já é ADMIN, então nada muda.
+      await expect(
+        clinicaService.transferirPropriedade(clinicaId, donoId, 'outro-1'),
+      ).rejects.toMatchObject({ statusCode: 403 });
+      expect(clinica.proprietarios()).toBe(1);
+      expect(clinica.perfil('outro-1')).toBe('ADMIN');
+    });
+
+    it.each([
+      ['sem vínculo com a clínica', undefined],
+      ['com vínculo INATIVO', { perfil: 'NUTRICIONISTA', status: 'INATIVO' } as Vinculo],
+    ])('deve retornar 404 quando o destino estiver %s', async (_caso, vinculoDestino) => {
+      const clinica = vinculosDaClinica({
+        [donoId]: { perfil: 'PROPRIETARIO', status: 'ATIVO' },
+        ...(vinculoDestino && { [destinoId]: vinculoDestino }),
+      });
+
+      await expect(
+        clinicaService.transferirPropriedade(clinicaId, donoId, destinoId),
+      ).rejects.toMatchObject({ statusCode: 404 });
+      expect(prismaMock.clinicaUsuario.update).not.toHaveBeenCalled();
+      expect(clinica.perfil(donoId)).toBe('PROPRIETARIO');
+    });
+
+    it('deve retornar 400 quando o destino for SECRETARIA', async () => {
+      vinculosDaClinica({
+        [donoId]: { perfil: 'PROPRIETARIO', status: 'ATIVO' },
+        [destinoId]: { perfil: 'SECRETARIA', status: 'ATIVO' },
+      });
+
+      await expect(
+        clinicaService.transferirPropriedade(clinicaId, donoId, destinoId),
+      ).rejects.toMatchObject({ statusCode: 400 });
+      expect(prismaMock.clinicaUsuario.update).not.toHaveBeenCalled();
+    });
+
+    it('deve retornar 400 quando o destino for o próprio proprietário, sem abrir transação', async () => {
+      await expect(
+        clinicaService.transferirPropriedade(clinicaId, donoId, donoId),
+      ).rejects.toMatchObject({ statusCode: 400 });
+      expect(prismaMock.$transaction).not.toHaveBeenCalled();
+      expect(prismaMock.clinicaUsuario.update).not.toHaveBeenCalled();
+    });
+  });
 });
