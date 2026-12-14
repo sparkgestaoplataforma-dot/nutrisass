@@ -46,7 +46,22 @@ Execute obrigatoriamente `.agents/skills/pre-pr-check/SKILL.md`:
 3. `npm test` (`0` falhas).
 4. `npm run build` (`0` erros).
 
-## Passo 6 — Entrega, Commit e Descrição de PR
+## Passo 6 — Entrega, Commit e Pull Request
 1. Realize commit(s) seguindo Conventional Commits em português (ex.: `fix(agenda): valida clinicaId na edicao e exclusao de agendamentos`).
-2. Quando o usuário solicitar push/abertura de PR, execute `.agents/skills/gerar-descricao-pr/SKILL.md` entregando o Markdown completo pronto para colar no GitHub.
+2. Quando o usuário solicitar push/abertura de PR, execute `.agents/skills/gerar-descricao-pr/SKILL.md` e abra o PR com base **`develop`** (ou a branch-base, se empilhado; nunca `main`).
 3. **Lembrete DockNotes**: Mantenha o card em **`Fazendo`** — o movimento final para **`Concluído`** cabe exclusivamente ao humano após revisão.
+
+## Passo 7 — Revisão Adversarial Automática no PR (`revisar-pr`)
+Logo após abrir o PR (sem esperar novo pedido), rode **uma** rodada da revisão **em contexto separado**. Ela publica o relatório como comentário **🤖 Agente Revisor** no PR.
+1. **Claude Code**: subagente `revisor`, com prompt contendo **apenas** o PR e o card (ex.: `Revise o PR #42. Card: SAASN-185.`). Não inclua resumo, plano, decisões nem explicações da implementação.
+   **Antigravity / outros**: sessão nova, invocando `.agents/skills/revisar-pr/SKILL.md` com a mesma entrada.
+2. **Analise cada achado antes de agir** — o revisor também erra (falso positivo, regra mal interpretada, correção sugerida pior que o problema). Para cada bloqueador e suspeita, confira no código e nas regras se o cenário é real e se a correção sugerida é a melhor:
+   - **Faz sentido** → aplique (com a correção sugerida ou outra melhor).
+   - **Não faz sentido** → não aplique e **comente no PR o porquê** (com a evidência: guard em outra camada, regra que permite, teste que mostra o contrário).
+   - **Depende de decisão de negócio** → pergunte ao usuário antes.
+3. **Bloqueadores aceitos**: traga o teste para o spec do módulo, corrija (Red → Green), rode o `pre-pr-check`, faça commit e push na mesma branch e responda no PR o que foi corrigido.
+   - **Só a primeira rodada é automática.** Uma nova rodada do revisor (depois das correções ou a qualquer momento) só roda com o aval explícito do usuário; você pode sugerir, mas pergunte antes.
+4. **Resposta no PR**: um comentário (conta ativa do autor) item a item: o que foi corrigido (commit) e o que não foi, com o motivo.
+5. **Suspeitas**: mostre ao usuário com sua avaliação; não corrija sem ele decidir.
+6. Se o usuário discordar de um bloqueador por regra de negócio intencional, registre a decisão na regra 02/plano e responda no PR; se o revisor errou por falta de contexto, ajuste `roteiro.md`.
+7. O comentário do revisor **não** substitui a aprovação humana obrigatória (regra 04, seção 4).

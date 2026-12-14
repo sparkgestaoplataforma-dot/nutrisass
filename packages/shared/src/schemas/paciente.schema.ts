@@ -192,3 +192,20 @@ export const UpdatePacienteQuestionarioAvaliacaoSchema =
 export type CreatePacienteQuestionarioAvaliacaoInput = z.infer<
   typeof createPacienteQuestionarioAvaliacaoSchema
 >;
+
+// ---------------------------------------------------------------------------
+// Anonimização da ficha a pedido do titular (LGPD art. 18, VI — SAASN-195)
+// ---------------------------------------------------------------------------
+
+/** Nome exibido no lugar do nome da ficha depois da anonimização. */
+export const NOME_PACIENTE_ANONIMIZADO = "Paciente anonimizado";
+
+/** Prévia exibida no diálogo de confirmação antes de anonimizar a ficha. */
+export interface PreviaAnonimizacaoPacienteResponse {
+  /** Agendamentos desta clínica a partir de agora, que serão apagados junto. */
+  agendamentosFuturos: number;
+}
+
+export interface AnonimizacaoPacienteResponse {
+  agendamentosExcluidos: number;
+}
