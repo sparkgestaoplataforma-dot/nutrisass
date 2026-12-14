@@ -3,6 +3,7 @@ import { ConveniosConfig } from './Convenios/ConveniosConfig';
 import { ModoOperacaoConfig } from './ModoOperacao/ModoOperacaoConfig';
 import { ExamesBaseConfig } from './ExamesBase/ExamesBaseConfig';
 import { UsuariosConfig } from './Usuarios/UsuariosConfig';
+import { podeGerenciarUsuarios } from './Usuarios/permissoesUsuarios';
 import { ClinicaConfig } from './Clinica/ClinicaConfig';
 import { PerfilConfig } from './Perfil/PerfilConfig';
 import { useAuthStore } from '@/stores/authStore';
@@ -18,12 +19,15 @@ export function ConfigPage() {
   // Dados da clínica e modo de operação são do proprietário (SAASN-201); no modo
   // AUTONOMO o único usuário é o proprietário.
   const isProprietario = user?.perfil === 'PROPRIETARIO' || isAutonomo;
+  // Usuários: só quem gerencia algum perfil; no modo AUTONOMO não há outros usuários (SAASN-215).
+  const exibirUsuarios = !isAutonomo && podeGerenciarUsuarios(user?.perfil);
 
   useEffect(() => {
-    if ((tab === 'clinica' || tab === 'modo') && !isProprietario) {
-      setTab('convenios');
-    }
-  }, [tab, isProprietario]);
+    const abaRestrita =
+      ((tab === 'clinica' || tab === 'modo') && !isProprietario) ||
+      (tab === 'usuarios' && !exibirUsuarios);
+    if (abaRestrita) setTab('convenios');
+  }, [tab, isProprietario, exibirUsuarios]);
 
   return (
     <div>
@@ -40,7 +44,7 @@ export function ConfigPage() {
         >
           Exames Base
         </button>
-        {!isAutonomo && (
+        {exibirUsuarios && (
           <button
             className={`${styles.tab} ${tab === 'usuarios' ? styles.active : ''}`}
             onClick={() => setTab('usuarios')}
@@ -74,7 +78,7 @@ export function ConfigPage() {
 
       {tab === 'convenios' && <ConveniosConfig />}
       {tab === 'exames' && <ExamesBaseConfig />}
-      {tab === 'usuarios' && !isAutonomo && <UsuariosConfig />}
+      {tab === 'usuarios' && exibirUsuarios && <UsuariosConfig />}
       {tab === 'modo' && isProprietario && <ModoOperacaoConfig />}
       {tab === 'clinica' && isProprietario && <ClinicaConfig />}
       {tab === 'perfil' && <PerfilConfig />}
