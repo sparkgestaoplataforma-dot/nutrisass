@@ -7,6 +7,8 @@ import {
   COTAS_GRATUITAS,
   cotasJsonSchema,
   recursosJsonSchema,
+  cotasCortesiaJsonSchema,
+  recursosCortesiaJsonSchema,
   efeitoAdicionalSchema,
 } from "@nutricao/shared";
 
@@ -65,6 +67,16 @@ describe("catálogo de limites (SAASN-205)", () => {
     expect(jsonsDaLinha("GRATUITO")[1]).toEqual({ [CHAVES_RECURSO.RELATORIOS_COMPLETOS]: false });
     expect(jsonsDaLinha("PLUS")[1]).toEqual({ [CHAVES_RECURSO.RELATORIOS_COMPLETOS]: true });
     expect(Object.values(jsonsDaLinha("PRO")[1] as Record<string, boolean>).every(Boolean), "PRO libera todos os recursos").toBe(true);
+  });
+
+  it("deve tratar recurso ausente no JSON como desligado (chave nova não invalida planos já gravados)", () => {
+    expect(recursosJsonSchema.parse({})).toEqual({ [CHAVES_RECURSO.RELATORIOS_COMPLETOS]: false });
+    expect(recursosJsonSchema.safeParse({ chatbot: true }).success, "chave desconhecida continua recusada").toBe(false);
+  });
+
+  it("deve manter na cortesia só os recursos informados (ausente não vira false)", () => {
+    expect(recursosCortesiaJsonSchema.parse({})).toEqual({});
+    expect(cotasCortesiaJsonSchema.parse({ max_secretarias: 10 })).toEqual({ max_secretarias: 10 });
   });
 
   it("deve impedir alteração de COTAS_GRATUITAS em tempo de execução", () => {

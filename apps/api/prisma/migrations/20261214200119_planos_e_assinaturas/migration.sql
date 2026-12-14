@@ -184,7 +184,7 @@ ALTER TABLE "cortesias_clinicas" ADD CONSTRAINT "cortesias_clinicas_clinica_id_f
 ALTER TABLE "faturas" ADD CONSTRAINT "faturas_clinica_id_fkey" FOREIGN KEY ("clinica_id") REFERENCES "clinicas"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
 
 -- AddForeignKey
-ALTER TABLE "faturas" ADD CONSTRAINT "faturas_assinatura_id_clinica_id_fkey" FOREIGN KEY ("assinatura_id", "clinica_id") REFERENCES "assinaturas_clinicas"("id", "clinica_id") ON DELETE RESTRICT ON UPDATE CASCADE;
+ALTER TABLE "faturas" ADD CONSTRAINT "faturas_assinatura_id_clinica_id_fkey" FOREIGN KEY ("assinatura_id", "clinica_id") REFERENCES "assinaturas_clinicas"("id", "clinica_id") ON DELETE RESTRICT ON UPDATE RESTRICT;
 
 -- AddForeignKey
 ALTER TABLE "faturas_itens" ADD CONSTRAINT "faturas_itens_fatura_id_fkey" FOREIGN KEY ("fatura_id") REFERENCES "faturas"("id") ON DELETE CASCADE ON UPDATE CASCADE;

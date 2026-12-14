@@ -912,8 +912,9 @@ model Fatura {
   clinicaId          String            @map("clinica_id")
   clinica            Clinica           @relation(fields: [clinicaId], references: [id], onDelete: Restrict)
   assinaturaId       String            @map("assinatura_id")
-  /// FK composta: a assinatura tem de ser da mesma clínica da fatura.
-  assinatura         AssinaturaClinica @relation(fields: [assinaturaId, clinicaId], references: [id, clinicaId], onDelete: Restrict)
+  /// FK composta: a assinatura tem de ser da mesma clínica da fatura. `onUpdate: Restrict`
+  /// impede que mudar o `clinicaId` da assinatura leve as faturas para outra clínica.
+  assinatura         AssinaturaClinica @relation(fields: [assinaturaId, clinicaId], references: [id, clinicaId], onDelete: Restrict, onUpdate: Restrict)
   competencia        String
   valorTotalCentavos Int               @map("valor_total_centavos")
   status             StatusFatura

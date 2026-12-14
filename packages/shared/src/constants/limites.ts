@@ -70,14 +70,29 @@ export const cotasJsonSchema = z
   .object(Object.fromEntries(VALORES_COTA.map((c) => [c, valorCotaSchema])) as Record<ChaveCota, typeof valorCotaSchema>)
   .strict();
 
-/** `Plano.recursosJson`: todos os recursos, sem chave desconhecida. */
+/**
+ * `Plano.recursosJson`: sem chave desconhecida; recurso ausente vale `false` (desligado).
+ * Assim, registrar uma chave nova em `CHAVES_RECURSO` não invalida os planos já gravados:
+ * eles continuam sem o recurso até uma migration ligá-lo onde for incluído.
+ * As cotas não têm esse padrão (não existe valor seguro): toda chave é obrigatória.
+ */
 export const recursosJsonSchema = z
-  .object(Object.fromEntries(VALORES_RECURSO.map((r) => [r, z.boolean()])) as Record<ChaveRecurso, z.ZodBoolean>)
+  .object(
+    Object.fromEntries(VALORES_RECURSO.map((r) => [r, z.boolean().default(false)])) as Record<
+      ChaveRecurso,
+      z.ZodDefault<z.ZodBoolean>
+    >,
+  )
   .strict();
 
 /** `CortesiaClinica`: só as cotas e os recursos que mudam em relação ao plano. */
 export const cotasCortesiaJsonSchema = cotasJsonSchema.partial();
-export const recursosCortesiaJsonSchema = recursosJsonSchema.partial();
+export const recursosCortesiaJsonSchema = z
+  .object(Object.fromEntries(VALORES_RECURSO.map((r) => [r, z.boolean().optional()])) as Record<
+    ChaveRecurso,
+    z.ZodOptional<z.ZodBoolean>
+  >)
+  .strict();
 
 /** Tipos de efeito de um adicional (plano mestre, seção 1.3). */
 export const TipoEfeitoAdicional = {
