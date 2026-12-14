@@ -166,15 +166,15 @@ async function main() {
   let paciente2Id: string | undefined;
 
   for (const pData of pacientesData) {
+    // Identidade global: só CPF, sexo, nascimento e e-mail de identidade. A ficha
+    // cadastral fica somente no vínculo `ClinicaPaciente` desta clínica.
+    const { cpf, sexo, dataNascimento, ...ficha } = pData;
     const paciente = await prisma.paciente.upsert({
-      where: { cpf: pData.cpf },
+      where: { cpf },
       update: {},
-      create: { ...pData },
+      create: { cpf, sexo, dataNascimento, email: ficha.email },
     });
 
-    // Criar ou atualizar vínculo ClinicaPaciente, com a ficha cadastral desta clínica
-    // (identidade global: CPF, sexo e nascimento ficam em `Paciente`).
-    const { cpf: _cpf, sexo: _sexo, dataNascimento: _nascimento, ...ficha } = pData;
     await prisma.clinicaPaciente.upsert({
       where: { clinicaId_pacienteId: { clinicaId: clinica.id, pacienteId: paciente.id } },
       update: {},
@@ -253,9 +253,9 @@ async function main() {
         clinicaId: clinicaParceira.id,
         pacienteId: isabela.id,
         status: "ATIVO",
-        nome: isabela.nome,
+        // Ficha própria da Clínica Parceira (a identidade global não guarda ficha).
+        nome: "Isabela Ataide Rosendo",
         email: isabela.email,
-        whatsapp: isabela.whatsapp,
       },
     });
 
@@ -1278,9 +1278,9 @@ async function main() {
             },
           },
         });
-        console.log(`Avaliação criada: ${paciente.nome} — score ${score}`);
+        console.log(`Avaliação criada: paciente ${paciente.id} — score ${score}`);
       } else {
-        console.log(`Avaliação já existe: ${paciente.nome}`);
+        console.log(`Avaliação já existe: paciente ${paciente.id}`);
       }
     }
   }

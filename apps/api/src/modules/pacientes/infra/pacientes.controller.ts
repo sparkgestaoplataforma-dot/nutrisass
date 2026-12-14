@@ -26,6 +26,21 @@ export async function listar(req: Request, res: Response) {
   });
 }
 
+/** Pacientes "excluídos" (vínculo encerrado) ainda não anonimizados: só ADMIN (rota). */
+export async function listarInativos(req: Request, res: Response) {
+  const clinicaId = getClinicaId(req);
+  const { busca, page = "1", limit = "20" } = req.query;
+
+  const data = await service.listarPacientesClinica(clinicaId, {
+    busca: busca as string | undefined,
+    page: Number(page),
+    limit: Number(limit),
+    situacao: "INATIVO",
+  });
+
+  return res.json({ success: true, data });
+}
+
 export async function buscarPorId(req: Request<{ id: string }>, res: Response) {
   const clinicaId = getClinicaId(req);
   const { id } = req.params;
@@ -104,6 +119,21 @@ export async function excluir(req: Request<{ id: string }>, res: Response) {
   return res.json({ success: true, message: "Paciente excluído" });
 }
 
+export async function previaAnonimizacao(req: Request<{ id: string }>, res: Response) {
+  const clinicaId = getClinicaId(req);
+
+  const data = await service.previaAnonimizacaoPaciente(req.params.id, clinicaId);
+  return res.json({ success: true, data });
+}
+
+export async function anonimizar(req: Request<{ id: string }>, res: Response) {
+  const clinicaId = getClinicaId(req);
+  const usuarioId = getUsuarioId(req);
+
+  const data = await service.anonimizarFichaPaciente(req.params.id, clinicaId, usuarioId);
+  return res.json({ success: true, data, message: "Ficha do paciente anonimizada" });
+}
+
 export async function criarAvaliacao(req: Request, res: Response) {
   const payload = req.body as CreatePacienteQuestionarioAvaliacaoInput;
   const id = req.params.id as string;
@@ -118,10 +148,11 @@ export async function criarAvaliacao(req: Request, res: Response) {
   });
 }
 
-export async function buscarNomePorId(req: Request<{ id: string }>, res: Response) {
-  const id = req.params.id as string;
-
-  const nome = await service.pegarNomePacientePorId(id);
+export async function buscarNomeNoQuestionario(
+  req: Request<{ id: string; questionarioId: string }>,
+  res: Response,
+) {
+  const nome = await service.pegarNomePacienteDoQuestionario(req.params.id, req.params.questionarioId);
 
   return res.json({ success: true, data: { nome } });
 }
