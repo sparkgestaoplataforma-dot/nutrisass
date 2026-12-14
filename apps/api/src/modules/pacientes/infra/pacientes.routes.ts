@@ -50,8 +50,11 @@ router.put("/:id", validate(updatePacienteSchema), controller.editar);
 router.patch("/:id/identidade", validate(updateIdentidadePacienteSchema), controller.corrigirIdentidade);
 router.get("/:id/compartilhamento", controller.situacaoCompartilhamento);
 router.post("/:id/compartilhamento/solicitar", controller.solicitarCompartilhamento);
-router.delete("/:id", controller.excluir);
-// Pedido de eliminação do titular (LGPD — SAASN-195): irreversível, somente ADMIN.
+// Excluir (encerrar o vínculo) é do PROPRIETARIO e do ADMIN; no modo AUTONOMO o roleGuard
+// libera o único usuário (SAASN-201).
+router.delete("/:id", roleGuard("ADMIN"), controller.excluir);
+// Pedido de eliminação do titular (LGPD — SAASN-195): irreversível, somente PROPRIETARIO e
+// ADMIN (o roleGuard libera o PROPRIETARIO e, no modo AUTONOMO, o único usuário).
 router.get("/:id/anonimizacao/previa", roleGuard("ADMIN"), controller.previaAnonimizacao);
 router.post("/:id/anonimizar", roleGuard("ADMIN"), controller.anonimizar);
 

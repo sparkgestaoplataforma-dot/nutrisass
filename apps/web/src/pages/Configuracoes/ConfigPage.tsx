@@ -5,7 +5,6 @@ import { ExamesBaseConfig } from './ExamesBase/ExamesBaseConfig';
 import { UsuariosConfig } from './Usuarios/UsuariosConfig';
 import { ClinicaConfig } from './Clinica/ClinicaConfig';
 import { PerfilConfig } from './Perfil/PerfilConfig';
-import { ehPerfilAdministrador } from '@nutricao/shared';
 import { useAuthStore } from '@/stores/authStore';
 import { useIsAutonomo } from '@/hooks/useIsAutonomo';
 import styles from './ConfigPage.module.scss';
@@ -16,13 +15,15 @@ export function ConfigPage() {
   const [tab, setTab] = useState<Tab>('convenios');
   const user = useAuthStore((s) => s.user);
   const isAutonomo = useIsAutonomo();
-  const isAdmin = ehPerfilAdministrador(user?.perfil) || isAutonomo;
+  // Dados da clínica e modo de operação são do proprietário (SAASN-201); no modo
+  // AUTONOMO o único usuário é o proprietário.
+  const isProprietario = user?.perfil === 'PROPRIETARIO' || isAutonomo;
 
   useEffect(() => {
-    if (tab === 'clinica' && !isAdmin) {
+    if ((tab === 'clinica' || tab === 'modo') && !isProprietario) {
       setTab('convenios');
     }
-  }, [tab, isAdmin]);
+  }, [tab, isProprietario]);
 
   return (
     <div>
@@ -47,13 +48,15 @@ export function ConfigPage() {
             Usuários
           </button>
         )}
-        <button
-          className={`${styles.tab} ${tab === 'modo' ? styles.active : ''}`}
-          onClick={() => setTab('modo')}
-        >
-          Modo de Operação
-        </button>
-        {isAdmin && (
+        {isProprietario && (
+          <button
+            className={`${styles.tab} ${tab === 'modo' ? styles.active : ''}`}
+            onClick={() => setTab('modo')}
+          >
+            Modo de Operação
+          </button>
+        )}
+        {isProprietario && (
           <button
             className={`${styles.tab} ${tab === 'clinica' ? styles.active : ''}`}
             onClick={() => setTab('clinica')}
@@ -72,8 +75,8 @@ export function ConfigPage() {
       {tab === 'convenios' && <ConveniosConfig />}
       {tab === 'exames' && <ExamesBaseConfig />}
       {tab === 'usuarios' && !isAutonomo && <UsuariosConfig />}
-      {tab === 'modo' && <ModoOperacaoConfig />}
-      {tab === 'clinica' && isAdmin && <ClinicaConfig />}
+      {tab === 'modo' && isProprietario && <ModoOperacaoConfig />}
+      {tab === 'clinica' && isProprietario && <ClinicaConfig />}
       {tab === 'perfil' && <PerfilConfig />}
     </div>
   );

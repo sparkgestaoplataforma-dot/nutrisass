@@ -16,8 +16,9 @@ export interface FormularioUsuario {
   cpf: string;
   senha: string;
   /**
-   * Ausente na edição da linha do proprietário: o perfil dele não muda por aqui e o
-   * `updateUsuarioSchema` recusa `PROPRIETARIO` (SAASN-200).
+   * Ausente na edição quando o ator não pode trocar o perfil do alvo: a linha do
+   * proprietário (o `updateUsuarioSchema` recusa `PROPRIETARIO`, SAASN-200) e a do
+   * próprio ADMIN (SAASN-201).
    */
   perfil?: Perfil | '';
   crn: string;
@@ -50,13 +51,13 @@ export function valoresNovoUsuario(perfisPermitidos: Perfil[]): FormularioUsuari
   };
 }
 
-export function valoresEdicaoUsuario(usuario: UsuarioDaClinica): FormularioUsuario {
+export function valoresEdicaoUsuario(usuario: UsuarioDaClinica, perfilAtor: Perfil | undefined): FormularioUsuario {
   return {
     nome: usuario.nome,
     email: usuario.email,
     cpf: '',
     senha: '',
-    perfil: podeTrocarPerfil(usuario.perfil) ? usuario.perfil : undefined,
+    perfil: podeTrocarPerfil(perfilAtor, usuario.perfil) ? usuario.perfil : undefined,
     crn: usuario.crn ?? '',
   };
 }

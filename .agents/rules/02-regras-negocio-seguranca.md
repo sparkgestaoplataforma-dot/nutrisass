@@ -40,28 +40,44 @@
 
 ## 3. Controle de Acesso por Perfil (RBAC) e `clinicalGuard`
 - O `perfil` usado por `roleGuard` e `clinicalGuard` é o do vínculo ATIVO na clínica da sessão. `roleGuard` não substitui a validação de vínculo (que já ocorre no `authMiddleware`).
+- Perfis (`Perfil`): `PROPRIETARIO` (dono e responsável financeiro, exatamente um por clínica, profissional clínico), `ADMIN` (gestor operacional delegado pelo proprietário, com acesso clínico), `NUTRICIONISTA` e `SECRETARIA` (recepção, sem acesso clínico).
+- `roleGuard(...)` **sempre** deixa passar o `PROPRIETARIO`; rotas exclusivas do proprietário usam `roleGuard('PROPRIETARIO')`.
 - Existem dois modos de operação de clínica (`TipoClinica`):
-  - `CLINICA`: Múltiplos usuários (`ADMIN`, `NUTRICIONISTA`, `SECRETARIA`).
-  - `AUTONOMO`: Consultório individual (`roleGuard` e `clinicalGuard` liberam acesso à própria clínica).
-- **Matriz Obrigatória em `TipoClinica.CLINICA`**:
-  1. **Rotas Clínicas (`clinicalGuard` — `ADMIN` e `NUTRICIONISTA` apenas; `SECRETARIA` recebe `403`)**:
-     - `/api/prontuario/*` (evoluções e medidas)
-     - `/api/planos-alimentares/*`
-     - `/api/avaliacoes/*` e `/api/pacientes/:id/avaliacoes`
-     - `/api/exames/paciente/*`, `/api/exames/resultado` e `DELETE /api/exames/:id`
-     - Em `GET /api/pacientes/:id`, `GET /api/agendamentos`, `GET /api/relatorios` e `GET /api/dashboard`, **jamais** inclua relações clínicas (`evolucoes`, `medidas`, `planosAlimentares`, `avaliacoesQuestionarios`) para `SECRETARIA`.
-  2. **Gestão de Usuários (`roleGuard('ADMIN', 'SECRETARIA')` para criar/editar; `roleGuard('ADMIN')` para excluir)**:
-     - `SECRETARIA` **só** cria e edita usuários `SECRETARIA` da clínica (vínculos `ClinicaUsuario`) — SAASN-175. Conceder um perfil clínico ou mexer na conta (senha, e-mail) de um clínico daria a ela acesso a prontuário, reservado pela LGPD/CFN a profissionais de saúde.
-     - `SECRETARIA` **nunca** pode: conceder perfil clínico (`ADMIN` ou `NUTRICIONISTA`), editar qualquer dado de um usuário `ADMIN`/`NUTRICIONISTA`, alterar o próprio perfil/vínculo (anti-autopromoção) nem excluir usuários. Violação → `403`. Perfis novos são negados à `SECRETARIA` por padrão.
-     - **Ninguém** rebaixa o último `ADMIN` ATIVO da clínica → `400` (checagem na transação da edição, com a linha da clínica bloqueada `FOR UPDATE`).
-     - **Ninguém** (nem outro `ADMIN`) pode inativar, excluir ou rebaixar o proprietário da clínica (perfil `PROPRIETARIO`, previsto na Fase 0.3a — ver regra 05) → `403`.
-     - Essas travas vivem no Service (`garantirPermissaoSobrePerfil` em `usuarios.service.ts`), não apenas na rota.
-  3. **Gestão Administrativa e Financeira (`roleGuard('ADMIN')` obrigatório)**:
-     - Edição de dados organizacionais e transição de modo em `/api/clinica/*`.
-     - Gestão de planos, add-ons e faturas em `/api/assinaturas/*`.
-     - Criação, edição e exclusão de `/api/convenios/*` (`SECRETARIA` possui apenas leitura `GET` para agendar/emitir guia).
-  4. **Catálogos Clínicos da Clínica (`roleGuard('ADMIN', 'NUTRICIONISTA')` para escrita)**:
-     - Criação, edição e exclusão de `alimentos` customizados, `exames` base e estrutura de `questionarios`/`modulos` são restritos a `ADMIN` e `NUTRICIONISTA` (`SECRETARIA` não pode criar, editar ou excluir).
+  - `CLINICA`: múltiplos usuários, com a matriz abaixo.
+  - `AUTONOMO`: consultório individual; o único vínculo ativo é o do proprietário (`roleGuard` e `clinicalGuard` liberam o acesso à própria clínica).
+- **Matriz Obrigatória em `TipoClinica.CLINICA`** (SAASN-201; fonte única, espelhada no plano mestre, seção 2.2):
+
+| Ação | PROPRIETARIO | ADMIN | NUTRICIONISTA | SECRETARIA |
+| :--- | :---: | :---: | :---: | :---: |
+| Editar dados da clínica (`PUT /clinica`) | ✅ | ❌ | ❌ | ❌ |
+| Trocar o modo CLINICA/AUTONOMO (`PUT /clinica/tipo`) | ✅ | ❌ | ❌ | ❌ |
+| Plano, add-ons e faturas (`/assinaturas`, parte financeira) | ✅ | ❌ | ❌ | ❌ |
+| Ver limites e uso (`GET /assinaturas/meus-limites`) | ✅ | ✅ | ✅ | ✅ |
+| Transferir a propriedade | ✅ | ❌ | ❌ | ❌ |
+| Conceder/retirar o perfil `ADMIN`; editar ou excluir um `ADMIN` | ✅ | ❌ | ❌ | ❌ |
+| Criar/editar/excluir `NUTRICIONISTA` | ✅ | ✅ | ❌ | ❌ |
+| Criar/editar `SECRETARIA` | ✅ | ✅ | ❌ | ✅ |
+| Excluir `SECRETARIA` | ✅ | ✅ | ❌ | ❌ |
+| Editar os próprios dados pessoais na gestão de usuários (sem trocar o perfil) | ✅ | ✅ | ❌ | ✅ |
+| Cadastrar e editar a ficha do paciente | ✅ | ✅ | ✅ | ✅ |
+| Excluir paciente (`DELETE /pacientes/:id`, encerra o vínculo) | ✅ | ✅ | ❌ | ❌ |
+| Anonimizar a ficha do paciente (LGPD, `POST /pacientes/:id/anonimizar`; item 6 da seção 4.1) | ✅ | ✅ | ❌ | ❌ |
+| Convênios: criar, editar, excluir | ✅ | ✅ | ❌ | ❌ (só leitura) |
+| Catálogos clínicos (alimentos, exames base, questionários) | ✅ | ✅ | ✅ | ❌ |
+| Dados clínicos (`clinicalGuard`) | ✅ | ✅ | ✅ | ❌ |
+
+- **Rotas clínicas (`clinicalGuard`)**, negadas à `SECRETARIA` com `403`:
+  - `/api/prontuario/*` (evoluções e medidas), `/api/planos-alimentares/*`, `/api/avaliacoes/*` e `/api/pacientes/:id/avaliacoes`, `/api/exames/paciente/*`, `/api/exames/resultado` e `DELETE /api/exames/:id`.
+  - Em `GET /api/pacientes/:id`, `GET /api/agendamentos`, `GET /api/relatorios` e `GET /api/dashboard`, **jamais** inclua relações clínicas (`evolucoes`, `medidas`, `planosAlimentares`, `avaliacoesQuestionarios`) para `SECRETARIA`.
+- **Gestão de usuários** (`roleGuard('ADMIN', 'SECRETARIA')` para listar/criar/editar; `roleGuard('ADMIN')` para excluir). A restrição por perfil do alvo vive no Service (`garantirPermissaoSobrePerfil` em `usuarios.service.ts`), não apenas na rota, e lê a mesma tabela que a tela (`perfisGeridosPor` em `@nutricao/shared`):
+  - `PROPRIETARIO` → concede, edita e exclui `ADMIN`, `NUTRICIONISTA` e `SECRETARIA`.
+  - `ADMIN` → concede, edita e exclui `NUTRICIONISTA` e `SECRETARIA`; **nunca** concede `ADMIN` nem edita/exclui outro `ADMIN` → `403`.
+  - `SECRETARIA` → **só** cria e edita `SECRETARIA` (SAASN-175): conceder perfil clínico ou mexer na conta (senha, e-mail) de um clínico daria a ela acesso a prontuário, reservado pela LGPD/CFN a profissionais de saúde. Não altera o próprio perfil (anti-autopromoção) nem exclui usuários. Perfis novos são negados por padrão.
+  - **Ninguém** concede o perfil `PROPRIETARIO` nem inativa, exclui ou troca o perfil do proprietário → `403`. Ele mesmo só edita os próprios dados pessoais; o perfil só muda pela transferência de propriedade.
+  - Não existe regra de "último `ADMIN`" nem de "único usuário": a clínica sempre tem o proprietário e pode ficar sem nenhum `ADMIN`.
+  - As checagens rodam dentro de `$transaction` depois de `travarClinica` (linha da clínica `FOR UPDATE`), para o perfil lido não mudar até a gravação.
+- **Gestão administrativa e financeira**: `/api/clinica/*` (dados e modo) e as rotas financeiras de `/api/assinaturas/*` usam `roleGuard('PROPRIETARIO')`. `/api/convenios/*` usa `roleGuard('ADMIN')` para escrita (`SECRETARIA` só lê, para agendar e emitir guia).
+- **Catálogos clínicos da clínica** (`roleGuard('ADMIN', 'NUTRICIONISTA')` para escrita): `alimentos` customizados, `exames` base e estrutura de `questionarios`/`modulos`.
 
 ## 4. Autenticação, Status de Conta, Validação Zod e Transações
 1. **Bloqueio de Contas e Vínculos Inativos**:
@@ -86,11 +102,11 @@
 3. **Medidas caseiras na edição do alimento**: mantenha as iguais (nome + gramas), crie as novas ou com gramas alterados e oculte as removidas — planos antigos recalculam macros a partir dos gramas da medida referenciada.
 4. **Recriar com chave única de um oculto** (ex.: código do exame por clínica) reativa o mesmo registro em vez de responder `409`.
 5. **FKs de histórico com `onDelete: Restrict`** no `schema.prisma` (nunca `SetNull` implícito, que apaga a referência em silêncio). `Cascade` só para filhos que não existem sem o pai (ex.: itens de uma solicitação).
-6. **LGPD — pedido de eliminação do titular** (SAASN-195): ocultar não basta. O `ADMIN` da clínica **anonimiza a ficha do vínculo** (`POST /pacientes/:id/anonimizar`, com prévia em `GET /pacientes/:id/anonimizacao/previa` para o diálogo de confirmação), em uma única transação e somente na própria clínica:
+6. **LGPD — pedido de eliminação do titular** (SAASN-195): ocultar não basta. O `PROPRIETARIO` ou o `ADMIN` da clínica **anonimiza a ficha do vínculo** (`POST /pacientes/:id/anonimizar`, com prévia em `GET /pacientes/:id/anonimizacao/previa` para o diálogo de confirmação), em uma única transação e somente na própria clínica:
    - os dados pessoais da ficha `ClinicaPaciente` são apagados (`nome` vira "Paciente anonimizado"), o vínculo fica `INATIVO` e `anonimizadoEm`/`anonimizadoPorUsuarioId` registram quando e quem executou;
    - os agendamentos **futuros** da clínica são apagados (exceção deliberada ao item 1: ainda não são histórico); os passados ficam (guia TISS e dashboard dependem deles), só com `observacao` limpa;
    - a identidade global (`Paciente`/`Usuario`) **nunca** é apagada nem anonimizada, e as fichas de outras clínicas e o histórico clínico não mudam. Como `Paciente` não guarda cópia da ficha (seção 1, "Dados globais do paciente"), a anonimização não deixa dados pessoais da ficha para trás;
-   - pacientes já "excluídos" (vínculo `INATIVO`, ainda não anonimizados) aparecem só no filtro **Excluídos** da listagem (`GET /pacientes/inativos`, somente `ADMIN`), que existe apenas para essa ação (exceção ao item 2);
+   - pacientes já "excluídos" (vínculo `INATIVO`, ainda não anonimizados) aparecem só no filtro **Excluídos** da listagem (`GET /pacientes/inativos`, somente `PROPRIETARIO` e `ADMIN`), que existe apenas para essa ação (exceção ao item 2);
    - uma nova vinculação repõe a ficha e limpa a marca de anonimização. O Operador da Plataforma não anonimiza: o pedido feito à plataforma é repassado à clínica, controladora da ficha.
 
 ## 5. Regras de Negócio Nutricionais e Datas

@@ -1,9 +1,11 @@
 import { descricaoConfirmacaoAnonimizacao, podeAnonimizarPaciente } from './anonimizacaoPaciente';
 
 describe('podeAnonimizarPaciente (SAASN-195)', () => {
-  it('permite ADMIN em clínica', () => {
-    expect(podeAnonimizarPaciente({ perfil: 'ADMIN', tipoClinica: 'CLINICA' })).toBe(true);
-  });
+  for (const perfil of ['PROPRIETARIO', 'ADMIN'] as const) {
+    it(`permite ${perfil} em clínica (SAASN-201)`, () => {
+      expect(podeAnonimizarPaciente({ perfil, tipoClinica: 'CLINICA' })).toBe(true);
+    });
+  }
 
   for (const perfil of ['SECRETARIA', 'NUTRICIONISTA'] as const) {
     it(`nega ${perfil} em clínica`, () => {

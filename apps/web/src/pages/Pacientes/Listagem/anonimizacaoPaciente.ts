@@ -1,12 +1,13 @@
-import type { AuthUser } from '@nutricao/shared';
+import { ehPerfilAdministrador, type AuthUser } from '@nutricao/shared';
 
 /**
  * Anonimização da ficha a pedido do titular (LGPD — SAASN-195). Mesma regra do
- * `roleGuard('ADMIN')` da API: só ADMIN, e qualquer perfil em clínica AUTONOMO.
+ * `roleGuard('ADMIN')` da API: PROPRIETARIO e ADMIN (SAASN-201), e qualquer perfil em
+ * clínica AUTONOMO.
  */
 export function podeAnonimizarPaciente(user: Pick<AuthUser, 'perfil' | 'tipoClinica'> | null): boolean {
   if (!user) return false;
-  return user.tipoClinica === 'AUTONOMO' || user.perfil === 'ADMIN';
+  return user.tipoClinica === 'AUTONOMO' || ehPerfilAdministrador(user.perfil);
 }
 
 /** Texto do diálogo de confirmação; o aviso de que é irreversível vem do próprio modal. */

@@ -21,7 +21,7 @@ Siga este passo a passo sempre que criar um novo endpoint ou adicionar/alterar u
 Responda explicitamente para o endpoint:
 1. **Guard de Acesso (`.agents/rules/02-regras-negocio-seguranca.md`)**:
    - Manipula dados clínicos? → `clinicalGuard` (`ADMIN` e `NUTRICIONISTA`; `SECRETARIA` recebe `403`).
-   - Manipula gestão administrativa (`usuarios`, `clinica`, `assinaturas`, escrita em `convenios`)? → `roleGuard('ADMIN')`.
+   - Manipula gestão administrativa? Dados e modo da `clinica` e parte financeira de `assinaturas` → `roleGuard('PROPRIETARIO')`; `usuarios` e escrita em `convenios` → `roleGuard('ADMIN')` (o proprietário sempre passa; a restrição por perfil do alvo fica no service, ver regra 02 seção 3).
    - Manipula catálogos clínicos (`alimentos`, `exames`, `questionarios`/`modulos` escrita)? → `roleGuard('ADMIN', 'NUTRICIONISTA')`.
    - É rota do Operador da Plataforma (`/api/backoffice/*`)? → `operadorMiddleware` + `BackofficeAuditLog` + zero retorno de prontuários nominais (LGPD).
 2. **Chaves Estrangeiras (FKs) do Payload**:

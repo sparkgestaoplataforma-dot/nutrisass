@@ -28,6 +28,26 @@ export const PERFIS_ATRIBUIVEIS = [Perfil.ADMIN, Perfil.NUTRICIONISTA, Perfil.SE
 /** Perfis que administram a clínica: o proprietário e o ADMIN. */
 export const PERFIS_ADMINISTRADORES = [Perfil.PROPRIETARIO, Perfil.ADMIN] as const;
 
+/**
+ * Matriz da gestão de usuários (SAASN-201): perfis que cada ator concede, edita e exclui.
+ * A API (`usuarios.service.ts`) e a tela de usuários leem esta mesma tabela.
+ * - PROPRIETARIO gerencia ADMIN, NUTRICIONISTA e SECRETARIA.
+ * - ADMIN, gestor operacional, gerencia NUTRICIONISTA e SECRETARIA: nunca concede ADMIN
+ *   nem mexe em outro ADMIN.
+ * - SECRETARIA gerencia só SECRETARIA (SAASN-175); excluir é só do PROPRIETARIO e do ADMIN.
+ * - Ninguém gerencia o PROPRIETARIO: ele só muda pela transferência de propriedade.
+ */
+const PERFIS_GERIDOS: Record<Perfil, readonly Perfil[]> = {
+  PROPRIETARIO: [Perfil.ADMIN, Perfil.NUTRICIONISTA, Perfil.SECRETARIA],
+  ADMIN: [Perfil.NUTRICIONISTA, Perfil.SECRETARIA],
+  NUTRICIONISTA: [],
+  SECRETARIA: [Perfil.SECRETARIA],
+};
+
+export function perfisGeridosPor(perfil: string | null | undefined): readonly Perfil[] {
+  return PERFIS_GERIDOS[perfil as Perfil] ?? [];
+}
+
 export function ehPerfilClinico(perfil: string | null | undefined): boolean {
   return (PERFIS_CLINICOS as readonly string[]).includes(perfil ?? '');
 }

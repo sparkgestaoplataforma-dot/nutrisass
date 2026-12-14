@@ -20,6 +20,8 @@ import { mensagemErroApi } from "@/services/api";
 import { useDebounce } from "@/hooks/useDebounce";
 import { ehPerfilClinico } from "@nutricao/shared";
 import { useAuthStore } from "@/stores/authStore";
+import { useIsAutonomo } from "@/hooks/useIsAutonomo";
+import { podeExcluirPaciente } from "./permissoesPacientes";
 import { QuestionarioSelectorModal } from "@/components/QuestionarioSelectorModal/QuestionarioSelectorModal";
 import { DeleteConfirmModal } from "@/components/DeleteConfirmModal/DeleteConfirmModal";
 import { Skeleton } from "@/components/Loading/Skeleton";
@@ -58,6 +60,9 @@ export function PacientesPage() {
   const perfil = (user?.perfil || "").toUpperCase();
   const podeCadastrarDefault = ehPerfilClinico(perfil);
   const isSecretaria = perfil === "SECRETARIA";
+  const isAutonomo = useIsAutonomo();
+  const exibirExcluir = podeExcluirPaciente(perfil, isAutonomo);
+
   const podeAnonimizar = podeAnonimizarPaciente(user);
 
   // "Excluídos" (vínculo encerrado) só para quem pode anonimizar: é onde a clínica atende
@@ -313,7 +318,7 @@ export function PacientesPage() {
                               />
                             </button>
                           )}
-                          {!listandoExcluidos && (
+                          {!listandoExcluidos && exibirExcluir && (
                             <>
                               <button
                                 className={`${styles.actionBtn} ${styles.danger}`}
@@ -405,7 +410,7 @@ export function PacientesPage() {
                         />
                       </button>
                     )}
-                    {!listandoExcluidos && (
+                    {!listandoExcluidos && exibirExcluir && (
                       <>
                         <button
                           className={`${styles.actionBtn} ${styles.danger}`}
