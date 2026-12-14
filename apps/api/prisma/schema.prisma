@@ -53,6 +53,34 @@ enum StatusAssinaturaTermo {
   EXPIRADO
 }
 
+/// Situação comercial de uma `AssinaturaClinica` (SAASN-205). Não confundir com
+/// `StatusAssinaturaTermo`, que é o aceite de um termo de consentimento.
+/// - GRATUITO: plano Gratuito, sem cobrança;
+/// - ATIVA: plano pago em dia;
+/// - EM_TOLERANCIA: pagamento em atraso, dentro do prazo `toleranciaAte`;
+/// - CANCELAMENTO_AGENDADO: segue ativa até o fim do ciclo e depois volta ao Gratuito.
+enum StatusAssinatura {
+  GRATUITO
+  ATIVA
+  EM_TOLERANCIA
+  CANCELAMENTO_AGENDADO
+}
+
+/// Por que um `ClinicaUsuario` foi inativado. DOWNGRADE_PLANO: inativado pelo sistema
+/// ao reduzir as cotas do plano (pode ser reativado quando o plano voltar a comportá-lo).
+enum MotivoInativacao {
+  MANUAL
+  DOWNGRADE_PLANO
+}
+
+/// Situação de uma `Fatura` da assinatura.
+enum StatusFatura {
+  ABERTA
+  PAGA
+  VENCIDA
+  CANCELADA
+}
+
 enum TipoAgendamento {
   CONSULTA
   RETORNO
@@ -103,8 +131,11 @@ model Clinica {
   avaliacoes            Avaliacao[]
   planosAlimentares     PlanoAlimentar[]
   alimentosCustomizados Alimento[]
-  assinaturasTermos     AssinaturaTermo[]  @relation("assinaturaClinicaSignataria")
-  solicitacoesTermos    AssinaturaTermo[]  @relation("assinaturaClinicaSolicitante")
+  assinaturasTermos     AssinaturaTermo[]            @relation("assinaturaClinicaSignataria")
+  solicitacoesTermos    AssinaturaTermo[]            @relation("assinaturaClinicaSolicitante")
+  assinatura            AssinaturaClinica?
+  cortesias             ClinicaEntitlementOverride[]
+  faturas               Fatura[]
 
   @@map("clinicas")
 }
@@ -151,15 +182,18 @@ model Usuario {
 /// não o removem, mas, se o `prisma migrate dev` propuser
 /// `DROP INDEX "clinica_usuario_um_proprietario"`, apague essa linha da migration.
 model ClinicaUsuario {
-  id           String        @id @default(uuid())
-  clinicaId    String        @map("clinica_id")
-  clinica      Clinica       @relation(fields: [clinicaId], references: [id])
-  usuarioId    String        @map("usuario_id")
-  usuario      Usuario       @relation(fields: [usuarioId], references: [id])
-  perfil       Perfil
-  status       StatusVinculo @default(ATIVO)
-  criadoEm     DateTime      @default(now()) @map("criado_em")
-  atualizadoEm DateTime      @updatedAt @map("atualizado_em")
+  id               String            @id @default(uuid())
+  clinicaId        String            @map("clinica_id")
+  clinica          Clinica           @relation(fields: [clinicaId], references: [id])
+  usuarioId        String            @map("usuario_id")
+  usuario          Usuario           @relation(fields: [usuarioId], references: [id])
+  perfil           Perfil
+  status           StatusVinculo     @default(ATIVO)
+  /// Preenchidos quando o vínculo é inativado (SAASN-205); nulos enquanto ATIVO.
+  motivoInativacao MotivoInativacao? @map("motivo_inativacao")
+  inativadoEm      DateTime?         @map("inativado_em")
+  criadoEm         DateTime          @default(now()) @map("criado_em")
+  atualizadoEm     DateTime          @updatedAt @map("atualizado_em")
 
   @@unique([clinicaId, usuarioId])
   @@index([clinicaId])
@@ -747,4 +781,161 @@ model AssinaturaTermo {
   @@index([clinicaSolicitanteId])
   @@index([solicitadoPorUsuarioId])
   @@map("assinaturas_termos")
+}
+
+// ============================================================================
+// Planos, add-ons e assinaturas (SAASN-205). Plano mestre, seções 1.2 e 1.3.
+// Valores em centavos. Os JSONs seguem os schemas de `@nutricao/shared`
+// (`quotasJsonSchema`, `featuresJsonSchema`, `efeitoAddonSchema`): cota `null`
+// = ilimitada. Assinatura, fatura e cortesia nunca somem com a clínica
+// (`onDelete: Restrict`).
+// ============================================================================
+
+/// Plano do catálogo (GRATUITO, PLUS, PRO). Inserido pela migration; `ativo = false`
+/// tira o plano da vitrine sem afetar as assinaturas que já o usam.
+model Plano {
+  id             String   @id @default(uuid())
+  codigo         String   @unique
+  nome           String
+  descricao      String
+  precoCentavos  Int      @map("preco_centavos")
+  ordemExibicao  Int      @map("ordem_exibicao")
+  /// Plano em destaque na vitrine (âncora de preço).
+  destaqueAncora Boolean  @default(false) @map("destaque_ancora")
+  quotasJson     Json     @map("quotas_json")
+  featuresJson   Json     @map("features_json")
+  ativo          Boolean  @default(true)
+  criadoEm       DateTime @default(now()) @map("criado_em")
+  atualizadoEm   DateTime @updatedAt @map("atualizado_em")
+
+  assinaturas AssinaturaClinica[]
+
+  @@map("planos")
+}
+
+/// Add-on do catálogo, contratável sobre qualquer plano. `multiplicavel`: pode ser
+/// contratado em quantidade (pacotes de assentos). `efeitoJson` diz o que ele libera.
+model Addon {
+  id            String   @id @default(uuid())
+  codigo        String   @unique
+  nome          String
+  descricao     String
+  precoCentavos Int      @map("preco_centavos")
+  multiplicavel Boolean  @default(false)
+  efeitoJson    Json     @map("efeito_json")
+  ativo         Boolean  @default(true)
+  criadoEm      DateTime @default(now()) @map("criado_em")
+  atualizadoEm  DateTime @updatedAt @map("atualizado_em")
+
+  contratacoes AssinaturaAddon[]
+
+  @@map("addons")
+}
+
+/// Assinatura comercial da clínica: exatamente uma por clínica. O preço contratado é
+/// congelado no momento da contratação (mudar o catálogo não reajusta quem já assina).
+model AssinaturaClinica {
+  id                      String           @id @default(uuid())
+  clinicaId               String           @unique @map("clinica_id")
+  clinica                 Clinica          @relation(fields: [clinicaId], references: [id], onDelete: Restrict)
+  planoId                 String           @map("plano_id")
+  plano                   Plano            @relation(fields: [planoId], references: [id], onDelete: Restrict)
+  precoContratadoCentavos Int              @map("preco_contratado_centavos")
+  status                  StatusAssinatura @default(GRATUITO)
+  /// Dia do mês da cobrança (1 a 28); nulo no Gratuito.
+  diaVencimento           Int?             @map("dia_vencimento")
+  inicioCicloAtual        DateTime?        @map("inicio_ciclo_atual")
+  fimCicloAtual           DateTime?        @map("fim_ciclo_atual")
+  /// Fim do prazo de tolerância quando `status = EM_TOLERANCIA`.
+  toleranciaAte           DateTime?        @map("tolerancia_ate")
+  gatewayProvider         String?          @map("gateway_provider")
+  gatewayCustomerId       String?          @map("gateway_customer_id")
+  gatewaySubscriptionId   String?          @map("gateway_subscription_id")
+  criadoEm                DateTime         @default(now()) @map("criado_em")
+  atualizadoEm            DateTime         @updatedAt @map("atualizado_em")
+
+  addons  AssinaturaAddon[]
+  faturas Fatura[]
+
+  @@index([planoId])
+  @@map("assinaturas_clinicas")
+}
+
+/// Add-on contratado numa assinatura, com quantidade e preço unitário congelado.
+/// `removerNoFimDoCiclo`: removido pelo usuário, segue valendo até o fim do ciclo.
+model AssinaturaAddon {
+  id                              String            @id @default(uuid())
+  assinaturaId                    String            @map("assinatura_id")
+  assinatura                      AssinaturaClinica @relation(fields: [assinaturaId], references: [id], onDelete: Cascade)
+  addonId                         String            @map("addon_id")
+  addon                           Addon             @relation(fields: [addonId], references: [id], onDelete: Restrict)
+  quantidade                      Int               @default(1)
+  precoUnitarioContratadoCentavos Int               @map("preco_unitario_contratado_centavos")
+  removerNoFimDoCiclo             Boolean           @default(false) @map("remover_no_fim_do_ciclo")
+  criadoEm                        DateTime          @default(now()) @map("criado_em")
+  atualizadoEm                    DateTime          @updatedAt @map("atualizado_em")
+
+  @@unique([assinaturaId, addonId])
+  @@index([addonId])
+  @@map("assinaturas_addons")
+}
+
+/// Cortesia concedida pelo operador da plataforma: sobrepõe cotas e/ou features do
+/// plano. `validoAte` nulo = por tempo indeterminado. `criadoPorOperadorId` ganha FK
+/// quando `OperadorPlataforma` existir (Fase 3).
+model ClinicaEntitlementOverride {
+  id                   String    @id @default(uuid())
+  clinicaId            String    @map("clinica_id")
+  clinica              Clinica   @relation(fields: [clinicaId], references: [id], onDelete: Restrict)
+  quotasOverrideJson   Json?     @map("quotas_override_json")
+  featuresOverrideJson Json?     @map("features_override_json")
+  motivo               String
+  validoAte            DateTime? @map("valido_ate")
+  criadoPorOperadorId  String?   @map("criado_por_operador_id")
+  criadoEm             DateTime  @default(now()) @map("criado_em")
+  atualizadoEm         DateTime  @updatedAt @map("atualizado_em")
+
+  @@index([clinicaId])
+  @@map("clinicas_entitlements_overrides")
+}
+
+/// Fatura de uma competência (`AAAA-MM`) da assinatura. Os itens detalham plano,
+/// add-ons e cobranças proporcionais.
+model Fatura {
+  id                 String            @id @default(uuid())
+  clinicaId          String            @map("clinica_id")
+  clinica            Clinica           @relation(fields: [clinicaId], references: [id], onDelete: Restrict)
+  assinaturaId       String            @map("assinatura_id")
+  assinatura         AssinaturaClinica @relation(fields: [assinaturaId], references: [id], onDelete: Restrict)
+  competencia        String
+  valorTotalCentavos Int               @map("valor_total_centavos")
+  status             StatusFatura
+  vencimento         DateTime
+  pagaEm             DateTime?         @map("paga_em")
+  gatewayFaturaId    String?           @map("gateway_fatura_id")
+  criadoEm           DateTime          @default(now()) @map("criado_em")
+  atualizadoEm       DateTime          @updatedAt @map("atualizado_em")
+
+  itens FaturaItem[]
+
+  @@index([clinicaId])
+  @@index([assinaturaId])
+  @@map("faturas")
+}
+
+/// Linha de uma `Fatura`. `proRata`: valor proporcional (mudança no meio do ciclo).
+model FaturaItem {
+  id                    String   @id @default(uuid())
+  faturaId              String   @map("fatura_id")
+  fatura                Fatura   @relation(fields: [faturaId], references: [id], onDelete: Cascade)
+  descricao             String
+  quantidade            Int
+  valorUnitarioCentavos Int      @map("valor_unitario_centavos")
+  valorTotalCentavos    Int      @map("valor_total_centavos")
+  proRata               Boolean  @default(false) @map("pro_rata")
+  criadoEm              DateTime @default(now()) @map("criado_em")
+  atualizadoEm          DateTime @updatedAt @map("atualizado_em")
+
+  @@index([faturaId])
+  @@map("faturas_itens")
 }
