@@ -76,6 +76,7 @@
   - **Ninguém** concede o perfil `PROPRIETARIO` nem inativa, exclui ou troca o perfil do proprietário → `403`. Ele mesmo só edita os próprios dados pessoais; o perfil só muda pela transferência de propriedade.
   - Não existe regra de "último `ADMIN`" nem de "único usuário": a clínica sempre tem o proprietário e pode ficar sem nenhum `ADMIN`.
   - As checagens rodam dentro de `$transaction` depois de `travarClinica` (linha da clínica `FOR UPDATE`), para o perfil lido não mudar até a gravação.
+- **Transferência de propriedade** (`POST /api/clinica/proprietario`, `roleGuard('PROPRIETARIO')`, SAASN-202): `transferirPropriedade` em `clinica.service.ts`, numa `$transaction` depois de `travarClinica`, confere de novo que o ator ainda é o proprietário (`403`). O destino precisa ter vínculo `ATIVO` nesta clínica (`404`) com perfil `ADMIN` ou `NUTRICIONISTA` (`PERFIS_RECEBEM_PROPRIEDADE`; `SECRETARIA` ou o próprio ator → `400`). O ator vira `ADMIN` **antes** de o destino virar `PROPRIETARIO`, por causa do índice único parcial `clinica_usuario_um_proprietario`.
 - **Gestão administrativa e financeira**: `/api/clinica/*` (dados e modo) e as rotas financeiras de `/api/assinaturas/*` usam `roleGuard('PROPRIETARIO')`. `/api/convenios/*` usa `roleGuard('ADMIN')` para escrita (`SECRETARIA` só lê, para agendar e emitir guia).
 - **Catálogos clínicos da clínica** (`roleGuard('ADMIN', 'NUTRICIONISTA')` para escrita): `alimentos` customizados, `exames` base e estrutura de `questionarios`/`modulos`.
 

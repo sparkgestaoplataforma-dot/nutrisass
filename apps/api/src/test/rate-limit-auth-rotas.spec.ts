@@ -19,7 +19,7 @@ vi.mock("@/modules/auth/infra/auth.controller", () => {
 });
 vi.mock("@/modules/clinica/infra/clinica.controller", () => {
   const ok = (_req: unknown, res: express.Response) => res.status(201).json({ success: true });
-  return { onboarding: ok, getClinica: ok, atualizarClinica: ok, alterarTipoClinica: ok };
+  return { onboarding: ok, getClinica: ok, atualizarClinica: ok, alterarTipoClinica: ok, transferirPropriedade: ok };
 });
 
 const { authRoutes } = await import("@/modules/auth/infra/auth.routes");

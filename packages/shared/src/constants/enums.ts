@@ -25,6 +25,12 @@ export const PERFIS_CLINICOS = [Perfil.PROPRIETARIO, Perfil.ADMIN, Perfil.NUTRIC
  */
 export const PERFIS_ATRIBUIVEIS = [Perfil.ADMIN, Perfil.NUTRICIONISTA, Perfil.SECRETARIA] as const;
 
+/**
+ * Perfis que podem receber a propriedade da clínica: profissionais de saúde da equipe.
+ * A SECRETARIA fica de fora porque o proprietário tem acesso a prontuário.
+ */
+export const PERFIS_RECEBEM_PROPRIEDADE = [Perfil.ADMIN, Perfil.NUTRICIONISTA] as const;
+
 /** Perfis que administram a clínica: o proprietário e o ADMIN. */
 export const PERFIS_ADMINISTRADORES = [Perfil.PROPRIETARIO, Perfil.ADMIN] as const;
 

@@ -3,7 +3,9 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useForm } from 'react-hook-form';
 import type { UpdateClinicaInput } from '@nutricao/shared';
 import { getClinica, atualizarClinica } from '@/services/clinica';
+import { useIsAutonomo } from '@/hooks/useIsAutonomo';
 import { LogoUpload } from '../components/LogoUpload';
+import { TransferirPropriedade } from './TransferirPropriedade';
 import styles from '../ConfigPage.module.scss';
 
 /**
@@ -14,6 +16,8 @@ export function ClinicaConfig() {
   const queryClient = useQueryClient();
   const [logomarca, setLogomarca] = useState<string | null>(null);
   const [salvo, setSalvo] = useState(false);
+  // No modo AUTONOMO o proprietário é o único usuário: não há para quem transferir.
+  const isAutonomo = useIsAutonomo();
 
   const { data: clinica, isLoading } = useQuery({
     queryKey: ['clinica'],
@@ -94,6 +98,8 @@ export function ClinicaConfig() {
           </div>
         </form>
       </div>
+
+      {!isAutonomo && <TransferirPropriedade />}
     </div>
   );
 }
