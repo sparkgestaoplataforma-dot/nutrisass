@@ -34,7 +34,7 @@ A vitrine tem **3 planos** e o **Pro é a âncora de preço** (o antigo VIP saiu
 | Questionários personalizados | `max_questionarios` | 1 | ilimitado | ilimitado |
 | Alimentos próprios (TACO sempre livre) | `max_alimentos_custom` | 10 | ilimitado | ilimitado |
 | Relatórios gerenciais completos e impressão | `relatorios_completos` | últimos 30 dias | ✅ | ✅ |
-| Módulos futuros (`SAASN-36` logo, `SAASN-163` envio de medidas, chatbot) | uma `FEATURE_FLAG` por módulo | ❌ | ❌ | ✅ |
+| Módulos futuros (`SAASN-36` logo, `SAASN-163` envio de medidas, chatbot) | uma chave de recurso por módulo | ❌ | ❌ | ✅ |
 | Suporte prioritário no WhatsApp | — (operacional) | ❌ | ❌ | ✅ |
 
 **Sempre livres e ilimitados, em qualquer plano**: escolha do modo `AUTONOMO`/`CLINICA`, pacientes, consultas/agendamentos, evoluções, medidas, planos alimentares de pacientes, exames, convênios/TISS e o **compartilhamento de histórico entre clínicas** (solicitação do termo, leitura do histórico compartilhado e e-mails de consentimento). O uso do provedor de e-mail (Resend) só é acompanhado no painel do operador.
@@ -43,16 +43,16 @@ A vitrine tem **3 planos** e o **Pro é a âncora de preço** (o antigo VIP saiu
 
 | Add-on | Tipo técnico | Gratuito | Plus | Pro |
 | :--- | :--- | :---: | :---: | :---: |
-| Pacote de profissionais (+5, multiplicável) | `QUOTA_PACK` (`max_profissionais_clinicos`) | compra | compra | compra |
-| Pacote de secretárias (+5, multiplicável) | `QUOTA_PACK` (`max_secretarias`) | compra | compra | compra |
-| Templates ilimitados | `QUOTA_UNLIMITED` (`max_templates_plano`) | compra | incluído | incluído |
-| Questionários ilimitados | `QUOTA_UNLIMITED` (`max_questionarios`) | compra | incluído | incluído |
-| Alimentos ilimitados | `QUOTA_UNLIMITED` (`max_alimentos_custom`) | compra | incluído | incluído |
-| Relatórios completos | `FEATURE_FLAG` (`relatorios_completos`) | compra | incluído | incluído |
-| Cada módulo futuro | `FEATURE_FLAG` | compra | compra | incluído |
+| Pacote de profissionais (+5, multiplicável) | `PACOTE_COTA` (`max_profissionais_clinicos`) | compra | compra | compra |
+| Pacote de secretárias (+5, multiplicável) | `PACOTE_COTA` (`max_secretarias`) | compra | compra | compra |
+| Templates ilimitados | `COTA_ILIMITADA` (`max_templates_plano`) | compra | incluído | incluído |
+| Questionários ilimitados | `COTA_ILIMITADA` (`max_questionarios`) | compra | incluído | incluído |
+| Alimentos ilimitados | `COTA_ILIMITADA` (`max_alimentos_custom`) | compra | incluído | incluído |
+| Relatórios completos | `LIBERA_RECURSO` (`relatorios_completos`) | compra | incluído | incluído |
+| Cada módulo futuro | `LIBERA_RECURSO` | compra | compra | incluído |
 
 > [!WARNING]
-> **Decisão futura — ATENÇÃO**: o padrão hoje é o pacote de **+5** assentos. A intenção é que o proprietário possa adicionar **a quantidade exata** que quiser, com preço por unidade e **desconto por volume** (ex.: +1 nutricionista R$ 5,00; pacote com +5 por R$ 15,00), e que esses pacotes sejam **criados e editados pelo Operador da Plataforma no painel `/backoffice`**. O modelo de dados já guarda `quantidade` e preço unitário contratado em `AssinaturaAddon`, para que a mudança não exija refazer o banco. Decidir antes da Fase 4 (gateway), junto com o preço de cada add-on.
+> **Decisão futura — ATENÇÃO**: o padrão hoje é o pacote de **+5** assentos. A intenção é que o proprietário possa adicionar **a quantidade exata** que quiser, com preço por unidade e **desconto por volume** (ex.: +1 nutricionista R$ 5,00; pacote com +5 por R$ 15,00), e que esses pacotes sejam **criados e editados pelo Operador da Plataforma no painel `/backoffice`**. O modelo de dados já guarda `quantidade` e preço unitário contratado em `AssinaturaAdicional`, para que a mudança não exija refazer o banco. Decidir antes da Fase 4 (gateway), junto com o preço de cada add-on.
 
 ---
 
@@ -103,7 +103,7 @@ A vitrine tem **3 planos** e o **Pro é a âncora de preço** (o antigo VIP saiu
 - Pode haver **vários operadores**, cada um com o próprio login e todas as ações registradas no `BackofficeAuditLog` em nome de quem fez. Por enquanto todos têm os mesmos poderes (níveis de acesso entre operadores ficam para depois).
 
 ### 2.5. Glossário
-- **Assinatura** = relação comercial da clínica com o NutriSaaS (plano, add-ons, faturas): `AssinaturaClinica`, `AssinaturaAddon`, `StatusAssinatura`, módulo `assinaturas`.
+- **Assinatura** = relação comercial da clínica com o NutriSaaS (plano, add-ons, faturas): `AssinaturaClinica`, `AssinaturaAdicional`, `StatusAssinatura`, módulo `assinaturas`.
 - **Aceite de termo** = decisão do paciente sobre o termo de compartilhamento de histórico: `AceiteTermo`, `StatusAceiteTermo` (renomeados de `AssinaturaTermo`/`StatusAssinaturaTermo` na Fase 0.3b). **Nunca** use "assinatura" para termos.
 - **Proprietário** = dono de uma clínica. **Operador da Plataforma** = dono/equipe do SaaS.
 
@@ -112,13 +112,13 @@ A vitrine tem **3 planos** e o **Pro é a âncora de preço** (o antigo VIP saiu
 ## 3. Arquitetura Técnica
 
 ### 3.1. Motor de *Entitlements* (sem `if (plano === 'PRO')` espalhado)
-O código de negócio **nunca** consulta o nome do plano; ele consulta o objeto calculado `ClinicaEntitlements` (cacheado no Redis em `entitlements:${clinicaId}` e invalidado em mudanças de assinatura/cortesia):
+O código de negócio **nunca** consulta o nome do plano; ele consulta o objeto calculado `LimitesClinica` (cacheado no Redis em `entitlements:${clinicaId}` e invalidado em mudanças de assinatura/cortesia):
 
 ```mermaid
 flowchart LR
     P["Plano Base (Gratuito / Plus / Pro)"] --> E["Motor de Entitlements"]
-    A["Add-ons Ativos (AssinaturaAddon)"] --> E
-    O["Cortesias (ClinicaEntitlementOverride)"] --> E
+    A["Add-ons Ativos (AssinaturaAdicional)"] --> E
+    O["Cortesias (CortesiaClinica)"] --> E
     E --> FG["featureGuard('chave') nas Routes"]
     E --> AQ["assertQuota(tx, clinicaId, 'chave') nos Services"]
     E --> HOOK["useEntitlements() no React"]
@@ -127,7 +127,7 @@ flowchart LR
 - Módulo em `apps/api/src/modules/assinaturas/` (o nome `modulos` já pertence às seções de questionários).
 - `featureGuard(chave)` em `apps/api/src/shared/middlewares/featureGuard.ts`: responde `402` com `codigo: 'FEATURE_LOCKED'`.
 - `assertQuota(tx, clinicaId, chave, incremento = 1)` dentro de `$transaction` nos `*.service.ts`: trava a linha da clínica, conta o uso atual pelo contador único do módulo `assinaturas` e responde `402` com `codigo: 'QUOTA_EXCEEDED'` quando `uso + incremento > limite`.
-- **Cortesias** (`ClinicaEntitlementOverride`): concedidas pelo Operador da Plataforma, **substituem** o valor do plano em cada chave (a mais recente vence; ex.: plano dá 2 templates e a cortesia dá 10 → 10). Têm `validoAte` com data ou **nulo = indeterminada** (vale até o operador remover).
+- **Cortesias** (`CortesiaClinica`): concedidas pelo Operador da Plataforma, **substituem** o valor do plano em cada chave (a mais recente vence; ex.: plano dá 2 templates e a cortesia dá 10 → 10). Têm `validoAte` com data ou **nulo = indeterminada** (vale até o operador remover).
 
 ### 3.2. Assinatura, Cobrança e Downgrade Suave
 
@@ -164,11 +164,11 @@ Como não há clínicas em produção, não existe transição para "clínicas a
 - **Renome (Fase 0.3b)**: `AssinaturaTermo` → `AceiteTermo` (tabela `assinaturas_termos` → `aceites_termos`), `StatusAssinaturaTermo` → `StatusAceiteTermo`, relações `assinaturasTermos`/`solicitacoesTermos` → `aceitesTermos`/`solicitacoesAceites`.
 - **`ClinicaUsuario`**: `motivoInativacao MotivoInativacao?` (`MANUAL | DOWNGRADE_PLANO`) e `inativadoEm DateTime?`.
 - **Assinatura/catálogo**:
-  - `Plano` (`id`, `codigo`, `nome`, `descricao`, `precoCentavos`, `ordemExibicao`, `destaqueAncora`, `quotasJson`, `featuresJson`, `ativo`)
-  - `Addon` (`id`, `codigo`, `nome`, `descricao`, `precoCentavos`, `multiplicavel`, `efeitoJson`, `ativo`)
-  - `AssinaturaClinica` (`id`, `clinicaId @unique`, `planoId`, `precoContratadoCentavos`, `status StatusAssinatura`, `diaVencimento`, `inicioCicloAtual`, `fimCicloAtual`, `toleranciaAte`, `gatewayProvider`, `gatewayCustomerId`, `gatewaySubscriptionId`)
-  - `AssinaturaAddon` (`id`, `assinaturaId`, `addonId`, `quantidade`, `precoUnitarioContratadoCentavos`, `removerNoFimDoCiclo`)
-  - `ClinicaEntitlementOverride` (`id`, `clinicaId`, `quotasOverrideJson`, `featuresOverrideJson`, `motivo`, `validoAte?`, `criadoPorOperadorId`)
+  - `Plano` (`id`, `codigo`, `nome`, `descricao`, `precoCentavos`, `ordemExibicao`, `destaqueAncora`, `cotasJson`, `recursosJson`, `ativo`)
+  - `Adicional` (`id`, `codigo`, `nome`, `descricao`, `precoCentavos`, `multiplicavel`, `efeitoJson`, `ativo`)
+  - `AssinaturaClinica` (`id`, `clinicaId @unique`, `planoId`, `precoContratadoCentavos`, `status StatusAssinatura`, `diaVencimento`, `inicioCicloAtual`, `fimCicloAtual`, `toleranciaAte`, `gatewayProvedor`, `gatewayClienteId`, `gatewayAssinaturaId`)
+  - `AssinaturaAdicional` (`id`, `assinaturaId`, `adicionalId`, `quantidade`, `precoUnitarioContratadoCentavos`, `removerNoFimDoCiclo`)
+  - `CortesiaClinica` (`id`, `clinicaId`, `cotasJson`, `recursosJson`, `motivo`, `validoAte?`, `criadoPorOperadorId`)
   - `Fatura` e `FaturaItem`
 - **Painel do operador (Fase 3)**: `OperadorPlataforma` (`id`, `nome`, `email @unique`, `senha`, `ativo`, `criadoEm`), `BackofficeAuditLog` (`id`, `operadorId`, `acao`, `alvoTipo`, `alvoId`, `detalhesJson`, `ip`, `criadoEm`) e o controle do período de adaptação (prazo e avisos enviados por clínica).
 
@@ -231,7 +231,7 @@ flowchart TD
 
 ### Fase 1 — Fundação do Motor de *Entitlements* (`SAASN-85` expandido)
 **Pré-requisitos**: 0.3a.1 e 0.3b mergeados (a migration da F1.1 parte do schema com `PROPRIETARIO` e sem a palavra "assinatura" nos termos).
-1. **F1.1** Schema (`Plano`, `Addon`, `AssinaturaClinica`, `AssinaturaAddon`, `ClinicaEntitlementOverride`, `Fatura`, `FaturaItem`, `ClinicaUsuario.motivoInativacao`/`inativadoEm`) + catálogo inicial (Gratuito, Plus, Pro e add-ons desativados) inserido **pela migration** + chaves de cota/feature em `@nutricao/shared`.
+1. **F1.1** Schema (`Plano`, `Adicional`, `AssinaturaClinica`, `AssinaturaAdicional`, `CortesiaClinica`, `Fatura`, `FaturaItem`, `ClinicaUsuario.motivoInativacao`/`inativadoEm`) + catálogo inicial (Gratuito, Plus, Pro e add-ons desativados) inserido **pela migration** + chaves de cota/feature em `@nutricao/shared`.
 2. **F1.2** *Backfill* da assinatura `GRATUITO` (só para o dev e o seed) + onboarding e "criar nova clínica" gravando a assinatura na mesma transação.
 3. **F1.3** Motor puro `calcularEntitlements` (plano + add-ons + cortesias) + `obterEntitlements` com cache Redis e invalidação.
 4. **F1.4** `featureGuard`, `assertQuota` e contadores de uso únicos.

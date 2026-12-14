@@ -334,9 +334,9 @@ Criar no banco a estrutura comercial (planos, add-ons, assinatura por clínica, 
 - **Criar/Editar**:
   - `apps/api/prisma/schema.prisma`
   - `apps/api/prisma/migrations/<timestamp>_planos_e_assinaturas/migration.sql`
-  - `packages/shared/src/constants/entitlements.ts` (novo) + export em `packages/shared/src/constants/index.ts`
+  - `packages/shared/src/constants/limites.ts` (novo) + export em `packages/shared/src/constants/index.ts`
   - `packages/shared/src/constants/enums.ts` (espelho dos enums novos)
-  - `apps/api/src/test/catalogo-entitlements.spec.ts` (novo)
+  - `apps/api/src/test/catalogo-limites.spec.ts` (novo)
 - **Fora do escopo**: services, rotas, telas; *backfill* (F1.2); `OperadorPlataforma`/`BackofficeAuditLog` (Fase 3).
 
 #### Contratos de Dados
@@ -346,11 +346,11 @@ Criar no banco a estrutura comercial (planos, add-ons, assinatura por clínica, 
   - `StatusFatura { ABERTA PAGA VENCIDA CANCELADA }`
 - **Prisma — alterações**: `ClinicaUsuario.motivoInativacao MotivoInativacao? @map("motivo_inativacao")` e `inativadoEm DateTime? @map("inativado_em")`.
 - **Prisma — modelos novos** (`@@map` em snake_case plural, `criadoEm`/`atualizadoEm` no padrão do schema):
-  - `Plano` (`id`, `codigo @unique`, `nome`, `descricao`, `precoCentavos Int`, `ordemExibicao Int`, `destaqueAncora Boolean @default(false)`, `quotasJson Json`, `featuresJson Json`, `ativo Boolean @default(true)`)
-  - `Addon` (`id`, `codigo @unique`, `nome`, `descricao`, `precoCentavos Int`, `multiplicavel Boolean @default(false)`, `efeitoJson Json`, `ativo Boolean @default(true)`)
-  - `AssinaturaClinica` (`id`, `clinicaId @unique` FK `Restrict`, `planoId` FK, `precoContratadoCentavos Int`, `status StatusAssinatura @default(GRATUITO)`, `diaVencimento Int?`, `inicioCicloAtual DateTime?`, `fimCicloAtual DateTime?`, `toleranciaAte DateTime?`, `gatewayProvider String?`, `gatewayCustomerId String?`, `gatewaySubscriptionId String?`)
-  - `AssinaturaAddon` (`id`, `assinaturaId` FK `Cascade`, `addonId` FK `Restrict`, `quantidade Int @default(1)`, `precoUnitarioContratadoCentavos Int`, `removerNoFimDoCiclo Boolean @default(false)`, `@@unique([assinaturaId, addonId])`)
-  - `ClinicaEntitlementOverride` (`id`, `clinicaId` FK, `quotasOverrideJson Json?`, `featuresOverrideJson Json?`, `motivo String`, `validoAte DateTime?` — nulo = indeterminada, `criadoPorOperadorId String?` — sem FK por enquanto, `OperadorPlataforma` chega na Fase 3; `@@index([clinicaId])`)
+  - `Plano` (`id`, `codigo @unique`, `nome`, `descricao`, `precoCentavos Int`, `ordemExibicao Int`, `destaqueAncora Boolean @default(false)`, `cotasJson Json`, `recursosJson Json`, `ativo Boolean @default(true)`)
+  - `Adicional` (`id`, `codigo @unique`, `nome`, `descricao`, `precoCentavos Int`, `multiplicavel Boolean @default(false)`, `efeitoJson Json`, `ativo Boolean @default(true)`)
+  - `AssinaturaClinica` (`id`, `clinicaId @unique` FK `Restrict`, `planoId` FK, `precoContratadoCentavos Int`, `status StatusAssinatura @default(GRATUITO)`, `diaVencimento Int?`, `inicioCicloAtual DateTime?`, `fimCicloAtual DateTime?`, `toleranciaAte DateTime?`, `gatewayProvedor String?`, `gatewayClienteId String?`, `gatewayAssinaturaId String?`)
+  - `AssinaturaAdicional` (`id`, `assinaturaId` FK `Cascade`, `adicionalId` FK `Restrict`, `quantidade Int @default(1)`, `precoUnitarioContratadoCentavos Int`, `removerNoFimDoCiclo Boolean @default(false)`, `@@unique([assinaturaId, adicionalId])`)
+  - `CortesiaClinica` (`id`, `clinicaId` FK, `cotasJson Json?`, `recursosJson Json?`, `motivo String`, `validoAte DateTime?` — nulo = indeterminada, `criadoPorOperadorId String?` — sem FK por enquanto, `OperadorPlataforma` chega na Fase 3; `@@index([clinicaId])`)
   - `Fatura` (`id`, `clinicaId` FK, `assinaturaId` FK, `competencia String` (`AAAA-MM`), `valorTotalCentavos Int`, `status StatusFatura`, `vencimento DateTime`, `pagaEm DateTime?`, `gatewayFaturaId String?`, `@@index([clinicaId])`)
   - `FaturaItem` (`id`, `faturaId` FK `Cascade`, `descricao String`, `quantidade Int`, `valorUnitarioCentavos Int`, `valorTotalCentavos Int`, `proRata Boolean @default(false)`)
 - **Catálogo inicial (INSERT na migration, `ON CONFLICT (codigo) DO NOTHING`)** — valores da seção 1.2 do plano:
@@ -358,21 +358,21 @@ Criar no banco a estrutura comercial (planos, add-ons, assinatura por clínica, 
   - `PLUS`: 3990 centavos, `ativo = true`, cotas 1 / 1 / `null` / `null` / `null`, `relatorios_completos = true`.
   - `PRO`: 10990 centavos, `ativo = true`, `destaqueAncora = true`, cotas 5 / 3 / `null` / `null` / `null`, todas as features `true`.
   - Add-ons, todos com `ativo = false` e preço provisório 0 até a A2: `PACOTE_PROFISSIONAIS` (multiplicável, `+5` em `max_profissionais_clinicos`), `PACOTE_SECRETARIAS` (multiplicável, `+5` em `max_secretarias`), `TEMPLATES_ILIMITADOS`, `QUESTIONARIOS_ILIMITADOS`, `ALIMENTOS_ILIMITADOS` (cota → `null`), `RELATORIOS_COMPLETOS` (feature → `true`).
-- **`@nutricao/shared` — `constants/entitlements.ts`**:
+- **`@nutricao/shared` — `constants/limites.ts`**:
   - `CHAVES_COTA = { MAX_PROFISSIONAIS_CLINICOS: "max_profissionais_clinicos", MAX_SECRETARIAS: "max_secretarias", MAX_TEMPLATES_PLANO: "max_templates_plano", MAX_QUESTIONARIOS: "max_questionarios", MAX_ALIMENTOS_CUSTOM: "max_alimentos_custom" } as const`
-  - `CHAVES_FEATURE = { RELATORIOS_COMPLETOS: "relatorios_completos" } as const` (módulos futuros entram com o próprio épico)
-  - `COTAS_GRATUITAS` (1, 1, 2, 1, 10) e tipos `ChaveCota`, `ChaveFeature`, `ClinicaEntitlements = { status; planoCodigo; quotas: Record<ChaveCota, number | null>; features: Record<ChaveFeature, boolean>; toleranciaAte: string | null }`.
-  - Schemas Zod dos JSONs: `quotasJsonSchema`, `featuresJsonSchema`, `efeitoAddonSchema`.
+  - `CHAVES_RECURSO = { RELATORIOS_COMPLETOS: "relatorios_completos" } as const` (módulos futuros entram com o próprio épico)
+  - `COTAS_GRATUITAS` (1, 1, 2, 1, 10) e tipos `ChaveCota`, `ChaveRecurso`, `LimitesClinica = { status; planoCodigo; cotas: Record<ChaveCota, number | null>; recursos: Record<ChaveRecurso, boolean>; toleranciaAte: string | null }`.
+  - Schemas Zod dos JSONs: `cotasJsonSchema`, `recursosJsonSchema`, `efeitoAdicionalSchema`.
 
 #### Matriz de Segurança, Multi-Tenancy e Plano
 - Sem rota nova. Toda tabela nova com `clinicaId` tem índice por `clinicaId`.
 - FKs de histórico com `onDelete: Restrict` (assinatura e fatura nunca somem com a clínica).
 
 #### Plano de Testes (TDD)
-Arquivo: `apps/api/src/test/catalogo-entitlements.spec.ts`
+Arquivo: `apps/api/src/test/catalogo-limites.spec.ts`
 - [ ] `deve declarar uma cota gratuita para cada chave de CHAVES_COTA`
-- [ ] `deve aceitar no quotasJsonSchema os valores dos planos GRATUITO, PLUS e PRO da migration` (fixture único reaproveitado)
-- [ ] `deve recusar no efeitoAddonSchema chave de cota desconhecida`
+- [ ] `deve aceitar no cotasJsonSchema os valores dos planos GRATUITO, PLUS e PRO da migration` (fixture único reaproveitado)
+- [ ] `deve recusar no efeitoAdicionalSchema chave de cota desconhecida`
 - [ ] `deve aceitar null como cota ilimitada`
 
 #### Critérios de Aceite
@@ -420,7 +420,7 @@ Toda clínica passa a ter exatamente uma `AssinaturaClinica`. As existentes (só
 - **Depende de**: F1.1
 
 #### Contexto e Objetivo
-Resolver, para uma clínica, o objeto efetivo `ClinicaEntitlements` (plano + add-ons + cortesias). É o único lugar do sistema que olha para o plano; o resto do código só consulta chaves de cota e feature.
+Resolver, para uma clínica, o objeto efetivo `LimitesClinica` (plano + add-ons + cortesias). É o único lugar do sistema que olha para o plano; o resto do código só consulta chaves de cota e feature.
 
 #### Escopo Fechado de Arquivos
 - **Criar**:
@@ -429,7 +429,7 @@ Resolver, para uma clínica, o objeto efetivo `ClinicaEntitlements` (plano + add
 - **Fora do escopo**: middlewares (F1.4), rotas (F1.5), mudanças de status (Fase 4).
 
 #### Contratos de Dados
-- `calcularEntitlements({ plano, planoGratuito, status, addons, overrides, agora }): ClinicaEntitlements`
+- `calcularEntitlements({ plano, planoGratuito, status, adicionais, cortesias, agora }): LimitesClinica`
   1. Base: `status === GRATUITO` → plano `GRATUITO` + add-ons ativos (add-on vale em **qualquer** plano, inclusive o Gratuito); `ATIVA`, `EM_TOLERANCIA`, `CANCELAMENTO_AGENDADO` → plano contratado + add-ons (inclusive os com `removerNoFimDoCiclo`, que valem até o fim do ciclo).
   2. Add-ons: cota numérica **soma** `efeito × quantidade`; efeito `null` torna a cota ilimitada; `null` + número = `null`. Feature `true` liga.
   3. Cortesias com `validoAte` nulo ou futuro: **substituem** por chave, a mais recente vence.
@@ -553,7 +553,7 @@ A Fase 2 aplica `assertQuota`/`featureGuard` em 4 módulos. Esta skill transform
 #### Conteúdo Mínimo da Skill
 - Quando usar `featureGuard` (rota inteira) × `assertQuota` (criação no service) × filtro sem erro (ex.: relatórios de 30 dias).
 - Onde chamar `assertQuota` (dentro da `$transaction`, antes da escrita) e quais transições consomem cota (criar, reativar, trocar categoria de perfil).
-- Como registrar uma chave nova (`CHAVES_COTA`/`CHAVES_FEATURE`, `contarUso`, catálogo via migration).
+- Como registrar uma chave nova (`CHAVES_COTA`/`CHAVES_RECURSO`, `contarUso`, catálogo via migration).
 - Testes obrigatórios (`402 QUOTA_EXCEEDED`, `402 FEATURE_LOCKED`, limite `null`, corrida).
 - Front: `useEntitlements().podeCriar` antes do clique e o modal global do `402`.
 - O que **não** fazer: checar nome de plano, contar fora da transação, bloquear leitura/uso de itens já criados acima da cota.
@@ -584,7 +584,7 @@ O operador não anonimiza fichas de paciente: o pedido de eliminação do titula
 
 | Task | Entrega | Pontos de atenção | Depende de |
 | :--- | :--- | :--- | :--- |
-| **F3.1** [Backoffice] Schema e bootstrap do operador | Modelos `OperadorPlataforma` e `BackofficeAuditLog` (`operadorId`); FK de `ClinicaEntitlementOverride.criadoPorOperadorId`; script CLI para criar operadores (senha digitada no terminal, nunca em arquivo ou seed). `JWT_BACKOFFICE_SECRET` no `env.ts`. | Vários operadores, mesmos poderes; variável no Railway (Talles) | Fase 1 |
+| **F3.1** [Backoffice] Schema e bootstrap do operador | Modelos `OperadorPlataforma` e `BackofficeAuditLog` (`operadorId`); FK de `CortesiaClinica.criadoPorOperadorId`; script CLI para criar operadores (senha digitada no terminal, nunca em arquivo ou seed). `JWT_BACKOFFICE_SECRET` no `env.ts`. | Vários operadores, mesmos poderes; variável no Railway (Talles) | Fase 1 |
 | **F3.2** [Backoffice] Autenticação isolada | `POST /api/backoffice/auth/login` com rate limit; `operadorMiddleware` exigindo `aud: "backoffice"`; token de `Usuario` recusado. Helper `registrarAuditoria(tx, ...)`. | Token de clínica → `401` no backoffice e vice-versa | F3.1 |
 | **F3.3** [Backoffice] Clínicas e usuários | Listagem/detalhe com **só contadores agregados**; suspender/reativar clínica (`Clinica.ativa`) e vínculo (`status` + `motivoInativacao = MANUAL`, nunca o proprietário); **transferência de propriedade** reaproveitando o service da 0.3a.3. Toda mutação audita na mesma transação. | Teste de não-vazamento de dado clínico | F3.2 |
 | **F3.4** [Backoffice] Assinaturas, catálogo e cortesias | Trocar plano e add-ons de uma clínica manualmente; CRUD de cortesias (`validoAte` com data ou indeterminada); editar catálogo de planos, add-ons e **pacotes de assento**. Toda escrita chama `invalidarEntitlements`. | *Grandfathering* testado | F3.2 |

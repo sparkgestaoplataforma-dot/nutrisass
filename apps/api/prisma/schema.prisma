@@ -131,10 +131,10 @@ model Clinica {
   avaliacoes            Avaliacao[]
   planosAlimentares     PlanoAlimentar[]
   alimentosCustomizados Alimento[]
-  assinaturasTermos     AssinaturaTermo[]            @relation("assinaturaClinicaSignataria")
-  solicitacoesTermos    AssinaturaTermo[]            @relation("assinaturaClinicaSolicitante")
+  assinaturasTermos     AssinaturaTermo[]  @relation("assinaturaClinicaSignataria")
+  solicitacoesTermos    AssinaturaTermo[]  @relation("assinaturaClinicaSolicitante")
   assinatura            AssinaturaClinica?
-  cortesias             ClinicaEntitlementOverride[]
+  cortesias             CortesiaClinica[]
   faturas               Fatura[]
 
   @@map("clinicas")
@@ -784,9 +784,9 @@ model AssinaturaTermo {
 }
 
 // ============================================================================
-// Planos, add-ons e assinaturas (SAASN-205). Plano mestre, seções 1.2 e 1.3.
+// Planos, adicionais e assinaturas (SAASN-205). Plano mestre, seções 1.2 e 1.3.
 // Valores em centavos. Os JSONs seguem os schemas de `@nutricao/shared`
-// (`quotasJsonSchema`, `featuresJsonSchema`, `efeitoAddonSchema`): cota `null`
+// (`cotasJsonSchema`, `recursosJsonSchema`, `efeitoAdicionalSchema`): cota `null`
 // = ilimitada. Assinatura, fatura e cortesia nunca somem com a clínica
 // (`onDelete: Restrict`).
 // ============================================================================
@@ -802,8 +802,8 @@ model Plano {
   ordemExibicao  Int      @map("ordem_exibicao")
   /// Plano em destaque na vitrine (âncora de preço).
   destaqueAncora Boolean  @default(false) @map("destaque_ancora")
-  quotasJson     Json     @map("quotas_json")
-  featuresJson   Json     @map("features_json")
+  cotasJson      Json     @map("cotas_json")
+  recursosJson   Json     @map("recursos_json")
   ativo          Boolean  @default(true)
   criadoEm       DateTime @default(now()) @map("criado_em")
   atualizadoEm   DateTime @updatedAt @map("atualizado_em")
@@ -813,9 +813,9 @@ model Plano {
   @@map("planos")
 }
 
-/// Add-on do catálogo, contratável sobre qualquer plano. `multiplicavel`: pode ser
+/// Adicional do catálogo, contratável sobre qualquer plano. `multiplicavel`: pode ser
 /// contratado em quantidade (pacotes de assentos). `efeitoJson` diz o que ele libera.
-model Addon {
+model Adicional {
   id            String   @id @default(uuid())
   codigo        String   @unique
   nome          String
@@ -827,13 +827,14 @@ model Addon {
   criadoEm      DateTime @default(now()) @map("criado_em")
   atualizadoEm  DateTime @updatedAt @map("atualizado_em")
 
-  contratacoes AssinaturaAddon[]
+  contratacoes AssinaturaAdicional[]
 
-  @@map("addons")
+  @@map("adicionais")
 }
 
 /// Assinatura comercial da clínica: exatamente uma por clínica. O preço contratado é
 /// congelado no momento da contratação (mudar o catálogo não reajusta quem já assina).
+/// Os campos `gateway*` guardam os identificadores no provedor de pagamento (Fase 4).
 model AssinaturaClinica {
   id                      String           @id @default(uuid())
   clinicaId               String           @unique @map("clinica_id")
@@ -848,59 +849,59 @@ model AssinaturaClinica {
   fimCicloAtual           DateTime?        @map("fim_ciclo_atual")
   /// Fim do prazo de tolerância quando `status = EM_TOLERANCIA`.
   toleranciaAte           DateTime?        @map("tolerancia_ate")
-  gatewayProvider         String?          @map("gateway_provider")
-  gatewayCustomerId       String?          @map("gateway_customer_id")
-  gatewaySubscriptionId   String?          @map("gateway_subscription_id")
+  gatewayProvedor         String?          @map("gateway_provedor")
+  gatewayClienteId        String?          @map("gateway_cliente_id")
+  gatewayAssinaturaId     String?          @map("gateway_assinatura_id")
   criadoEm                DateTime         @default(now()) @map("criado_em")
   atualizadoEm            DateTime         @updatedAt @map("atualizado_em")
 
-  addons  AssinaturaAddon[]
-  faturas Fatura[]
+  adicionais AssinaturaAdicional[]
+  faturas    Fatura[]
 
   @@index([planoId])
   @@map("assinaturas_clinicas")
 }
 
-/// Add-on contratado numa assinatura, com quantidade e preço unitário congelado.
+/// Adicional contratado numa assinatura, com quantidade e preço unitário congelado.
 /// `removerNoFimDoCiclo`: removido pelo usuário, segue valendo até o fim do ciclo.
-model AssinaturaAddon {
+model AssinaturaAdicional {
   id                              String            @id @default(uuid())
   assinaturaId                    String            @map("assinatura_id")
   assinatura                      AssinaturaClinica @relation(fields: [assinaturaId], references: [id], onDelete: Cascade)
-  addonId                         String            @map("addon_id")
-  addon                           Addon             @relation(fields: [addonId], references: [id], onDelete: Restrict)
+  adicionalId                     String            @map("adicional_id")
+  adicional                       Adicional         @relation(fields: [adicionalId], references: [id], onDelete: Restrict)
   quantidade                      Int               @default(1)
   precoUnitarioContratadoCentavos Int               @map("preco_unitario_contratado_centavos")
   removerNoFimDoCiclo             Boolean           @default(false) @map("remover_no_fim_do_ciclo")
   criadoEm                        DateTime          @default(now()) @map("criado_em")
   atualizadoEm                    DateTime          @updatedAt @map("atualizado_em")
 
-  @@unique([assinaturaId, addonId])
-  @@index([addonId])
-  @@map("assinaturas_addons")
+  @@unique([assinaturaId, adicionalId])
+  @@index([adicionalId])
+  @@map("assinaturas_adicionais")
 }
 
-/// Cortesia concedida pelo operador da plataforma: sobrepõe cotas e/ou features do
-/// plano. `validoAte` nulo = por tempo indeterminado. `criadoPorOperadorId` ganha FK
-/// quando `OperadorPlataforma` existir (Fase 3).
-model ClinicaEntitlementOverride {
-  id                   String    @id @default(uuid())
-  clinicaId            String    @map("clinica_id")
-  clinica              Clinica   @relation(fields: [clinicaId], references: [id], onDelete: Restrict)
-  quotasOverrideJson   Json?     @map("quotas_override_json")
-  featuresOverrideJson Json?     @map("features_override_json")
-  motivo               String
-  validoAte            DateTime? @map("valido_ate")
-  criadoPorOperadorId  String?   @map("criado_por_operador_id")
-  criadoEm             DateTime  @default(now()) @map("criado_em")
-  atualizadoEm         DateTime  @updatedAt @map("atualizado_em")
+/// Cortesia concedida pelo operador da plataforma: sobrepõe cotas e/ou recursos do
+/// plano (só as chaves informadas). `validoAte` nulo = por tempo indeterminado.
+/// `criadoPorOperadorId` ganha FK quando `OperadorPlataforma` existir (Fase 3).
+model CortesiaClinica {
+  id                  String    @id @default(uuid())
+  clinicaId           String    @map("clinica_id")
+  clinica             Clinica   @relation(fields: [clinicaId], references: [id], onDelete: Restrict)
+  cotasJson           Json?     @map("cotas_json")
+  recursosJson        Json?     @map("recursos_json")
+  motivo              String
+  validoAte           DateTime? @map("valido_ate")
+  criadoPorOperadorId String?   @map("criado_por_operador_id")
+  criadoEm            DateTime  @default(now()) @map("criado_em")
+  atualizadoEm        DateTime  @updatedAt @map("atualizado_em")
 
   @@index([clinicaId])
-  @@map("clinicas_entitlements_overrides")
+  @@map("cortesias_clinicas")
 }
 
 /// Fatura de uma competência (`AAAA-MM`) da assinatura. Os itens detalham plano,
-/// add-ons e cobranças proporcionais.
+/// adicionais e cobranças proporcionais.
 model Fatura {
   id                 String            @id @default(uuid())
   clinicaId          String            @map("clinica_id")

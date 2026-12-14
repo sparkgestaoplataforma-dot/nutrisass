@@ -3,16 +3,16 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   CHAVES_COTA,
-  CHAVES_FEATURE,
+  CHAVES_RECURSO,
   COTAS_GRATUITAS,
-  quotasJsonSchema,
-  featuresJsonSchema,
-  efeitoAddonSchema,
+  cotasJsonSchema,
+  recursosJsonSchema,
+  efeitoAdicionalSchema,
 } from "@nutricao/shared";
 
 /**
- * SAASN-205: catálogo comercial (planos e add-ons) e contratos dos JSONs de
- * entitlements. O catálogo inicial é inserido pela própria migration; o fixture
+ * SAASN-205: catálogo comercial (planos e adicionais) e contratos dos JSONs de
+ * limites. O catálogo inicial é inserido pela própria migration; o fixture
  * destes testes é lido do `migration.sql`, para que o schema Zod e a migration
  * não possam divergir sem que um teste falhe.
  */
@@ -28,7 +28,7 @@ function jsonsDaLinha(codigo: string): unknown[] {
 }
 
 const PLANOS = ["GRATUITO", "PLUS", "PRO"] as const;
-const ADDONS = [
+const ADICIONAIS = [
   "PACOTE_PROFISSIONAIS",
   "PACOTE_SECRETARIAS",
   "TEMPLATES_ILIMITADOS",
@@ -37,7 +37,7 @@ const ADDONS = [
   "RELATORIOS_COMPLETOS",
 ] as const;
 
-describe("catálogo de entitlements (SAASN-205)", () => {
+describe("catálogo de limites (SAASN-205)", () => {
   it("deve declarar uma cota gratuita para cada chave de CHAVES_COTA", () => {
     expect(Object.keys(COTAS_GRATUITAS).sort()).toEqual(Object.values(CHAVES_COTA).sort());
     expect(COTAS_GRATUITAS).toEqual({
@@ -49,51 +49,51 @@ describe("catálogo de entitlements (SAASN-205)", () => {
     });
   });
 
-  it("deve aceitar no quotasJsonSchema os valores dos planos GRATUITO, PLUS e PRO da migration", () => {
+  it("deve aceitar no cotasJsonSchema os valores dos planos GRATUITO, PLUS e PRO da migration", () => {
     expect(pastaCatalogo).toBeDefined();
-    const [quotasGratuito] = jsonsDaLinha("GRATUITO");
-    expect(quotasJsonSchema.parse(quotasGratuito)).toEqual(COTAS_GRATUITAS);
+    const [cotasGratuito] = jsonsDaLinha("GRATUITO");
+    expect(cotasJsonSchema.parse(cotasGratuito)).toEqual(COTAS_GRATUITAS);
 
     for (const codigo of PLANOS) {
-      const [quotas, features] = jsonsDaLinha(codigo);
-      expect(quotasJsonSchema.safeParse(quotas).success, `quotas de ${codigo}`).toBe(true);
-      expect(featuresJsonSchema.safeParse(features).success, `features de ${codigo}`).toBe(true);
+      const [cotas, recursos] = jsonsDaLinha(codigo);
+      expect(cotasJsonSchema.safeParse(cotas).success, `cotas de ${codigo}`).toBe(true);
+      expect(recursosJsonSchema.safeParse(recursos).success, `recursos de ${codigo}`).toBe(true);
     }
 
     expect(jsonsDaLinha("PLUS")[0]).toMatchObject({ max_profissionais_clinicos: 1, max_secretarias: 1, max_templates_plano: null });
     expect(jsonsDaLinha("PRO")[0]).toMatchObject({ max_profissionais_clinicos: 5, max_secretarias: 3, max_alimentos_custom: null });
-    expect(jsonsDaLinha("GRATUITO")[1]).toEqual({ [CHAVES_FEATURE.RELATORIOS_COMPLETOS]: false });
-    expect(jsonsDaLinha("PLUS")[1]).toEqual({ [CHAVES_FEATURE.RELATORIOS_COMPLETOS]: true });
+    expect(jsonsDaLinha("GRATUITO")[1]).toEqual({ [CHAVES_RECURSO.RELATORIOS_COMPLETOS]: false });
+    expect(jsonsDaLinha("PLUS")[1]).toEqual({ [CHAVES_RECURSO.RELATORIOS_COMPLETOS]: true });
   });
 
-  it("deve aceitar no efeitoAddonSchema o efeito de cada add-on da migration", () => {
-    for (const codigo of ADDONS) {
+  it("deve aceitar no efeitoAdicionalSchema o efeito de cada adicional da migration", () => {
+    for (const codigo of ADICIONAIS) {
       const [efeito] = jsonsDaLinha(codigo);
-      expect(efeitoAddonSchema.safeParse(efeito).success, `efeito de ${codigo}`).toBe(true);
+      expect(efeitoAdicionalSchema.safeParse(efeito).success, `efeito de ${codigo}`).toBe(true);
     }
     expect(jsonsDaLinha("PACOTE_PROFISSIONAIS")[0]).toEqual({
-      tipo: "QUOTA_PACK",
+      tipo: "PACOTE_COTA",
       cota: CHAVES_COTA.MAX_PROFISSIONAIS_CLINICOS,
       incremento: 5,
     });
   });
 
-  it("deve recusar no efeitoAddonSchema chave de cota desconhecida", () => {
-    expect(efeitoAddonSchema.safeParse({ tipo: "QUOTA_PACK", cota: "max_pacientes", incremento: 5 }).success).toBe(false);
-    expect(efeitoAddonSchema.safeParse({ tipo: "QUOTA_UNLIMITED", cota: "max_pacientes" }).success).toBe(false);
-    expect(efeitoAddonSchema.safeParse({ tipo: "FEATURE_FLAG", feature: "chatbot" }).success).toBe(false);
+  it("deve recusar no efeitoAdicionalSchema chave de cota desconhecida", () => {
+    expect(efeitoAdicionalSchema.safeParse({ tipo: "PACOTE_COTA", cota: "max_pacientes", incremento: 5 }).success).toBe(false);
+    expect(efeitoAdicionalSchema.safeParse({ tipo: "COTA_ILIMITADA", cota: "max_pacientes" }).success).toBe(false);
+    expect(efeitoAdicionalSchema.safeParse({ tipo: "LIBERA_RECURSO", recurso: "chatbot" }).success).toBe(false);
   });
 
   it("deve aceitar null como cota ilimitada", () => {
-    const quotas = { ...COTAS_GRATUITAS, max_questionarios: null };
-    expect(quotasJsonSchema.parse(quotas).max_questionarios).toBeNull();
+    const cotas = { ...COTAS_GRATUITAS, max_questionarios: null };
+    expect(cotasJsonSchema.parse(cotas).max_questionarios).toBeNull();
   });
 
   it("deve recusar cota negativa, fracionária, ausente ou desconhecida", () => {
-    expect(quotasJsonSchema.safeParse({ ...COTAS_GRATUITAS, max_secretarias: -1 }).success).toBe(false);
-    expect(quotasJsonSchema.safeParse({ ...COTAS_GRATUITAS, max_secretarias: 1.5 }).success).toBe(false);
+    expect(cotasJsonSchema.safeParse({ ...COTAS_GRATUITAS, max_secretarias: -1 }).success).toBe(false);
+    expect(cotasJsonSchema.safeParse({ ...COTAS_GRATUITAS, max_secretarias: 1.5 }).success).toBe(false);
     const { max_secretarias: _omitida, ...semSecretarias } = COTAS_GRATUITAS;
-    expect(quotasJsonSchema.safeParse(semSecretarias).success).toBe(false);
-    expect(quotasJsonSchema.safeParse({ ...COTAS_GRATUITAS, max_pacientes: 10 }).success).toBe(false);
+    expect(cotasJsonSchema.safeParse(semSecretarias).success).toBe(false);
+    expect(cotasJsonSchema.safeParse({ ...COTAS_GRATUITAS, max_pacientes: 10 }).success).toBe(false);
   });
 });
