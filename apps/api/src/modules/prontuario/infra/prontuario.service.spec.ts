@@ -20,12 +20,12 @@ function vinculoPaciente(status: 'ATIVO' | 'INATIVO' | null) {
   prismaMock.clinicaPaciente.findUnique.mockResolvedValue(
     status ? ({ status } as never) : null,
   );
-  prismaMock.assinaturaTermo.findFirst.mockResolvedValue(null);
+  prismaMock.aceiteTermo.findFirst.mockResolvedValue(null);
 }
 
 /** O paciente aceitou o termo de compartilhamento solicitado pela clínica da sessão. */
 function pacienteComConsentimento() {
-  prismaMock.assinaturaTermo.findFirst.mockResolvedValue({ id: 'aceite' } as never);
+  prismaMock.aceiteTermo.findFirst.mockResolvedValue({ id: 'aceite' } as never);
 }
 
 const incluirResponsavelEOrigem = {

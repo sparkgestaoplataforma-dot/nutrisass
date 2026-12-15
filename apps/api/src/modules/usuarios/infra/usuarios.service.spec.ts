@@ -62,6 +62,8 @@ function clinicaBloqueadaAntesDaLeitura() {
 }
 
 const chave = { clinicaId_usuarioId: { clinicaId: CLINICA, usuarioId: USUARIO } };
+/** Exclusão = inativação MANUAL com data (SAASN-205); a reativação limpa os dois campos. */
+const INATIVACAO_MANUAL = { status: "INATIVO", motivoInativacao: "MANUAL", inativadoEm: expect.any(Date) };
 
 function vinculo(perfil: string, id = USUARIO) {
   return {
@@ -237,7 +239,7 @@ describe("usuarios.service (contrato atual sobre vínculos ClinicaUsuario)", () 
       expect(prismaMock.usuario.update).not.toHaveBeenCalled();
       expect(prismaMock.$transaction).toHaveBeenCalledOnce();
       expect(prismaMock.clinicaUsuario.update).toHaveBeenCalledWith(
-        expect.objectContaining({ where: chave, data: { status: "ATIVO", perfil: "NUTRICIONISTA" } }),
+        expect.objectContaining({ where: chave, data: { status: "ATIVO", perfil: "NUTRICIONISTA", motivoInativacao: null, inativadoEm: null } }),
       );
       // Somente o vínculo DESTA clínica é alterado: os demais vínculos do usuário ficam intactos.
       expect(prismaMock.clinicaUsuario.update).toHaveBeenCalledOnce();
@@ -255,7 +257,7 @@ describe("usuarios.service (contrato atual sobre vínculos ClinicaUsuario)", () 
       await expect(criarUsuario(CLINICA, novoUsuario, ADMIN)).resolves.toEqual(usuarioDaTela);
       expect(bcrypt.hash).not.toHaveBeenCalled();
       expect(prismaMock.usuario.update).not.toHaveBeenCalled();
-      expect(prismaMock.clinicaUsuario.update.mock.calls[0][0].data).toEqual({ status: "ATIVO", perfil: "NUTRICIONISTA" });
+      expect(prismaMock.clinicaUsuario.update.mock.calls[0][0].data).toEqual({ status: "ATIVO", perfil: "NUTRICIONISTA", motivoInativacao: null, inativadoEm: null });
     });
 
     it("não reativa nem altera identidade que pertence também a outra clínica (409)", async () => {
@@ -593,7 +595,7 @@ describe("usuarios.service (contrato atual sobre vínculos ClinicaUsuario)", () 
 
       expect(prismaMock.clinicaUsuario.update).toHaveBeenCalledWith({
         where: chave,
-        data: { status: "INATIVO" },
+        data: INATIVACAO_MANUAL,
       });
       expect(prismaMock.usuario.delete).not.toHaveBeenCalled();
       expect(result).toEqual({ message: "Usuário excluído" });
@@ -602,7 +604,7 @@ describe("usuarios.service (contrato atual sobre vínculos ClinicaUsuario)", () 
     it.each(["NUTRICIONISTA", "SECRETARIA"])("deve permitir ao ADMIN excluir %s", async (perfil) => {
       prismaMock.clinicaUsuario.findUnique.mockResolvedValue({ perfil, status: "ATIVO" } as never);
       await excluirUsuario(USUARIO, CLINICA, ADMIN);
-      expect(prismaMock.clinicaUsuario.update).toHaveBeenCalledWith({ where: chave, data: { status: "INATIVO" } });
+      expect(prismaMock.clinicaUsuario.update).toHaveBeenCalledWith({ where: chave, data: INATIVACAO_MANUAL });
     });
 
     it("deve retornar 403 quando ADMIN excluir outro ADMIN, checado com a clínica bloqueada", async () => {
@@ -632,7 +634,7 @@ describe("usuarios.service (contrato atual sobre vínculos ClinicaUsuario)", () 
       await excluirUsuario(USUARIO, CLINICA, PROPRIETARIO);
 
       expect(prismaMock.clinicaUsuario.count).not.toHaveBeenCalled();
-      expect(prismaMock.clinicaUsuario.update).toHaveBeenCalledWith({ where: chave, data: { status: "INATIVO" } });
+      expect(prismaMock.clinicaUsuario.update).toHaveBeenCalledWith({ where: chave, data: INATIVACAO_MANUAL });
     });
 
     it.each([

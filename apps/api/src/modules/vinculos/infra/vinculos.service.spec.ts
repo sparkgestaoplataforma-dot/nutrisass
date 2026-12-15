@@ -193,7 +193,7 @@ describe("vinculos.service", () => {
 
     /** Aceite vigente do paciente para a clínica consultada (ou nenhum). */
     function aceiteVigente(existe: boolean) {
-      prismaMock.assinaturaTermo.findFirst.mockResolvedValue(existe ? ({ id: "aceite" } as never) : null);
+      prismaMock.aceiteTermo.findFirst.mockResolvedValue(existe ? ({ id: "aceite" } as never) : null);
     }
 
     it("consulta o aceite VIGENTE do termo de compartilhamento do paciente para a clínica da sessão", async () => {
@@ -202,7 +202,7 @@ describe("vinculos.service", () => {
 
       await escopoLeituraHistorico(PACIENTE, CLINICA_B);
 
-      expect(prismaMock.assinaturaTermo.findFirst).toHaveBeenCalledWith({
+      expect(prismaMock.aceiteTermo.findFirst).toHaveBeenCalledWith({
         where: {
           pacienteId: PACIENTE,
           clinicaSolicitanteId: CLINICA_B,
@@ -241,7 +241,7 @@ describe("vinculos.service", () => {
         pacienteId: PACIENTE,
         clinicaId: CLINICA_B,
       });
-      expect(prismaMock.assinaturaTermo.findFirst).not.toHaveBeenCalled();
+      expect(prismaMock.aceiteTermo.findFirst).not.toHaveBeenCalled();
     });
 
     it("clínica sem vínculo com o paciente: 404, sem consultar a autorização", async () => {
@@ -249,18 +249,18 @@ describe("vinculos.service", () => {
       aceiteVigente(true);
 
       await expect(escopoLeituraHistorico(PACIENTE, CLINICA_C)).rejects.toMatchObject({ statusCode: 404 });
-      expect(prismaMock.assinaturaTermo.findFirst).not.toHaveBeenCalled();
+      expect(prismaMock.aceiteTermo.findFirst).not.toHaveBeenCalled();
     });
   });
 
   describe("compartilhamentoHistoricoAutorizado", () => {
     it("é verdadeiro apenas com aceite vigente para a própria clínica", async () => {
-      prismaMock.assinaturaTermo.findFirst.mockResolvedValueOnce({ id: "aceite" } as never);
+      prismaMock.aceiteTermo.findFirst.mockResolvedValueOnce({ id: "aceite" } as never);
       await expect(compartilhamentoHistoricoAutorizado(PACIENTE, CLINICA_A)).resolves.toBe(true);
 
-      prismaMock.assinaturaTermo.findFirst.mockResolvedValueOnce(null);
+      prismaMock.aceiteTermo.findFirst.mockResolvedValueOnce(null);
       await expect(compartilhamentoHistoricoAutorizado(PACIENTE, CLINICA_B)).resolves.toBe(false);
-      expect(prismaMock.assinaturaTermo.findFirst.mock.calls[1][0]?.where).toMatchObject({
+      expect(prismaMock.aceiteTermo.findFirst.mock.calls[1][0]?.where).toMatchObject({
         clinicaSolicitanteId: CLINICA_B,
       });
     });

@@ -4,23 +4,23 @@
 > Esta regra descreve o **destino** do produto (Fases 0.3 a 4 de `plan/ordem-de-guerra-nutrisaas.md`). O que ainda não existe no código está marcado com a fase que o entrega. Para o comportamento **atual** de perfis e permissões, a fonte é a regra 02 e o `AGENTS.md`.
 
 ## 0. Glossário (obrigatório)
-- **Assinatura** = relação comercial da clínica com o NutriSaaS: plano, add-ons, faturas (`AssinaturaClinica`, `AssinaturaAddon`, `StatusAssinatura`, módulo `apps/api/src/modules/assinaturas/`).
-- **Aceite de termo** = decisão do paciente sobre o termo de compartilhamento de histórico. Hoje se chama `AssinaturaTermo`/`StatusAssinaturaTermo` e será renomeado para **`AceiteTermo`/`StatusAceiteTermo`** na Fase 0.3b. **Nunca** use "assinatura" para termos em código novo.
+- **Assinatura** = relação comercial da clínica com o NutriSaaS: plano, add-ons, faturas (`AssinaturaClinica`, `AssinaturaAdicional`, `StatusAssinatura`, módulo `apps/api/src/modules/assinaturas/`).
+- **Aceite de termo** = decisão do paciente sobre o termo de compartilhamento de histórico. Chama-se **`AceiteTermo`/`StatusAceiteTermo`** (tabela `aceites_termos`). **Nunca** use "assinatura" para termos em código novo.
 - **Proprietário** (`PROPRIETARIO`, Fase 0.3a) = dono e responsável financeiro de **uma clínica**.
 - **Operador da Plataforma** (`OperadorPlataforma`, Fase 3) = dono/equipe do **SaaS**, fora de qualquer clínica (antigo "Super Admin").
 
 ## 1. Motor de *Entitlements* (Proibido `if (plano === 'PRO')`)
 - O código de aplicação **jamais** verifica nomes ou códigos de planos (`if (clinica.plano === 'GRATUITO')`).
-- Todo controle comercial é resolvido em um objeto efetivo `ClinicaEntitlements` (`Plano + Add-ons Ativos + Cortesias`), cacheado no Redis (`entitlements:${clinicaId}`):
+- Todo controle comercial é resolvido em um objeto efetivo `LimitesClinica` (`Plano + Add-ons Ativos + Cortesias`), cacheado no Redis (`entitlements:${clinicaId}`):
   1. **Feature Flag (`boolean`)**: verificada nas rotas via `featureGuard('chave')` → HTTP `402` com `codigo: 'FEATURE_LOCKED'`.
   2. **Quota (`number | null`, onde `null` = ilimitado)**: verificada dentro de `prisma.$transaction` nos Services via `assertQuota(tx, clinicaId, 'chave', incremento = 1)` → HTTP `402` com `codigo: 'QUOTA_EXCEEDED'` quando `uso + incremento > limite`. A própria trava bloqueia a linha da clínica e conta o uso pelo contador único do módulo `assinaturas` (o chamador não passa o total).
 - **Add-ons valem em cima de qualquer plano**, inclusive o Gratuito.
-- **Cortesias** (`ClinicaEntitlementOverride`): **substituem** o valor do plano por chave (a mais recente vence); `validoAte` com data ou nulo (indeterminada, até o operador remover).
+- **Cortesias** (`CortesiaClinica`): **substituem** o valor do plano por chave (a mais recente vence); `validoAte` com data ou nulo (indeterminada, até o operador remover).
 - **Nome do módulo**: `apps/api/src/modules/assinaturas/` (o diretório `modulos/` já pertence às seções de questionários).
 - **Frontend**: componentes consultam limites e uso via `useEntitlements()` e disparam o modal de upgrade ao receber `402`.
 
 ## 2. Planos e Add-ons
-- Planos: **`GRATUITO`** (R$ 0), **`PLUS`** (R$ 39,90) e **`PRO`** (R$ 109,90, âncora de preço). Valores de cada chave na seção 1.2 do plano; eles vivem no catálogo (`Plano.quotasJson`/`featuresJson`), nunca no código.
+- Planos: **`GRATUITO`** (R$ 0), **`PLUS`** (R$ 39,90) e **`PRO`** (R$ 109,90, âncora de preço). Valores de cada chave na seção 1.2 do plano; eles vivem no catálogo (`Plano.cotasJson`/`recursosJson`), nunca no código.
 - **Sempre livres e ilimitados**: modo `AUTONOMO`/`CLINICA`, pacientes, agendamentos, evoluções, medidas, planos alimentares de pacientes, exames, convênios/TISS e o **compartilhamento de histórico entre clínicas** (termo, leitura compartilhada, e-mails de consentimento).
 - **Chaves controladas**:
   - `max_profissionais_clinicos`, `max_secretarias` (assentos; pacotes multiplicáveis de +5)

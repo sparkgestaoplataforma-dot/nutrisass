@@ -388,7 +388,7 @@ export async function vincularPacienteExistente(
     consentimento = { situacao: "JA_AUTORIZADO", emailEnviado: false };
   } else {
     const emailEnviado = await enviarSolicitacaoPorEmail({
-      assinaturaId: solicitacao.assinaturaId,
+      aceiteId: solicitacao.aceiteId,
       pacienteId,
       clinicaSolicitanteId: clinicaId,
       token: solicitacao.token,

@@ -15,7 +15,7 @@ const consultaVinculo = {
 
 function vinculoPaciente(status: "ATIVO" | "INATIVO" | null) {
   prismaMock.clinicaPaciente.findUnique.mockResolvedValue(status ? ({ status } as never) : null);
-  prismaMock.assinaturaTermo.findFirst.mockResolvedValue(null); // sem aceite do termo de compartilhamento
+  prismaMock.aceiteTermo.findFirst.mockResolvedValue(null); // sem aceite do termo de compartilhamento
 }
 
 describe("avaliacoes.service", () => {

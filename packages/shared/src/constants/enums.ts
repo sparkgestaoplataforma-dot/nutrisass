@@ -112,8 +112,8 @@ export const TipoTermo = {
 
 export type TipoTermo = (typeof TipoTermo)[keyof typeof TipoTermo];
 
-/** Situação de uma `AssinaturaTermo` (solicitação + decisão do signatário). */
-export const StatusAssinaturaTermo = {
+/** Situação de um `AceiteTermo` (solicitação + decisão do signatário). */
+export const StatusAceiteTermo = {
   PENDENTE: 'PENDENTE',
   ACEITO: 'ACEITO',
   RECUSADO: 'RECUSADO',
@@ -121,4 +121,43 @@ export const StatusAssinaturaTermo = {
   EXPIRADO: 'EXPIRADO',
 } as const;
 
-export type StatusAssinaturaTermo = (typeof StatusAssinaturaTermo)[keyof typeof StatusAssinaturaTermo];
+export type StatusAceiteTermo = (typeof StatusAceiteTermo)[keyof typeof StatusAceiteTermo];
+
+/**
+ * Situação comercial da assinatura da clínica (`AssinaturaClinica.status`, SAASN-205).
+ * Não confundir com `StatusAceiteTermo`, que é o aceite de um termo de consentimento.
+ * - `GRATUITO`: plano Gratuito, sem cobrança.
+ * - `ATIVA`: plano pago em dia.
+ * - `EM_TOLERANCIA`: pagamento em atraso, dentro do prazo de tolerância (`toleranciaAte`).
+ * - `CANCELAMENTO_AGENDADO`: segue ativa até o fim do ciclo e depois volta ao Gratuito.
+ */
+export const StatusAssinatura = {
+  GRATUITO: 'GRATUITO',
+  ATIVA: 'ATIVA',
+  EM_TOLERANCIA: 'EM_TOLERANCIA',
+  CANCELAMENTO_AGENDADO: 'CANCELAMENTO_AGENDADO',
+} as const;
+
+export type StatusAssinatura = (typeof StatusAssinatura)[keyof typeof StatusAssinatura];
+
+/**
+ * Por que um vínculo `ClinicaUsuario` foi inativado (`motivoInativacao`, SAASN-205).
+ * `DOWNGRADE_PLANO` marca os vínculos que o sistema inativou ao reduzir as cotas, para
+ * que possam ser reativados quando o plano voltar a comportá-los.
+ */
+export const MotivoInativacao = {
+  MANUAL: 'MANUAL',
+  DOWNGRADE_PLANO: 'DOWNGRADE_PLANO',
+} as const;
+
+export type MotivoInativacao = (typeof MotivoInativacao)[keyof typeof MotivoInativacao];
+
+/** Situação de uma `Fatura` da assinatura (SAASN-205). */
+export const StatusFatura = {
+  ABERTA: 'ABERTA',
+  PAGA: 'PAGA',
+  VENCIDA: 'VENCIDA',
+  CANCELADA: 'CANCELADA',
+} as const;
+
+export type StatusFatura = (typeof StatusFatura)[keyof typeof StatusFatura];

@@ -149,7 +149,7 @@ export interface EscopoHistorico {
 export function filtroAceiteCompartilhamentoVigente(
   pacienteId: string,
   clinicaSolicitanteId: string,
-): Prisma.AssinaturaTermoWhereInput {
+): Prisma.AceiteTermoWhereInput {
   return {
     pacienteId,
     clinicaSolicitanteId,
@@ -164,7 +164,7 @@ export async function compartilhamentoHistoricoAutorizado(
   pacienteId: string,
   clinicaId: string,
 ): Promise<boolean> {
-  const aceite = await prisma.assinaturaTermo.findFirst({
+  const aceite = await prisma.aceiteTermo.findFirst({
     where: filtroAceiteCompartilhamentoVigente(pacienteId, clinicaId),
     select: { id: true },
   });

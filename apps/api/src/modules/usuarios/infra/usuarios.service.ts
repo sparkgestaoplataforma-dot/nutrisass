@@ -239,7 +239,8 @@ export async function criarUsuario(
 
         return tx.clinicaUsuario.update({
           where: chaveVinculo(existente.id, clinicaId),
-          data: { status: "ATIVO", perfil: data.perfil },
+          // Reativar limpa o motivo e a data da inativação anterior (SAASN-205).
+          data: { status: "ATIVO", perfil: data.perfil, motivoInativacao: null, inativadoEm: null },
           select: selectUsuarioDaClinica,
         });
       }
@@ -322,7 +323,8 @@ export async function editarUsuario(
 }
 
 /**
- * "Excluir usuário" da tela atual: encerra o vínculo com a clínica (INATIVO). A identidade
+ * "Excluir usuário" da tela atual: encerra o vínculo com a clínica (INATIVO, motivo MANUAL
+ * e data da inativação, SAASN-205). A identidade
  * global e o histórico não são apagados. O vínculo do proprietário não pode ser encerrado
  * (403) e o ator só exclui perfis que gerencia (o ADMIN não exclui outro ADMIN). Roda com
  * a clínica bloqueada, para o perfil lido não mudar até o fim da transação.
@@ -340,7 +342,7 @@ export async function excluirUsuario(id: string, clinicaId: string, ator: AtorGe
 
     await tx.clinicaUsuario.update({
       where: chaveVinculo(id, clinicaId),
-      data: { status: "INATIVO" },
+      data: { status: "INATIVO", motivoInativacao: "MANUAL", inativadoEm: new Date() },
     });
   });
   return { message: "Usuário excluído" };

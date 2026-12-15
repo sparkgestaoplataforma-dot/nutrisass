@@ -88,14 +88,14 @@ async function call(method: string, path: string, body?: unknown, token?: string
 
 describe("rotas públicas /consentimentos", () => {
   it("validar: link desconhecido responde 404 genérico, sem exigir login", async () => {
-    prismaMock.assinaturaTermo.findUnique.mockResolvedValue(null);
+    prismaMock.aceiteTermo.findUnique.mockResolvedValue(null);
 
     const res = await call("POST", "/api/consentimentos/validar", { token: TOKEN_FORMATO_VALIDO });
 
     expect(res.status).toBe(404);
     expect(res.body?.message).toBe("Este link é inválido, expirou ou já foi utilizado.");
     // A consulta é feita pelo HASH do token, nunca pelo token.
-    const where = prismaMock.assinaturaTermo.findUnique.mock.calls[0][0].where as { tokenHash?: string };
+    const where = prismaMock.aceiteTermo.findUnique.mock.calls[0][0].where as { tokenHash?: string };
     expect(where.tokenHash).toMatch(/^[0-9a-f]{64}$/);
     expect(where.tokenHash).not.toBe(TOKEN_FORMATO_VALIDO);
   });
@@ -103,13 +103,13 @@ describe("rotas públicas /consentimentos", () => {
   it("token fora do formato: 422 sem consultar o banco", async () => {
     const res = await call("POST", "/api/consentimentos/validar", { token: "../../etc" });
     expect(res.status).toBe(422);
-    expect(prismaMock.assinaturaTermo.findUnique).not.toHaveBeenCalled();
+    expect(prismaMock.aceiteTermo.findUnique).not.toHaveBeenCalled();
   });
 
   it("o token não trafega na URL: não há rota GET com token", async () => {
     const res = await call("GET", `/api/consentimentos/${TOKEN_FORMATO_VALIDO}`);
     expect(res.status).toBe(404);
-    expect(prismaMock.assinaturaTermo.findUnique).not.toHaveBeenCalled();
+    expect(prismaMock.aceiteTermo.findUnique).not.toHaveBeenCalled();
   });
 
   it("identidade: CPF ou data inválidos são recusados antes de consultar (422)", async () => {
@@ -119,13 +119,13 @@ describe("rotas públicas /consentimentos", () => {
       dataNascimento: "20/05/1990",
     });
     expect(res.status).toBe(422);
-    expect(prismaMock.assinaturaTermo.findUnique).not.toHaveBeenCalled();
+    expect(prismaMock.aceiteTermo.findUnique).not.toHaveBeenCalled();
   });
 
   it("aceitar sem comprovante da verificação de identidade: 422 sem registrar nada", async () => {
     const res = await call("POST", "/api/consentimentos/aceitar", { token: TOKEN_FORMATO_VALIDO });
     expect(res.status).toBe(422);
-    expect(prismaMock.assinaturaTermo.updateMany).not.toHaveBeenCalled();
+    expect(prismaMock.aceiteTermo.updateMany).not.toHaveBeenCalled();
   });
 });
 
@@ -133,14 +133,14 @@ describe("solicitação pela clínica (/pacientes/:id/compartilhamento)", () => 
   it("exige autenticação", async () => {
     const res = await call("POST", `/api/pacientes/${PACIENTE_ID}/compartilhamento/solicitar`);
     expect(res.status).toBe(401);
-    expect(prismaMock.assinaturaTermo.create).not.toHaveBeenCalled();
+    expect(prismaMock.aceiteTermo.create).not.toHaveBeenCalled();
   });
 
   it("solicita para paciente vinculado e não devolve o token à clínica", async () => {
     prismaMock.clinicaPaciente.findUnique.mockResolvedValue({ status: "ATIVO" } as never);
-    prismaMock.assinaturaTermo.findFirst.mockResolvedValue(null);
+    prismaMock.aceiteTermo.findFirst.mockResolvedValue(null);
     prismaMock.termo.findFirst.mockResolvedValue({ id: "termo-v1", versao: 1, conteudo: "Texto" } as never);
-    prismaMock.assinaturaTermo.create.mockResolvedValue({ id: "a1" } as never);
+    prismaMock.aceiteTermo.create.mockResolvedValue({ id: "a1" } as never);
     prismaMock.paciente.findUnique.mockResolvedValue({ email: "p@x.com" } as never);
     prismaMock.clinica.findUnique.mockResolvedValue({ nome: "Clínica" } as never);
 
@@ -148,7 +148,7 @@ describe("solicitação pela clínica (/pacientes/:id/compartilhamento)", () => 
 
     expect(res.status).toBe(201);
     expect(res.body?.data).toEqual({ situacao: "SOLICITADO", emailEnviado: true });
-    expect(prismaMock.assinaturaTermo.create.mock.calls[0][0].data).toMatchObject({
+    expect(prismaMock.aceiteTermo.create.mock.calls[0][0].data).toMatchObject({
       pacienteId: PACIENTE_ID,
       clinicaSolicitanteId: CLINICA,
       solicitadoPorUsuarioId: USER_ID,
@@ -164,13 +164,13 @@ describe("solicitação pela clínica (/pacientes/:id/compartilhamento)", () => 
       const res = await call(path.endsWith("revogar") ? "POST" : "DELETE", path, undefined, token);
       expect(res.status).toBe(404);
     }
-    expect(prismaMock.assinaturaTermo.updateMany).not.toHaveBeenCalled();
+    expect(prismaMock.aceiteTermo.updateMany).not.toHaveBeenCalled();
   });
 });
 
 describe("limite de tentativas por IP", () => {
   it("bloqueia excesso de requisições ao fluxo público (429)", async () => {
-    prismaMock.assinaturaTermo.findUnique.mockResolvedValue(null);
+    prismaMock.aceiteTermo.findUnique.mockResolvedValue(null);
     const respostas: number[] = [];
     for (let i = 0; i < 35; i++) {
       respostas.push((await call("POST", "/api/consentimentos/validar", { token: TOKEN_FORMATO_VALIDO })).status);

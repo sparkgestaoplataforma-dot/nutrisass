@@ -51,7 +51,7 @@ Procure também, em todo o `apps/web/src`, comparações literais de perfil: `gr
 **Casos reais:** SAASN-175/PR #28 — a tela oferecia à SECRETARIA perfis e botões que a API negava. PR #35 — `podeAnonimizarPaciente` comparava `perfil === 'ADMIN'` e escondia o botão do PROPRIETARIO. PR #38 — tela esconde "excluir" do próprio ADMIN, API aceita. PR #37 — `OnboardingPage` dizia "Seu Acesso (Administrador)". PR #33 — formulário validava só o CPF. PR #18 — `useSelecionarClinica` gravava tokens da clínica B antes do `getMe()`; envio do questionário antes do termo carregar.
 
 ### 3. Identidade global x dado da clínica
-**Pergunta:** uma clínica consegue alterar, zerar ou ler dado que pertence a outra (`Usuario`, `Paciente`, `AssinaturaTermo`)?
+**Pergunta:** uma clínica consegue alterar, zerar ou ler dado que pertence a outra (`Usuario`, `Paciente`, `AceiteTermo`)?
 **Como atacar:** paciente/usuário com vínculo em A e B; faça a operação em B e confira o que mudou para A. Cadastro, edição e **reativação** gravam só no vínculo (`ClinicaUsuario`/`ClinicaPaciente`); dados globais (CPF, sexo, nascimento, e-mail de identidade) só mudam pelos caminhos da regra 02 §1. A tela lê a ficha **desta** clínica, não a identidade global.
 **Casos reais:** PR #18 — editar paciente em B trocava nome/CPF e zerava sexo/nascimento para todas as clínicas; reativar usuário sobrescrevia nome, e-mail, CPF e senha globais; cadastrar CPF existente devolvia a ficha da outra clínica. PR #35 — Comparativo mostrava o nome digitado por outra clínica.
 
