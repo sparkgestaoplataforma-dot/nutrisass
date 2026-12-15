@@ -67,6 +67,8 @@ beforeEach(() => {
   vinculos.clear();
   prismaMock.$transaction.mockImplementation((async (fn: (tx: typeof prismaMock) => unknown) =>
     fn(prismaMock)) as never);
+  // Toda clínica nova nasce com a assinatura GRATUITO (SAASN-206).
+  prismaMock.plano.findUnique.mockResolvedValue({ id: "plano-gratuito" } as never);
   prismaMock.clinicaUsuario.findUnique.mockImplementation((async (args: {
     where: { clinicaId_usuarioId: { clinicaId: string; usuarioId: string } };
   }) => {

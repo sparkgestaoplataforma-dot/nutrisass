@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { prismaMock } from '@/shared/providers/__mocks__/prisma';
 import * as clinicaService from './clinica.service';
 import * as sessao from '@/modules/auth/application/sessao';
@@ -30,6 +30,7 @@ describe('Clinica Service (TDD - Clean Architecture)', () => {
     beforeEach(() => {
       prismaMock.$transaction.mockImplementation((async (fn: (tx: typeof prismaMock) => unknown) =>
         fn(prismaMock)) as never);
+      prismaMock.plano.findUnique.mockResolvedValue({ id: 'plano-gratuito' } as never);
     });
 
     it.each(['CLINICA', 'AUTONOMO'] as const)(
@@ -99,6 +100,77 @@ describe('Clinica Service (TDD - Clean Architecture)', () => {
         clinicaService.alterarModoClinica({ clinicaId, userId, sid, tipo: 'CLINICA' }),
       ).rejects.toMatchObject({ statusCode: 400 });
       expect(prismaMock.clinica.update).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('assinatura GRATUITO da clínica nova (SAASN-206)', () => {
+    const onboarding = {
+      tipo: 'CLINICA' as const,
+      clinica: { nome: 'Clínica Vida' },
+      admin: { nome: 'Dona', email: 'dona@vida.com', cpf: '529.982.247-25', senha: '123456' },
+    };
+    let transacaoDesfeita: boolean;
+
+    beforeEach(() => {
+      transacaoDesfeita = false;
+      // Uma falha dentro do callback que escapa do $transaction faz o Prisma desfazer tudo.
+      prismaMock.$transaction.mockImplementation((async (fn: (tx: typeof prismaMock) => unknown) => {
+        try {
+          return await fn(prismaMock);
+        } catch (err) {
+          transacaoDesfeita = true;
+          throw err;
+        }
+      }) as never);
+      prismaMock.usuario.findUnique.mockResolvedValue(null);
+      prismaMock.usuario.create.mockResolvedValue({ id: userId } as never);
+      prismaMock.clinica.create.mockResolvedValue({ id: clinicaId, tipo: 'CLINICA' } as never);
+    });
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it('deve criar a assinatura GRATUITO no onboarding', async () => {
+      prismaMock.plano.findUnique.mockResolvedValue({ id: 'plano-gratuito' } as never);
+      prismaMock.assinaturaClinica.create.mockResolvedValue({ id: 'assinatura-1' } as never);
+      vi.spyOn(sessao, 'emitirSessao').mockResolvedValue({ accessToken: 'a', refreshToken: 'r' });
+
+      await clinicaService.realizarOnboardingClinica(onboarding);
+
+      expect(prismaMock.$transaction).toHaveBeenCalledOnce();
+      expect(prismaMock.assinaturaClinica.create).toHaveBeenCalledWith({
+        data: { clinicaId, planoId: 'plano-gratuito', status: 'GRATUITO', precoContratadoCentavos: 0 },
+      });
+      expect(transacaoDesfeita).toBe(false);
+    });
+
+    it('deve desfazer clínica e vínculo se a criação da assinatura falhar (transação única)', async () => {
+      prismaMock.plano.findUnique.mockResolvedValue({ id: 'plano-gratuito' } as never);
+      prismaMock.assinaturaClinica.create.mockRejectedValue(new Error('falha ao gravar a assinatura'));
+      const emitir = vi.spyOn(sessao, 'emitirSessao');
+
+      await expect(clinicaService.realizarOnboardingClinica(onboarding)).rejects.toThrow(
+        'falha ao gravar a assinatura',
+      );
+
+      // Clínica, vínculo PROPRIETARIO e assinatura estão no mesmo $transaction, que foi desfeito.
+      expect(prismaMock.$transaction).toHaveBeenCalledOnce();
+      expect(prismaMock.clinica.create).toHaveBeenCalledOnce();
+      expect(transacaoDesfeita).toBe(true);
+      expect(emitir).not.toHaveBeenCalled();
+    });
+
+    it('deve desfazer a clínica e não abrir sessão quando o plano GRATUITO não existir', async () => {
+      prismaMock.plano.findUnique.mockResolvedValue(null);
+      const emitir = vi.spyOn(sessao, 'emitirSessao');
+
+      await expect(clinicaService.realizarOnboardingClinica(onboarding)).rejects.toThrow(
+        /plano GRATUITO não encontrado/i,
+      );
+      expect(transacaoDesfeita).toBe(true);
+      expect(prismaMock.assinaturaClinica.create).not.toHaveBeenCalled();
+      expect(emitir).not.toHaveBeenCalled();
     });
   });
 

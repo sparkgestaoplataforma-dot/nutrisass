@@ -12,6 +12,7 @@ import {
 import { emitirSessao } from '@/modules/auth/application/sessao';
 import { garantirCpfDisponivelParaUsuario } from '@/modules/usuarios/infra/usuarios.service';
 import { travarClinica } from '@/modules/vinculos/infra/vinculos.service';
+import { criarAssinaturaPadrao } from '@/modules/assinaturas/infra/assinaturas.service';
 
 type TipoClinica = 'CLINICA' | 'AUTONOMO';
 type DadosNovaClinica = OnboardingInput['clinica'];
@@ -23,16 +24,17 @@ async function garantirCnpjDisponivel(cnpj?: string) {
 }
 
 /**
- * Cria a clínica com o vínculo ATIVO do responsável e o convênio padrão "Particular".
+ * Cria a clínica com o vínculo ATIVO do responsável, o convênio padrão "Particular" e
+ * a assinatura GRATUITO, tudo na transação de quem chama (SAASN-206).
  * Quem cria a clínica é sempre o PROPRIETARIO, nos dois modos (SAASN-200).
  */
-function criarClinicaComResponsavel(
+async function criarClinicaComResponsavel(
   tx: Prisma.TransactionClient,
   usuarioId: string,
   tipo: TipoClinica,
   clinica: DadosNovaClinica,
 ) {
-  return tx.clinica.create({
+  const criada = await tx.clinica.create({
     data: {
       nome: clinica.nome,
       cnpj: clinica.cnpj || null,
@@ -46,6 +48,8 @@ function criarClinicaComResponsavel(
       convenios: { create: { nome: 'Particular' } },
     },
   });
+  await criarAssinaturaPadrao(tx, criada.id);
+  return criada;
 }
 
 function conflitoDeCadastro(err: unknown): never {
