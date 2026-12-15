@@ -8,6 +8,7 @@ import { app } from "@/app";
 import { env } from "@/config/env";
 import * as limiters from "@/shared/middlewares/rateLimiter";
 import { prismaMock } from "@/shared/providers/__mocks__/prisma";
+import { Prisma } from "../../prisma/generated/client";
 import { MATRIZ_ROTAS, PERFIS, type ChaveRota, type DeclaracaoRota, type Perfil } from "./matriz-rotas";
 
 /**
@@ -17,8 +18,9 @@ import { MATRIZ_ROTAS, PERFIS, type ChaveRota, type DeclaracaoRota, type Perfil 
  * O teste sobe o `app` real (todos os routers, na ordem de montagem) e troca o
  * controller de cada rota por uma sentinela que só responde qual rota foi alcançada.
  * Assim ele exercita apenas as travas da rota (autenticação, `roleGuard`,
- * `clinicalGuard`, validação): se a sentinela não roda, nenhum controller nem service
- * tocou o banco (só o `authMiddleware` lê o vínculo do usuário).
+ * `clinicalGuard`, validação). Para perfil negado, ele também confere que nada além da
+ * leitura do vínculo pelo `authMiddleware` tocou o banco (um middleware que grave antes
+ * do guard é pego aqui).
  */
 
 // Sessões simuladas no Redis: o authMiddleware só aceita tokens do contexto vigente.
@@ -69,6 +71,13 @@ function juntarCaminho(prefixo: string, caminho: string): string {
   return prefixo + (caminho === "/" ? "" : caminho) || "/";
 }
 
+/** `router.param(...)` roda antes da rota e não aparece na pilha: o teste não o enxergaria. */
+function garantirSemParam(router: any, prefixo: string) {
+  if (Object.keys(router?.params ?? {}).length > 0) {
+    throw new Error(`router.param() não é suportado pelo teste da matriz (router em "${prefixo || "/"}")`);
+  }
+}
+
 function coletarRotas(pilha: any[], prefixo: string, herdados: Middleware[], saida: RotaRegistrada[]) {
   const anteriores = [...herdados];
   for (const camada of pilha) {
@@ -87,7 +96,9 @@ function coletarRotas(pilha: any[], prefixo: string, herdados: Middleware[], sai
         });
       }
     } else if (Array.isArray(camada.handle?.stack)) {
-      coletarRotas(camada.handle.stack, juntarCaminho(prefixo, caminhoDeMontagem(camada)), anteriores, saida);
+      const caminhoRouter = juntarCaminho(prefixo, caminhoDeMontagem(camada));
+      garantirSemParam(camada.handle, caminhoRouter);
+      coletarRotas(camada.handle.stack, caminhoRouter, anteriores, saida);
     } else {
       // Middleware de router/app (`router.use(fn)`): vale para as rotas registradas depois dele.
       if (!camada.regexp?.fast_slash) {
@@ -114,6 +125,7 @@ function mesmoMiddleware(registrado: Middleware, original: Middleware): boolean 
 }
 
 const rotasRegistradas: RotaRegistrada[] = [];
+garantirSemParam((app as any)._router, "");
 coletarRotas((app as any)._router.stack, "", [], rotasRegistradas);
 
 const chavesRegistradas = rotasRegistradas.map((r) => r.chave);
@@ -199,6 +211,33 @@ async function chamar(chave: ChaveRota, token?: string, corpo?: unknown) {
   return { status: resposta.status, body: json };
 }
 
+const OPERACOES_MODELO = [
+  "findUnique", "findUniqueOrThrow", "findFirst", "findFirstOrThrow", "findMany",
+  "create", "createMany", "createManyAndReturn", "update", "updateMany", "updateManyAndReturn",
+  "upsert", "delete", "deleteMany", "count", "aggregate", "groupBy",
+] as const;
+const OPERACOES_CLIENTE = ["$transaction", "$queryRaw", "$queryRawUnsafe", "$executeRaw", "$executeRawUnsafe"] as const;
+
+/**
+ * Chamadas ao Prisma (mockado) desde o último reset, exceto a leitura do vínculo
+ * `clinicaUsuario.findUnique` que o `authMiddleware` faz em toda rota da clínica.
+ */
+function chamadasAoBanco(): string[] {
+  const db = prismaMock as any;
+  const chamadas: string[] = [];
+  for (const modelo of Object.values(Prisma.ModelName)) {
+    const delegate = modelo.charAt(0).toLowerCase() + modelo.slice(1);
+    for (const operacao of OPERACOES_MODELO) {
+      if (delegate === "clinicaUsuario" && operacao === "findUnique") continue;
+      if (db[delegate][operacao].mock.calls.length > 0) chamadas.push(`${delegate}.${operacao}`);
+    }
+  }
+  for (const operacao of OPERACOES_CLIENTE) {
+    if (db[operacao].mock.calls.length > 0) chamadas.push(operacao);
+  }
+  return chamadas;
+}
+
 /**
  * Passou por todas as travas de acesso: chegou ao handler desta rota (sentinela) ou
  * parou só na validação Zod do corpo (`422`), que não é decisão de acesso.
@@ -240,6 +279,13 @@ describe("matriz de autorização de rotas (SAASN-212)", () => {
   });
 
   describe("rotas públicas", () => {
+    it("rota infra fica fora de /api (rota de /api sem token é pública e exige limiter)", () => {
+      const infraEmApi = declaracoes
+        .filter(([chave, declaracao]) => declaracao.acesso === "infra" && /^[A-Z]+ \/api(\/|$)/.test(chave))
+        .map(([chave]) => chave);
+      expect(infraEmApi).toEqual([]);
+    });
+
     it.each(casosPublicos.filter(([, d]) => d.acesso === "publica"))(
       "%s tem o limiter declarado de rateLimiter.ts",
       (chave, declaracao) => {
@@ -287,6 +333,7 @@ describe("matriz de autorização de rotas (SAASN-212)", () => {
       } else {
         expect(resposta.status, `${chave} como ${perfil}: ${JSON.stringify(resposta.body)}`).toBe(403);
         expect(resposta.body?.rotaAlcancada).toBeUndefined();
+        expect(chamadasAoBanco(), `${chave} como ${perfil} tocou o banco antes de negar`).toEqual([]);
       }
     });
   });

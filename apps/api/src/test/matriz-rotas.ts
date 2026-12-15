@@ -13,7 +13,8 @@ import type * as limiters from "@/shared/middlewares/rateLimiter";
  * - `clinica`: exige clínica selecionada (`authMiddleware`); `permitidos` são os perfis
  *   que passam pelos guards em `TipoClinica.CLINICA`. Os demais recebem `403`.
  *   Fonte da decisão: tabela da regra 02, §3 (`.agents/rules/02-regras-negocio-seguranca.md`).
- * - `infra`: fora de `/api`, sem dado nenhum (ex.: probe de saúde).
+ * - `infra`: fora de `/api`, sem dado nenhum (ex.: probe de saúde). O spec falha se uma
+ *   rota `infra` estiver em `/api`: lá, rota sem token é `publica` e exige limiter.
  *
  * Esta matriz só cobre as travas da ROTA (autenticação, `roleGuard`, `clinicalGuard`).
  * Restrições por alvo (ex.: ADMIN não edita outro ADMIN) e o isolamento por `clinicaId`
