@@ -11,6 +11,15 @@ import { ehPerfilAdministrador, perfisGeridosPor, type Perfil } from '@nutricao/
  * - A linha do proprietário é intocável: só o próprio dono edita os dados pessoais.
  */
 
+/**
+ * A aba Usuários só aparece para quem gerencia algum perfil (PROPRIETARIO, ADMIN e
+ * SECRETARIA). A NUTRICIONISTA não gerencia ninguém e a API responde 403 em
+ * `GET /usuarios` para ela (SAASN-215).
+ */
+export function podeGerenciarUsuarios(perfilAtor: Perfil | undefined): boolean {
+  return perfisGeridosPor(perfilAtor).length > 0;
+}
+
 /** Perfis que o usuário logado pode atribuir ao criar ou editar alguém (nunca PROPRIETARIO). */
 export function perfisConcedidosPor(perfilAtor: Perfil | undefined): Perfil[] {
   return [...perfisGeridosPor(perfilAtor)];

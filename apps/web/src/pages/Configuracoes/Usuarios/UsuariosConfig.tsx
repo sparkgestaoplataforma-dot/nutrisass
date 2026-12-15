@@ -15,6 +15,8 @@ import { mensagemErroApi } from '@/services/api';
 import type { CreateUsuarioInput, UpdateUsuarioInput } from '@nutricao/shared';
 import { useAuthStore } from '@/stores/authStore';
 import { perfisConcedidosPor, podeEditarUsuario, podeExcluirUsuario, podeTrocarPerfil } from './permissoesUsuarios';
+import { estadoListagemUsuarios } from './listagemUsuarios';
+import { LoadingError } from '@/components/Loading/LoadingError';
 import {
   resolverFormularioUsuario,
   valoresEdicaoUsuario,
@@ -39,9 +41,20 @@ export function UsuariosConfig() {
   const usuarioLogadoId = useAuthStore((s) => s.user?.userId);
   const perfisPermitidos = perfisConcedidosPor(perfilLogado);
 
-  const { data: usuarios = [] } = useQuery({
+  const {
+    data: usuarios = [],
+    isLoading: carregandoUsuarios,
+    isError: erroUsuarios,
+    error: erroListagem,
+    refetch: recarregarUsuarios,
+  } = useQuery({
     queryKey: ['usuarios-config'],
     queryFn: () => listarUsuarios(),
+  });
+  const estadoListagem = estadoListagemUsuarios({
+    carregando: carregandoUsuarios,
+    erro: erroUsuarios,
+    total: usuarios.length,
   });
 
   // O perfil só é exibido e enviado quando o ator pode trocá-lo (SAASN-200 e SAASN-201):
@@ -182,7 +195,14 @@ export function UsuariosConfig() {
       )}
 
       <div className={styles.container}>
-        {usuarios.length === 0 ? (
+        {estadoListagem === 'carregando' ? (
+          <div className={styles.empty}>Carregando usuários...</div>
+        ) : estadoListagem === 'erro' ? (
+          <LoadingError
+            message={mensagemErroApi(erroListagem, 'Não foi possível carregar os usuários.')}
+            onRetry={() => recarregarUsuarios()}
+          />
+        ) : estadoListagem === 'vazia' ? (
           <div className={styles.empty}>Nenhum usuário cadastrado.</div>
         ) : (
           <table className={styles.table}>

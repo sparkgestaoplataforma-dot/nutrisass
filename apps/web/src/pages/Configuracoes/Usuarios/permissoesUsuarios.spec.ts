@@ -2,6 +2,7 @@ import {
   perfisConcedidosPor,
   podeEditarUsuario,
   podeExcluirUsuario,
+  podeGerenciarUsuarios,
   podeTrocarPerfil,
 } from './permissoesUsuarios';
 
@@ -69,5 +70,18 @@ describe('proprietário da clínica (SAASN-200)', () => {
     expect(podeEditarUsuario('PROPRIETARIO', 'PROPRIETARIO')).toBe(false);
     expect(podeEditarUsuario('ADMIN', 'PROPRIETARIO')).toBe(false);
     expect(podeEditarUsuario('SECRETARIA', 'PROPRIETARIO')).toBe(false);
+  });
+});
+
+describe('aba Usuários das configurações (SAASN-215)', () => {
+  it('aparece para quem gerencia algum perfil: PROPRIETARIO, ADMIN e SECRETARIA', () => {
+    expect(podeGerenciarUsuarios('PROPRIETARIO')).toBe(true);
+    expect(podeGerenciarUsuarios('ADMIN')).toBe(true);
+    expect(podeGerenciarUsuarios('SECRETARIA')).toBe(true);
+  });
+
+  it('não aparece para NUTRICIONISTA nem sem perfil (a API responde 403 em GET /usuarios)', () => {
+    expect(podeGerenciarUsuarios('NUTRICIONISTA')).toBe(false);
+    expect(podeGerenciarUsuarios(undefined)).toBe(false);
   });
 });
