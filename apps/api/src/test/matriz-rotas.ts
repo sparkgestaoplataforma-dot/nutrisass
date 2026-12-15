@@ -130,7 +130,7 @@ export const MATRIZ_ROTAS: Record<ChaveRota, DeclaracaoRota> = {
   "PUT /api/exames/base/:id": CLINICOS,
   // Mais restrita que a linha "Catálogos clínicos" da regra 02, §3 (que libera o
   // NUTRICIONISTA): o código usa roleGuard('ADMIN'). A matriz registra o comportamento
-  // atual; a decisão sobre a divergência fica no card próprio.
+  // atual; a decisão sobre a divergência fica na SAASN-216.
   "DELETE /api/exames/base/:id": GESTAO,
   "GET /api/exames/paciente/:pacienteId": CLINICOS,
   "POST /api/exames/paciente/:pacienteId": CLINICOS,
@@ -146,7 +146,7 @@ export const MATRIZ_ROTAS: Record<ChaveRota, DeclaracaoRota> = {
   "GET /api/usuarios/nutricionistas/clinicaId/:clinicaId": TODOS,
   "GET /api/usuarios": GESTAO_USUARIOS,
   // O validate(...) vem antes do roleGuard: sem corpo válido, o perfil negado
-  // receberia 422 e o guard não seria exercitado.
+  // receberia 422 e o guard não seria exercitado (inversão na SAASN-217).
   "POST /api/usuarios": {
     ...GESTAO_USUARIOS,
     corpo: {
