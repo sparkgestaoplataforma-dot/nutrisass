@@ -91,6 +91,8 @@ const novoUsuario = {
   crn: " CRN-3 1 ",
 };
 const CPF_NORMALIZADO = "52998224725";
+/** Nome, e-mail e CRN atuais do alvo da edição (o formulário reenvia os três sempre). */
+const IDENTIDADE_ATUAL = { nome: "Ana", email: "ana@nutri.com", crn: null };
 
 /** Simula `usuario.findUnique` respondendo de acordo com a chave buscada (e-mail ou CPF). */
 function usuariosExistentes(porChave: { email?: { id: string }; cpf?: { id: string } }) {
@@ -375,19 +377,22 @@ describe("usuarios.service (contrato atual sobre vínculos ClinicaUsuario)", () 
       prismaMock.clinicaUsuario.findUnique.mockResolvedValue({ perfil: "NUTRICIONISTA", status: "ATIVO" } as never);
       prismaMock.clinicaUsuario.count.mockResolvedValue(0);
       prismaMock.clinicaUsuario.update.mockResolvedValue(vinculo("SECRETARIA"));
+      // Identidade atual do alvo, relida dentro da transação (SAASN-213).
+      prismaMock.usuario.findUnique.mockResolvedValue(IDENTIDADE_ATUAL as never);
     });
 
     it("mantém o contrato atual: nome/e-mail/CRN/senha na identidade e perfil no vínculo", async () => {
+      prismaMock.usuario.findUnique.mockResolvedValue({ ...IDENTIDADE_ATUAL, crn: "CRN-3" } as never);
       await editarUsuario(
         USUARIO,
         CLINICA,
-        { nome: "Ana Paula", email: "ana@nutri.com", senha: "nova-senha", perfil: "SECRETARIA", crn: "  " },
+        { nome: "Ana Paula", email: "ana.paula@nutri.com", senha: "nova-senha", perfil: "SECRETARIA", crn: "  " },
         ADMIN,
       );
 
       expect(prismaMock.usuario.update).toHaveBeenCalledWith({
         where: { id: USUARIO },
-        data: { nome: "Ana Paula", email: "ana@nutri.com", crn: null, senha: "hashed_password" },
+        data: { nome: "Ana Paula", email: "ana.paula@nutri.com", crn: null, senha: "hashed_password" },
       });
       expect(prismaMock.clinicaUsuario.update).toHaveBeenCalledWith(
         expect.objectContaining({ where: chave, data: { perfil: "SECRETARIA" } }),
@@ -395,8 +400,8 @@ describe("usuarios.service (contrato atual sobre vínculos ClinicaUsuario)", () 
     });
 
     it("senha vazia (formulário de edição) não altera a senha", async () => {
-      await editarUsuario(USUARIO, CLINICA, { nome: "Ana", senha: "" }, ADMIN);
-      expect(prismaMock.usuario.update).toHaveBeenCalledWith({ where: { id: USUARIO }, data: { nome: "Ana" } });
+      await editarUsuario(USUARIO, CLINICA, { nome: "Ana Clara", senha: "" }, ADMIN);
+      expect(prismaMock.usuario.update).toHaveBeenCalledWith({ where: { id: USUARIO }, data: { nome: "Ana Clara" } });
     });
 
     it("404 quando o usuário não tem vínculo ATIVO com a clínica", async () => {
@@ -578,6 +583,116 @@ describe("usuarios.service (contrato atual sobre vínculos ClinicaUsuario)", () 
         editarUsuario(USUARIO, CLINICA, { perfil: "PROPRIETARIO" as never }, PROPRIETARIO),
       ).rejects.toMatchObject({ statusCode: 403 });
       expect(prismaMock.clinicaUsuario.update).not.toHaveBeenCalled();
+    });
+
+    /**
+     * A trava da identidade compartilhada protege nome, e-mail, CRN e senha de quem também
+     * pertence a outra clínica. Ela vale só para alteração real feita por outra pessoa: o
+     * formulário reenvia os dados atuais e a própria linha é do próprio usuário (SAASN-213).
+     */
+    describe("identidade compartilhada com outra clínica (SAASN-213)", () => {
+      /** Payload do formulário de edição: nome, e-mail e CRN sempre presentes, senha vazia. */
+      const formularioSemMudanca = { nome: "Ana", email: "ana@nutri.com", crn: "", senha: "" };
+
+      beforeEach(() => {
+        prismaMock.clinicaUsuario.count.mockResolvedValue(1);
+      });
+
+      it("deve permitir ao ADMIN salvar a própria linha com identidade compartilhada", async () => {
+        prismaMock.clinicaUsuario.findUnique.mockResolvedValue({ perfil: "ADMIN", status: "ATIVO" } as never);
+        prismaMock.clinicaUsuario.update.mockResolvedValue(vinculo("ADMIN", ADMIN.usuarioId));
+
+        await editarUsuario(ADMIN.usuarioId, CLINICA, { ...formularioSemMudanca, perfil: "ADMIN" }, ADMIN);
+        expect(prismaMock.usuario.update).not.toHaveBeenCalled();
+
+        await editarUsuario(
+          ADMIN.usuarioId,
+          CLINICA,
+          { ...formularioSemMudanca, nome: "Gestor", senha: "nova-senha", perfil: "ADMIN" },
+          ADMIN,
+        );
+        expect(prismaMock.usuario.update).toHaveBeenCalledWith({
+          where: { id: ADMIN.usuarioId },
+          data: { nome: "Gestor", senha: "hashed_password" },
+        });
+      });
+
+      it.each([
+        ["PROPRIETARIO", PROPRIETARIO, {}],
+        ["SECRETARIA", SECRETARIA, { perfil: "SECRETARIA" as const }],
+      ])(
+        "deve permitir ao %s salvar a própria linha com identidade compartilhada",
+        async (perfil, ator, perfilDoFormulario) => {
+          prismaMock.clinicaUsuario.findUnique.mockResolvedValue({ perfil, status: "ATIVO" } as never);
+          prismaMock.clinicaUsuario.update.mockResolvedValue(vinculo(perfil, ator.usuarioId));
+
+          await editarUsuario(
+            ator.usuarioId,
+            CLINICA,
+            { ...formularioSemMudanca, email: "nova@nutri.com", ...perfilDoFormulario },
+            ator,
+          );
+
+          expect(prismaMock.usuario.update).toHaveBeenCalledWith({
+            where: { id: ator.usuarioId },
+            data: { email: "nova@nutri.com" },
+          });
+        },
+      );
+
+      it("deve permitir ao PROPRIETARIO trocar só o perfil de um NUTRICIONISTA com identidade compartilhada", async () => {
+        prismaMock.usuario.findUnique.mockResolvedValue({ ...IDENTIDADE_ATUAL, crn: "CRN-3 1" } as never);
+
+        await editarUsuario(
+          USUARIO,
+          CLINICA,
+          { ...formularioSemMudanca, crn: " CRN-3 1 ", perfil: "ADMIN" },
+          PROPRIETARIO,
+        );
+
+        expect(prismaMock.usuario.update).not.toHaveBeenCalled();
+        expect(prismaMock.clinicaUsuario.update).toHaveBeenCalledWith(
+          expect.objectContaining({ where: chave, data: { perfil: "ADMIN" } }),
+        );
+      });
+
+      it.each([{ nome: "Outra Ana" }, { email: "outra@nutri.com" }, { crn: "CRN-9" }, { senha: "tomada" }])(
+        "deve retornar 403 quando alterar nome, e-mail, CRN ou senha de outro usuário com identidade compartilhada: %o",
+        async (alteracao) => {
+          await expect(
+            editarUsuario(USUARIO, CLINICA, { ...formularioSemMudanca, ...alteracao, perfil: "SECRETARIA" }, PROPRIETARIO),
+          ).rejects.toThrow(
+            new AppError(
+              "Os dados pessoais deste usuário são compartilhados com outra clínica e só podem ser alterados por ele mesmo.",
+              403,
+            ),
+          );
+          expect(prismaMock.usuario.update).not.toHaveBeenCalled();
+          expect(prismaMock.clinicaUsuario.update).not.toHaveBeenCalled();
+        },
+      );
+
+      it("deve continuar retornando 403 quando ADMIN tentar trocar o próprio perfil", async () => {
+        prismaMock.clinicaUsuario.findUnique.mockResolvedValue({ perfil: "ADMIN", status: "ATIVO" } as never);
+
+        await expect(
+          editarUsuario(ADMIN.usuarioId, CLINICA, { ...formularioSemMudanca, perfil: "NUTRICIONISTA" }, ADMIN),
+        ).rejects.toThrow(new AppError("Sem permissão para conceder ou alterar este perfil", 403));
+        expect(prismaMock.usuario.update).not.toHaveBeenCalled();
+        expect(prismaMock.clinicaUsuario.update).not.toHaveBeenCalled();
+      });
+
+      it("deve ler a identidade atual com a clínica bloqueada", async () => {
+        await editarUsuario(USUARIO, CLINICA, { ...formularioSemMudanca, perfil: "SECRETARIA" }, ADMIN);
+
+        expect(prismaMock.usuario.findUnique).toHaveBeenCalledWith({
+          where: { id: USUARIO },
+          select: { nome: true, email: true, crn: true },
+        });
+        expect(prismaMock.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
+          prismaMock.usuario.findUnique.mock.invocationCallOrder[0],
+        );
+      });
     });
 
     it("SECRETARIA edita os próprios dados reenviando o mesmo perfil (formulário atual)", async () => {
