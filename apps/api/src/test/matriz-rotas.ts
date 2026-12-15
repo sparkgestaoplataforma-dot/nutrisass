@@ -1,0 +1,217 @@
+import type * as limiters from "@/shared/middlewares/rateLimiter";
+
+/**
+ * Matriz de autorização de TODAS as rotas da API (SAASN-212).
+ *
+ * `route-authorization-matrix.spec.ts` percorre as rotas registradas no `app` e falha
+ * se alguma não estiver declarada aqui (ou se uma declaração não existir mais no app).
+ * Para cada rota, o teste confere por HTTP a decisão de acesso declarada.
+ *
+ * Toda rota nova precisa entrar nesta matriz, no mesmo PR, com uma decisão explícita:
+ * - `publica`: sem token. Obrigatório um limiter próprio de `rateLimiter.ts` (regra 02, §4.4).
+ * - `sessao`: só exige sessão autenticada (`authSessaoMiddleware`), com ou sem clínica.
+ * - `clinica`: exige clínica selecionada (`authMiddleware`); `permitidos` são os perfis
+ *   que passam pelos guards em `TipoClinica.CLINICA`. Os demais recebem `403`.
+ *   Fonte da decisão: tabela da regra 02, §3 (`.agents/rules/02-regras-negocio-seguranca.md`).
+ * - `infra`: fora de `/api`, sem dado nenhum (ex.: probe de saúde).
+ *
+ * Esta matriz só cobre as travas da ROTA (autenticação, `roleGuard`, `clinicalGuard`).
+ * Restrições por alvo (ex.: ADMIN não edita outro ADMIN) e o isolamento por `clinicaId`
+ * continuam testados nos specs dos services e em `clinical-authorization.spec.ts`.
+ */
+
+export type Perfil = "PROPRIETARIO" | "ADMIN" | "NUTRICIONISTA" | "SECRETARIA";
+export const PERFIS: readonly Perfil[] = ["PROPRIETARIO", "ADMIN", "NUTRICIONISTA", "SECRETARIA"];
+
+export type NomeLimiter = keyof typeof limiters;
+
+/** Chave da rota: método HTTP + caminho completo como registrado no Express. */
+export type ChaveRota = `${"GET" | "POST" | "PUT" | "PATCH" | "DELETE"} /${string}`;
+
+export type DeclaracaoRota =
+  | { acesso: "infra"; motivo: string }
+  | { acesso: "publica"; limiter: NomeLimiter }
+  | { acesso: "sessao" }
+  | {
+      acesso: "clinica";
+      permitidos: readonly Perfil[];
+      /**
+       * Corpo válido, para a validação Zod não responder antes dos guards. Só é
+       * necessário quando o `validate(...)` vem antes do `roleGuard` na rota.
+       */
+      corpo?: unknown;
+    };
+
+// Grupos de perfis da tabela da regra 02, §3 (o PROPRIETARIO pode tudo).
+const TODOS = { acesso: "clinica", permitidos: PERFIS } as const;
+/** Dados clínicos e catálogos clínicos (`clinicalGuard` / `roleGuard('ADMIN', 'NUTRICIONISTA')`). */
+const CLINICOS = { acesso: "clinica", permitidos: ["PROPRIETARIO", "ADMIN", "NUTRICIONISTA"] } as const;
+/** Gestão: excluir/anonimizar paciente, convênios (escrita) (`roleGuard('ADMIN')`). */
+const GESTAO = { acesso: "clinica", permitidos: ["PROPRIETARIO", "ADMIN"] } as const;
+/** Gestão de usuários: listar, criar e editar (`roleGuard('ADMIN', 'SECRETARIA')`). */
+const GESTAO_USUARIOS = { acesso: "clinica", permitidos: ["PROPRIETARIO", "ADMIN", "SECRETARIA"] } as const;
+/** Dados e modo da clínica, transferência de propriedade (`roleGuard('PROPRIETARIO')`). */
+const SO_PROPRIETARIO = { acesso: "clinica", permitidos: ["PROPRIETARIO"] } as const;
+const SESSAO = { acesso: "sessao" } as const;
+
+function publica(limiter: NomeLimiter): DeclaracaoRota {
+  return { acesso: "publica", limiter };
+}
+
+export const MATRIZ_ROTAS: Record<ChaveRota, DeclaracaoRota> = {
+  // ----- Infra -----
+  "GET /health": { acesso: "infra", motivo: "Probe de saúde do deploy: sem dados, sem autenticação." },
+
+  // ----- Auth -----
+  "POST /api/auth/login": publica("loginRateLimiter"),
+  "POST /api/auth/refresh": publica("refreshRateLimiter"),
+  "POST /api/auth/logout": SESSAO,
+  "GET /api/auth/clinicas": SESSAO,
+  "POST /api/auth/selecionar-clinica": SESSAO,
+  "POST /api/auth/sair-clinica": SESSAO,
+  "GET /api/auth/me": TODOS,
+
+  // ----- Clínica -----
+  "POST /api/clinica/onboarding": publica("onboardingRateLimiter"),
+  "GET /api/clinica": TODOS,
+  "PUT /api/clinica": SO_PROPRIETARIO,
+  "PUT /api/clinica/tipo": SO_PROPRIETARIO,
+  "POST /api/clinica/proprietario": SO_PROPRIETARIO,
+
+  // ----- Dashboard e relatórios (sem relações clínicas para a SECRETARIA) -----
+  "GET /api/dashboard": TODOS,
+  "GET /api/relatorios": TODOS,
+
+  // ----- Agenda -----
+  "GET /api/agendamentos": TODOS,
+  "GET /api/agendamentos/:id/guia-tiss": TODOS,
+  "POST /api/agendamentos": TODOS,
+  "PUT /api/agendamentos/:id": TODOS,
+  "PATCH /api/agendamentos/:id/status": TODOS,
+  "DELETE /api/agendamentos/:id": TODOS,
+
+  // ----- Pacientes -----
+  "POST /api/pacientes/:id/questionarios/:questionarioId/avaliacoes": publica("publicRateLimiter"),
+  "GET /api/pacientes/:id/questionarios/:questionarioId/nome": publica("publicRateLimiter"),
+  "GET /api/pacientes": TODOS,
+  "GET /api/pacientes/inativos": GESTAO,
+  "POST /api/pacientes/verificar-cpf": TODOS,
+  "POST /api/pacientes/vincular": TODOS,
+  "GET /api/pacientes/:id/avaliacoes": CLINICOS,
+  "GET /api/pacientes/:id": TODOS,
+  "POST /api/pacientes": TODOS,
+  "PUT /api/pacientes/:id": TODOS,
+  "PATCH /api/pacientes/:id/identidade": TODOS,
+  "GET /api/pacientes/:id/compartilhamento": TODOS,
+  "POST /api/pacientes/:id/compartilhamento/solicitar": TODOS,
+  "DELETE /api/pacientes/:id": GESTAO,
+  "GET /api/pacientes/:id/anonimizacao/previa": GESTAO,
+  "POST /api/pacientes/:id/anonimizar": GESTAO,
+
+  // ----- Convênios (SECRETARIA só lê) -----
+  "GET /api/convenios": TODOS,
+  "POST /api/convenios": GESTAO,
+  "PUT /api/convenios/:id": GESTAO,
+  "DELETE /api/convenios/:id": GESTAO,
+
+  // ----- Prontuário (clinicalGuard) -----
+  "GET /api/prontuario/:pacienteId/evolucoes": CLINICOS,
+  "POST /api/prontuario/:pacienteId/evolucoes": CLINICOS,
+  "PUT /api/prontuario/evolucoes/:id": CLINICOS,
+  "DELETE /api/prontuario/evolucoes/:id": CLINICOS,
+  "GET /api/prontuario/:pacienteId/medidas": CLINICOS,
+  "POST /api/prontuario/:pacienteId/medidas": CLINICOS,
+  "PUT /api/prontuario/medidas/:id": CLINICOS,
+  "DELETE /api/prontuario/medidas/:id": CLINICOS,
+
+  // ----- Exames -----
+  "GET /api/exames/base": TODOS,
+  "POST /api/exames/base": CLINICOS,
+  "PUT /api/exames/base/:id": CLINICOS,
+  // Mais restrita que a linha "Catálogos clínicos" da regra 02, §3 (que libera o
+  // NUTRICIONISTA): o código usa roleGuard('ADMIN'). A matriz registra o comportamento
+  // atual; a decisão sobre a divergência fica no card próprio.
+  "DELETE /api/exames/base/:id": GESTAO,
+  "GET /api/exames/paciente/:pacienteId": CLINICOS,
+  "POST /api/exames/paciente/:pacienteId": CLINICOS,
+  "POST /api/exames/paciente/:pacienteId/externo": CLINICOS,
+  "DELETE /api/exames/:id": CLINICOS,
+  "POST /api/exames/resultado": CLINICOS,
+
+  // ----- Usuários -----
+  "POST /api/usuarios/esqueci-senha": publica("publicRateLimiter"),
+  "POST /api/usuarios/redefinir-senha": publica("publicRateLimiter"),
+  "GET /api/usuarios/meu-perfil": TODOS,
+  "PUT /api/usuarios/meu-perfil": TODOS,
+  "GET /api/usuarios/nutricionistas/clinicaId/:clinicaId": TODOS,
+  "GET /api/usuarios": GESTAO_USUARIOS,
+  // O validate(...) vem antes do roleGuard: sem corpo válido, o perfil negado
+  // receberia 422 e o guard não seria exercitado.
+  "POST /api/usuarios": {
+    ...GESTAO_USUARIOS,
+    corpo: {
+      nome: "Pessoa Teste",
+      email: "pessoa.teste@nutri.com",
+      cpf: "52998224725",
+      senha: "senha-teste",
+      perfil: "SECRETARIA",
+    },
+  },
+  "PUT /api/usuarios/:id": GESTAO_USUARIOS,
+  "DELETE /api/usuarios/:id": GESTAO,
+
+  // ----- Questionários (estrutura é catálogo clínico) -----
+  "GET /api/questionarios/:id": publica("publicRateLimiter"),
+  "GET /api/questionarios": TODOS,
+  "POST /api/questionarios": CLINICOS,
+  "POST /api/questionarios/default": CLINICOS,
+  "POST /api/questionarios/:questionarioId/modulos": CLINICOS,
+  "POST /api/questionarios/:questionarioId/regras": CLINICOS,
+  "GET /api/questionarios/:id/titulos-escolha": CLINICOS,
+  "POST /api/questionarios/:id/titulos-escolha": CLINICOS,
+  "PUT /api/questionarios/:id/titulos-escolha/:nota": CLINICOS,
+  "DELETE /api/questionarios/:id/titulos-escolha/:nota": CLINICOS,
+  "PUT /api/questionarios/:id": CLINICOS,
+  "DELETE /api/questionarios/:id": CLINICOS,
+
+  // ----- Módulos de questionário -----
+  "POST /api/modulos/:moduloId/perguntas": CLINICOS,
+  "PUT /api/modulos/:moduloId": CLINICOS,
+  "DELETE /api/modulos/:moduloId": CLINICOS,
+  "PUT /api/modulos/:moduloId/perguntas/:perguntaId": CLINICOS,
+  "DELETE /api/modulos/:moduloId/perguntas/:perguntaId": CLINICOS,
+
+  // ----- Avaliações respondidas (clinicalGuard) -----
+  "GET /api/avaliacoes/:id": CLINICOS,
+  "GET /api/avaliacoes/:id/questionario": CLINICOS,
+  "DELETE /api/avaliacoes/:id": CLINICOS,
+
+  // ----- Planos alimentares (clinicalGuard) -----
+  "GET /api/planos-alimentares": CLINICOS,
+  "GET /api/planos-alimentares/:id": CLINICOS,
+  "POST /api/planos-alimentares": CLINICOS,
+  "PUT /api/planos-alimentares/:id": CLINICOS,
+  "DELETE /api/planos-alimentares/:id": CLINICOS,
+
+  // ----- Alimentos (leitura livre; escrita é catálogo clínico) -----
+  "GET /api/alimentos": TODOS,
+  "GET /api/alimentos/:id": TODOS,
+  "POST /api/alimentos": CLINICOS,
+  "PUT /api/alimentos/:id": CLINICOS,
+  "DELETE /api/alimentos/:id": CLINICOS,
+
+  // ----- Notificações do próprio usuário -----
+  "GET /api/notificacoes/usuario": TODOS,
+  "DELETE /api/notificacoes/usuario": TODOS,
+  "PATCH /api/notificacoes/usuario/lidas": TODOS,
+  "PATCH /api/notificacoes/usuario/:id/lida": TODOS,
+  "DELETE /api/notificacoes/usuario/:id": TODOS,
+
+  // ----- Consentimento do paciente (fluxo público por token) -----
+  "POST /api/consentimentos/validar": publica("consentimentoRateLimiter"),
+  "POST /api/consentimentos/identidade": publica("consentimentoRateLimiter"),
+  "POST /api/consentimentos/aceitar": publica("consentimentoRateLimiter"),
+  "POST /api/consentimentos/recusar": publica("consentimentoRateLimiter"),
+  "POST /api/consentimentos/revogacao/validar": publica("consentimentoRateLimiter"),
+  "POST /api/consentimentos/revogar": publica("consentimentoRateLimiter"),
+};
