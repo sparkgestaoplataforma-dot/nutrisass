@@ -25,7 +25,7 @@ import { emailLinkRevogacao, emailSolicitacaoCompartilhamento } from "./consenti
 /**
  * Termo de compartilhamento do histórico clínico (consentimento do paciente).
  *
- * - A CLÍNICA solicita (`criarSolicitacaoCompartilhamento`): cria uma `AssinaturaTermo`
+ * - A CLÍNICA solicita (`criarSolicitacaoCompartilhamento`): cria um `AceiteTermo`
  *   PENDENTE e envia o link ao e-mail de IDENTIDADE do paciente (`Paciente.email`,
  *   que a clínica solicitante não controla).
  * - O PACIENTE, pelo link público, confirma CPF + data de nascimento, lê o termo e
@@ -83,7 +83,7 @@ interface Partes {
  * - Compartilhamento de dados do paciente: assinado SOMENTE pelo paciente, a pedido
  *   de uma clínica.
  */
-export function validarPartesAssinatura(tipo: TipoTermo, partes: Partes): void {
+export function validarPartesAceite(tipo: TipoTermo, partes: Partes): void {
   if (tipo === "COMPARTILHAMENTO_DE_DADOS_PACIENTE") {
     const valido =
       !!partes.pacienteId && !!partes.clinicaSolicitanteId && !partes.clinicaId && !partes.usuarioId;
@@ -130,7 +130,7 @@ export function solicitacaoUtilizavel(s: EstadoSolicitacao, agora: Date): boolea
 }
 
 /** Condição atômica (WHERE) equivalente a `solicitacaoUtilizavel`. */
-function ondeUtilizavel(id: string, tokenHash: string, agora: Date): Prisma.AssinaturaTermoWhereInput {
+function ondeUtilizavel(id: string, tokenHash: string, agora: Date): Prisma.AceiteTermoWhereInput {
   return {
     id,
     tokenHash,
@@ -144,14 +144,14 @@ function ondeUtilizavel(id: string, tokenHash: string, agora: Date): Prisma.Assi
 
 /** Marca como EXPIRADA uma solicitação pendente vencida (sem efeito nos demais estados). */
 async function marcarExpirada(id: string, agora: Date): Promise<void> {
-  await prisma.assinaturaTermo.updateMany({
+  await prisma.aceiteTermo.updateMany({
     where: { id, status: "PENDENTE", expiraEm: { lte: agora } },
     data: { status: "EXPIRADO" },
   });
 }
 
 async function registrarFalhaIdentidade(id: string): Promise<void> {
-  await prisma.assinaturaTermo.updateMany({
+  await prisma.aceiteTermo.updateMany({
     where: { id },
     data: { tentativasFalhas: { increment: 1 } },
   });
@@ -163,7 +163,7 @@ async function registrarFalhaIdentidade(id: string): Promise<void> {
 
 export type ResultadoSolicitacao =
   | { situacao: "JA_AUTORIZADO" }
-  | { situacao: "SOLICITADO"; assinaturaId: string; token: string; expiraEm: Date };
+  | { situacao: "SOLICITADO"; aceiteId: string; token: string; expiraEm: Date };
 
 /**
  * Cria a solicitação PENDENTE dentro da transação do chamador (ex.: junto com a
@@ -178,9 +178,9 @@ export async function criarSolicitacaoCompartilhamento(
   dados: { pacienteId: string; clinicaSolicitanteId: string; solicitadoPorUsuarioId: string },
 ): Promise<ResultadoSolicitacao> {
   const { pacienteId, clinicaSolicitanteId, solicitadoPorUsuarioId } = dados;
-  validarPartesAssinatura(TIPO_COMPARTILHAMENTO, { pacienteId, clinicaSolicitanteId });
+  validarPartesAceite(TIPO_COMPARTILHAMENTO, { pacienteId, clinicaSolicitanteId });
 
-  const aceiteVigente = await tx.assinaturaTermo.findFirst({
+  const aceiteVigente = await tx.aceiteTermo.findFirst({
     where: filtroAceiteCompartilhamentoVigente(pacienteId, clinicaSolicitanteId),
     select: { id: true },
   });
@@ -193,17 +193,17 @@ export async function criarSolicitacaoCompartilhamento(
   if (!termo) throw new AppError("Termo de compartilhamento indisponível", 503);
 
   const agora = new Date();
-  const pendentesDoContexto: Prisma.AssinaturaTermoWhereInput = {
+  const pendentesDoContexto: Prisma.AceiteTermoWhereInput = {
     pacienteId,
     clinicaSolicitanteId,
     status: "PENDENTE",
     termo: { tipo: TIPO_COMPARTILHAMENTO },
   };
-  await tx.assinaturaTermo.updateMany({
+  await tx.aceiteTermo.updateMany({
     where: { ...pendentesDoContexto, expiraEm: { lte: agora } },
     data: { status: "EXPIRADO" },
   });
-  await tx.assinaturaTermo.updateMany({
+  await tx.aceiteTermo.updateMany({
     where: pendentesDoContexto,
     data: { status: "REVOGADO", revogadoEm: agora },
   });
@@ -211,9 +211,9 @@ export async function criarSolicitacaoCompartilhamento(
   const { token, hash } = gerarToken();
   const expiraEm = new Date(agora.getTime() + env.CONSENTIMENTO_VALIDADE_HORAS * 60 * 60 * 1000);
 
-  let assinaturaId: string;
+  let aceiteId: string;
   try {
-    ({ id: assinaturaId } = await tx.assinaturaTermo.create({
+    ({ id: aceiteId } = await tx.aceiteTermo.create({
       data: {
         termoId: termo.id,
         pacienteId,
@@ -234,7 +234,7 @@ export async function criarSolicitacaoCompartilhamento(
     throw err;
   }
 
-  return { situacao: "SOLICITADO", assinaturaId, token, expiraEm };
+  return { situacao: "SOLICITADO", aceiteId, token, expiraEm };
 }
 
 /**
@@ -244,7 +244,7 @@ export async function criarSolicitacaoCompartilhamento(
  * idempotência garante no máximo um e-mail por solicitação, mesmo em retentativas.
  */
 export async function enviarSolicitacaoPorEmail(dados: {
-  assinaturaId: string;
+  aceiteId: string;
   pacienteId: string;
   clinicaSolicitanteId: string;
   token: string;
@@ -262,7 +262,7 @@ export async function enviarSolicitacaoPorEmail(dados: {
       clinicaNome: clinica.nome,
       link: linkConsentimento(dados.token),
       expiraEm: dados.expiraEm,
-      chaveIdempotencia: `consentimento-solicitacao/${dados.assinaturaId}`,
+      chaveIdempotencia: `consentimento-solicitacao/${dados.aceiteId}`,
     }),
   );
 }
@@ -288,7 +288,7 @@ export async function solicitarCompartilhamento(
   }
 
   const emailEnviado = await enviarSolicitacaoPorEmail({
-    assinaturaId: resultado.assinaturaId,
+    aceiteId: resultado.aceiteId,
     pacienteId,
     clinicaSolicitanteId: clinicaId,
     token: resultado.token,
@@ -304,7 +304,7 @@ export async function situacaoCompartilhamento(
 ): Promise<SituacaoCompartilhamentoHistorico> {
   await garantirPacienteVinculado(pacienteId, clinicaId, { permitirEncerrado: true });
 
-  const ultima = await prisma.assinaturaTermo.findFirst({
+  const ultima = await prisma.aceiteTermo.findFirst({
     where: { pacienteId, clinicaSolicitanteId: clinicaId, termo: { tipo: TIPO_COMPARTILHAMENTO } },
     orderBy: { criadoEm: "desc" },
     select: { status: true, expiraEm: true },
@@ -351,7 +351,7 @@ const selectSolicitacao = {
  */
 export async function validarTokenConsentimento(token: string): Promise<{ valido: true }> {
   const agora = new Date();
-  const solicitacao = await prisma.assinaturaTermo.findUnique({
+  const solicitacao = await prisma.aceiteTermo.findUnique({
     where: { tokenHash: hashToken(token) },
     select: selectSolicitacao,
   });
@@ -373,7 +373,7 @@ export async function verificarIdentidadeConsentimento(
   input: VerificarIdentidadeConsentimentoInput,
 ): Promise<TermoConsentimentoApresentado> {
   const agora = new Date();
-  const solicitacao = await prisma.assinaturaTermo.findUnique({
+  const solicitacao = await prisma.aceiteTermo.findUnique({
     where: { tokenHash: hashToken(input.token) },
     select: selectSolicitacao,
   });
@@ -405,14 +405,14 @@ export async function verificarIdentidadeConsentimento(
 }
 
 /** O comprovante precisa ser desta solicitação e estar dentro da validade. */
-function garantirComprovante(comprovante: string, assinaturaId: string): void {
+function garantirComprovante(comprovante: string, aceiteId: string): void {
   let decoded: string | jwt.JwtPayload;
   try {
     decoded = jwt.verify(comprovante, env.JWT_SECRET);
   } catch {
     throw new AppError("Verifique sua identidade novamente", 401);
   }
-  if (typeof decoded === "string" || decoded.typ !== TIPO_COMPROVANTE || decoded.sub !== assinaturaId) {
+  if (typeof decoded === "string" || decoded.typ !== TIPO_COMPROVANTE || decoded.sub !== aceiteId) {
     throw new AppError("Verifique sua identidade novamente", 401);
   }
 }
@@ -430,7 +430,7 @@ export async function decidirConsentimento(
   origem: OrigemRequisicao,
 ): Promise<DecisaoConsentimentoResponse> {
   const tokenHash = hashToken(input.token);
-  const solicitacao = await prisma.assinaturaTermo.findUnique({
+  const solicitacao = await prisma.aceiteTermo.findUnique({
     where: { tokenHash },
     select: { id: true },
   });
@@ -441,7 +441,7 @@ export async function decidirConsentimento(
   const agora = new Date();
   const revogacao = decisao === "ACEITO" ? gerarToken() : null;
 
-  const { count } = await prisma.assinaturaTermo.updateMany({
+  const { count } = await prisma.aceiteTermo.updateMany({
     where: ondeUtilizavel(solicitacao.id, tokenHash, agora),
     data: {
       status: decisao,
@@ -462,20 +462,20 @@ export async function decidirConsentimento(
   return { status: "ACEITO", linkRevogacao: link };
 }
 
-async function enviarLinkRevogacao(assinaturaId: string, link: string): Promise<void> {
-  const assinatura = await prisma.assinaturaTermo.findUnique({
-    where: { id: assinaturaId },
+async function enviarLinkRevogacao(aceiteId: string, link: string): Promise<void> {
+  const aceite = await prisma.aceiteTermo.findUnique({
+    where: { id: aceiteId },
     select: { paciente: { select: { email: true } }, clinicaSolicitante: { select: { nome: true } } },
   });
-  const email = assinatura?.paciente?.email;
+  const email = aceite?.paciente?.email;
   if (!email) return;
 
   await enviarEmail(
     emailLinkRevogacao({
       para: email,
-      clinicaNome: assinatura.clinicaSolicitante?.nome ?? "",
+      clinicaNome: aceite.clinicaSolicitante?.nome ?? "",
       link,
-      chaveIdempotencia: `consentimento-revogacao/${assinaturaId}`,
+      chaveIdempotencia: `consentimento-revogacao/${aceiteId}`,
     }),
   );
 }
@@ -499,12 +499,12 @@ function revogavel(a: { status: string; revogadoEm: Date | null; tentativasFalha
 
 /** Valida o link de revogação, informando apenas a clínica autorizada. */
 export async function validarTokenRevogacao(token: string): Promise<{ clinicaSolicitante: { nome: string } }> {
-  const assinatura = await prisma.assinaturaTermo.findUnique({
+  const aceite = await prisma.aceiteTermo.findUnique({
     where: { tokenRevogacaoHash: hashToken(token) },
     select: selectRevogacao,
   });
-  if (!assinatura || !revogavel(assinatura)) throw linkInvalido();
-  return { clinicaSolicitante: { nome: assinatura.clinicaSolicitante?.nome ?? "" } };
+  if (!aceite || !revogavel(aceite)) throw linkInvalido();
+  return { clinicaSolicitante: { nome: aceite.clinicaSolicitante?.nome ?? "" } };
 }
 
 /**
@@ -516,20 +516,20 @@ export async function validarTokenRevogacao(token: string): Promise<{ clinicaSol
  */
 export async function revogarConsentimento(input: RevogarConsentimentoInput): Promise<{ status: "REVOGADO" }> {
   const tokenRevogacaoHash = hashToken(input.token);
-  const assinatura = await prisma.assinaturaTermo.findUnique({
+  const aceite = await prisma.aceiteTermo.findUnique({
     where: { tokenRevogacaoHash },
     select: selectRevogacao,
   });
-  if (!assinatura || !revogavel(assinatura) || !assinatura.paciente) throw linkInvalido();
+  if (!aceite || !revogavel(aceite) || !aceite.paciente) throw linkInvalido();
 
-  if (!identidadeConfere(assinatura.paciente, input)) {
-    await registrarFalhaIdentidade(assinatura.id);
+  if (!identidadeConfere(aceite.paciente, input)) {
+    await registrarFalhaIdentidade(aceite.id);
     throw new AppError(MENSAGEM_IDENTIDADE_NAO_CONFERE, 400);
   }
 
-  const { count } = await prisma.assinaturaTermo.updateMany({
+  const { count } = await prisma.aceiteTermo.updateMany({
     where: {
-      id: assinatura.id,
+      id: aceite.id,
       tokenRevogacaoHash,
       status: "ACEITO",
       revogadoEm: null,

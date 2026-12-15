@@ -30,7 +30,7 @@ const mensagem: MensagemEmail = {
   assunto: "Assunto",
   texto: "Acesse: https://app.exemplo/consentimento/TOKEN-SECRETO",
   html: "<p>link</p>",
-  chaveIdempotencia: "consentimento-solicitacao/assinatura-1",
+  chaveIdempotencia: "consentimento-solicitacao/aceite-1",
 };
 
 async function carregarProvider() {
@@ -75,7 +75,7 @@ describe("enviarEmail (Resend)", () => {
         html: "<p>link</p>",
         text: mensagem.texto,
       },
-      { idempotencyKey: "consentimento-solicitacao/assinatura-1" },
+      { idempotencyKey: "consentimento-solicitacao/aceite-1" },
     );
   });
 

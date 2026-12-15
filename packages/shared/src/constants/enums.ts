@@ -112,8 +112,8 @@ export const TipoTermo = {
 
 export type TipoTermo = (typeof TipoTermo)[keyof typeof TipoTermo];
 
-/** Situação de uma `AssinaturaTermo` (solicitação + decisão do signatário). */
-export const StatusAssinaturaTermo = {
+/** Situação de um `AceiteTermo` (solicitação + decisão do signatário). */
+export const StatusAceiteTermo = {
   PENDENTE: 'PENDENTE',
   ACEITO: 'ACEITO',
   RECUSADO: 'RECUSADO',
@@ -121,11 +121,11 @@ export const StatusAssinaturaTermo = {
   EXPIRADO: 'EXPIRADO',
 } as const;
 
-export type StatusAssinaturaTermo = (typeof StatusAssinaturaTermo)[keyof typeof StatusAssinaturaTermo];
+export type StatusAceiteTermo = (typeof StatusAceiteTermo)[keyof typeof StatusAceiteTermo];
 
 /**
  * Situação comercial da assinatura da clínica (`AssinaturaClinica.status`, SAASN-205).
- * Não confundir com `StatusAssinaturaTermo`, que é o aceite de um termo de consentimento.
+ * Não confundir com `StatusAceiteTermo`, que é o aceite de um termo de consentimento.
  * - `GRATUITO`: plano Gratuito, sem cobrança.
  * - `ATIVA`: plano pago em dia.
  * - `EM_TOLERANCIA`: pagamento em atraso, dentro do prazo de tolerância (`toleranciaAte`).

@@ -13,7 +13,7 @@ import {
   revogarConsentimento,
   situacaoCompartilhamento,
   solicitarCompartilhamento,
-  validarPartesAssinatura,
+  validarPartesAceite,
   validarTokenConsentimento,
   validarTokenRevogacao,
   verificarIdentidadeConsentimento,
@@ -31,7 +31,7 @@ const ORIGEM = { ip: "203.0.113.7", userAgent: "Navegador de teste" };
 const CONTEUDO_V1 = "Texto integral do termo v1";
 
 // ---------------------------------------------------------------------------
-// Banco simulado COM ESTADO para `assinaturas_termos`. `updateMany` aplica a condição
+// Banco simulado COM ESTADO para `aceites_termos`. `updateMany` aplica a condição
 // e a escrita de forma atômica (como um UPDATE ... WHERE no Postgres): é isso que
 // impede replay e consumo concorrente. Um código que lesse e depois gravasse em duas
 // etapas deixaria as duas requisições simultâneas passarem — e os testes falhariam.
@@ -110,7 +110,7 @@ function comRelacoes(r: Registro) {
 }
 
 function instalarBancoSimulado() {
-  const a = prismaMock.assinaturaTermo;
+  const a = prismaMock.aceiteTermo;
   a.findUnique.mockImplementation((async (args: { where: Record<string, Condicao> }) => {
     const r = registros.find((x) => casa(x, args.where));
     return r ? comRelacoes(r) : null;
@@ -132,12 +132,12 @@ function instalarBancoSimulado() {
         x.pacienteId === args.data.pacienteId &&
         x.clinicaSolicitanteId === args.data.clinicaSolicitanteId,
     );
-    // Índice único parcial `assinaturas_termos_pendente_key`.
+    // Índice único parcial `aceites_termos_pendente_key`.
     if (args.data.status === "PENDENTE" && pendenteDoContexto) {
       throw Object.assign(new Error("Unique constraint failed"), { code: "P2002" });
     }
     const novo: Registro = {
-      id: `assinatura-${++sequencia}`,
+      id: `aceite-${++sequencia}`,
       termoId: "termo-v1",
       pacienteId: null,
       clinicaId: null,
@@ -222,11 +222,11 @@ describe("tokens", () => {
   });
 });
 
-describe("validarPartesAssinatura (combinações de destinatários)", () => {
+describe("validarPartesAceite (combinações de destinatários)", () => {
   const tipo = "COMPARTILHAMENTO_DE_DADOS_PACIENTE" as const;
 
   it("termo de compartilhamento: paciente signatário + clínica solicitante", () => {
-    expect(() => validarPartesAssinatura(tipo, { pacienteId: PACIENTE, clinicaSolicitanteId: CLINICA_D })).not.toThrow();
+    expect(() => validarPartesAceite(tipo, { pacienteId: PACIENTE, clinicaSolicitanteId: CLINICA_D })).not.toThrow();
   });
 
   it.each([
@@ -235,7 +235,7 @@ describe("validarPartesAssinatura (combinações de destinatários)", () => {
     ["com clínica signatária", { pacienteId: PACIENTE, clinicaSolicitanteId: CLINICA_D, clinicaId: CLINICA_E }],
     ["com usuário signatário", { pacienteId: PACIENTE, clinicaSolicitanteId: CLINICA_D, usuarioId: USUARIO }],
   ])("recusa combinação inválida: %s", (_caso, partes) => {
-    expect(() => validarPartesAssinatura(tipo, partes)).toThrow();
+    expect(() => validarPartesAceite(tipo, partes)).toThrow();
   });
 });
 
@@ -297,7 +297,7 @@ describe("criarSolicitacaoCompartilhamento", () => {
   it("duas solicitações simultâneas para o mesmo contexto: a perdedora recebe 409 (índice único parcial)", async () => {
     // A outra transação gravou a PENDENTE entre o cancelamento e o insert desta: o
     // índice único parcial do banco recusa a segunda (P2002), convertida em 409.
-    prismaMock.assinaturaTermo.create.mockRejectedValueOnce(
+    prismaMock.aceiteTermo.create.mockRejectedValueOnce(
       Object.assign(new Error("Unique constraint failed"), { code: "P2002" }),
     );
 
@@ -330,7 +330,7 @@ describe("enviarSolicitacaoPorEmail", () => {
     const token = await solicitar();
 
     const enviado = await enviarSolicitacaoPorEmail({
-      assinaturaId: registros[0].id,
+      aceiteId: registros[0].id,
       pacienteId: PACIENTE,
       clinicaSolicitanteId: CLINICA_D,
       token,
@@ -358,7 +358,7 @@ describe("enviarSolicitacaoPorEmail", () => {
 
     await expect(
       enviarSolicitacaoPorEmail({
-        assinaturaId: registros[0].id,
+        aceiteId: registros[0].id,
         pacienteId: PACIENTE,
         clinicaSolicitanteId: CLINICA_D,
         token,
@@ -373,7 +373,7 @@ describe("enviarSolicitacaoPorEmail", () => {
     const token = await solicitar();
 
     await enviarSolicitacaoPorEmail({
-      assinaturaId: registros[0].id,
+      aceiteId: registros[0].id,
       pacienteId: PACIENTE,
       clinicaSolicitanteId: CLINICA_D,
       token,

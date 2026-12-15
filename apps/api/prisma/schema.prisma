@@ -33,19 +33,19 @@ enum Sexo {
 }
 
 /// Finalidade de um `Termo` global. Novos tipos (termos de clínica, de usuário ou
-/// com mais de uma parte) entram aqui sem alterar a estrutura das assinaturas.
+/// com mais de uma parte) entram aqui sem alterar a estrutura dos aceites.
 enum TipoTermo {
   COMPARTILHAMENTO_DE_DADOS_PACIENTE
 }
 
-/// Situação de uma `AssinaturaTermo`. Coerência com as datas garantida por CHECK
-/// constraint (`assinaturas_termos_status_datas_chk`):
+/// Situação de um `AceiteTermo`. Coerência com as datas garantida por CHECK
+/// constraint (`aceites_termos_status_datas_chk`):
 /// - PENDENTE: nenhuma decisão, token ainda não utilizado;
 /// - ACEITO / RECUSADO: decisão registrada (`aceitoEm`/`recusadoEm`) e token utilizado;
 /// - REVOGADO: `revogadoEm` preenchido. Com `aceitoEm` = aceite revogado pelo
 ///   signatário; sem `aceitoEm` = solicitação pendente cancelada pela solicitante;
 /// - EXPIRADO: solicitação pendente cujo prazo venceu sem decisão.
-enum StatusAssinaturaTermo {
+enum StatusAceiteTermo {
   PENDENTE
   ACEITO
   RECUSADO
@@ -54,7 +54,7 @@ enum StatusAssinaturaTermo {
 }
 
 /// Situação comercial de uma `AssinaturaClinica` (SAASN-205). Não confundir com
-/// `StatusAssinaturaTermo`, que é o aceite de um termo de consentimento.
+/// `StatusAceiteTermo`, que é o aceite de um termo de consentimento.
 /// - GRATUITO: plano Gratuito, sem cobrança;
 /// - ATIVA: plano pago em dia;
 /// - EM_TOLERANCIA: pagamento em atraso, dentro do prazo `toleranciaAte`;
@@ -131,8 +131,8 @@ model Clinica {
   avaliacoes            Avaliacao[]
   planosAlimentares     PlanoAlimentar[]
   alimentosCustomizados Alimento[]
-  assinaturasTermos     AssinaturaTermo[]  @relation("assinaturaClinicaSignataria")
-  solicitacoesTermos    AssinaturaTermo[]  @relation("assinaturaClinicaSolicitante")
+  aceitesTermos         AceiteTermo[]      @relation("aceiteClinicaSignataria")
+  solicitacoesAceites   AceiteTermo[]      @relation("aceiteClinicaSolicitante")
   assinatura            AssinaturaClinica?
   cortesias             CortesiaClinica[]
   faturas               Fatura[]
@@ -164,8 +164,8 @@ model Usuario {
   evolucoesRegistradas          EvolucaoClinica[]
   medidasRegistradas            Medida[]
   solicitacoesExamesRegistradas SolicitacaoExame[]
-  assinaturasTermos             AssinaturaTermo[]  @relation("assinaturaUsuarioSignatario")
-  solicitacoesTermos            AssinaturaTermo[]  @relation("assinaturaSolicitadaPor")
+  aceitesTermos                 AceiteTermo[]      @relation("aceiteUsuarioSignatario")
+  solicitacoesAceites           AceiteTermo[]      @relation("aceiteSolicitadoPor")
   fichasAnonimizadas            ClinicaPaciente[]  @relation("fichaAnonimizadaPor")
 
   @@map("usuarios")
@@ -244,7 +244,7 @@ model Paciente {
   avaliacoesQuestionarios Avaliacao[]
   respostasQuestionarios  Resposta[]
   planosAlimentares       PlanoAlimentar[]
-  assinaturasTermos       AssinaturaTermo[]
+  aceitesTermos           AceiteTermo[]
 
   @@map("pacientes")
 }
@@ -274,7 +274,7 @@ model Convenio {
 /// `Paciente`. `convenioId` também pertence ao contexto da clínica.
 ///
 /// Criar o vínculo NÃO concede acesso ao histórico registrado em outras clínicas:
-/// isso depende de um aceite vigente do termo de compartilhamento (`AssinaturaTermo`).
+/// isso depende de um aceite vigente do termo de compartilhamento (`AceiteTermo`).
 model ClinicaPaciente {
   id                      String        @id @default(uuid())
   clinicaId               String        @map("clinica_id")
@@ -714,28 +714,28 @@ model MedidaCaseira {
 /// própria e não deve ser alterada depois de publicada; apenas uma versão ATIVA por
 /// tipo (índice único parcial `termos_tipo_ativo_key`).
 model Termo {
-  id           String            @id @default(uuid())
+  id           String        @id @default(uuid())
   tipo         TipoTermo
   titulo       String
   descricao    String?
   conteudo     String
   versao       Int
-  ativo        Boolean           @default(true)
-  criadoEm     DateTime          @default(now()) @map("criado_em")
-  atualizadoEm DateTime          @updatedAt @map("atualizado_em")
-  assinaturas  AssinaturaTermo[]
+  ativo        Boolean       @default(true)
+  criadoEm     DateTime      @default(now()) @map("criado_em")
+  atualizadoEm DateTime      @updatedAt @map("atualizado_em")
+  aceites      AceiteTermo[]
 
   @@unique([tipo, versao])
   @@index([tipo, ativo])
   @@map("termos")
 }
 
-/// Solicitação de assinatura de um `Termo` e a decisão do signatário.
+/// Solicitação de aceite de um `Termo` e a decisão do signatário.
 ///
 /// - Signatário (destinatário): `pacienteId`, `clinicaId` e/ou `usuarioId` — ao menos
-///   um (CHECK `assinaturas_termos_destinatario_chk`); a combinação válida para cada
+///   um (CHECK `aceites_termos_destinatario_chk`); a combinação válida para cada
 ///   `TipoTermo` é validada no domínio (`consentimentos.service.ts`).
-/// - `clinicaSolicitanteId`: clínica que pediu a assinatura. No termo de
+/// - `clinicaSolicitanteId`: clínica que pediu o aceite. No termo de
 ///   compartilhamento, o aceite autoriza ESTA clínica a consultar todo o histórico
 ///   clínico do paciente (de qualquer clínica de origem) enquanto não for revogado.
 /// - Tokens: somente o hash SHA-256 é armazenado. `tokenHash` (link de decisão) vale
@@ -743,39 +743,39 @@ model Termo {
 ///   no aceite e também é de uso único.
 /// - `versaoTermo` e `conteudoTermo` preservam o texto exato apresentado.
 /// - Uma única solicitação PENDENTE por (termo, paciente, clínica solicitante)
-///   (índice único parcial `assinaturas_termos_pendente_key`).
-model AssinaturaTermo {
-  id                     String                @id @default(uuid())
-  termoId                String                @map("termo_id")
-  termo                  Termo                 @relation(fields: [termoId], references: [id])
-  pacienteId             String?               @map("paciente_id")
-  paciente               Paciente?             @relation(fields: [pacienteId], references: [id])
-  clinicaId              String?               @map("clinica_id")
-  clinica                Clinica?              @relation("assinaturaClinicaSignataria", fields: [clinicaId], references: [id])
-  usuarioId              String?               @map("usuario_id")
-  usuario                Usuario?              @relation("assinaturaUsuarioSignatario", fields: [usuarioId], references: [id])
-  clinicaSolicitanteId   String?               @map("clinica_solicitante_id")
-  clinicaSolicitante     Clinica?              @relation("assinaturaClinicaSolicitante", fields: [clinicaSolicitanteId], references: [id])
+///   (índice único parcial `aceites_termos_pendente_key`).
+model AceiteTermo {
+  id                     String            @id @default(uuid())
+  termoId                String            @map("termo_id")
+  termo                  Termo             @relation(fields: [termoId], references: [id])
+  pacienteId             String?           @map("paciente_id")
+  paciente               Paciente?         @relation(fields: [pacienteId], references: [id])
+  clinicaId              String?           @map("clinica_id")
+  clinica                Clinica?          @relation("aceiteClinicaSignataria", fields: [clinicaId], references: [id])
+  usuarioId              String?           @map("usuario_id")
+  usuario                Usuario?          @relation("aceiteUsuarioSignatario", fields: [usuarioId], references: [id])
+  clinicaSolicitanteId   String?           @map("clinica_solicitante_id")
+  clinicaSolicitante     Clinica?          @relation("aceiteClinicaSolicitante", fields: [clinicaSolicitanteId], references: [id])
   /// Profissional que solicitou (auditoria).
-  solicitadoPorUsuarioId String?               @map("solicitado_por_usuario_id")
-  solicitadoPor          Usuario?              @relation("assinaturaSolicitadaPor", fields: [solicitadoPorUsuarioId], references: [id])
-  tokenHash              String                @unique @map("token_hash")
-  expiraEm               DateTime              @map("expira_em")
-  utilizadoEm            DateTime?             @map("utilizado_em")
-  tokenRevogacaoHash     String?               @unique @map("token_revogacao_hash")
-  revogadoEm             DateTime?             @map("revogado_em")
-  status                 StatusAssinaturaTermo @default(PENDENTE)
-  aceitoEm               DateTime?             @map("aceito_em")
-  recusadoEm             DateTime?             @map("recusado_em")
-  versaoTermo            Int                   @map("versao_termo")
-  conteudoTermo          String                @map("conteudo_termo")
+  solicitadoPorUsuarioId String?           @map("solicitado_por_usuario_id")
+  solicitadoPor          Usuario?          @relation("aceiteSolicitadoPor", fields: [solicitadoPorUsuarioId], references: [id])
+  tokenHash              String            @unique @map("token_hash")
+  expiraEm               DateTime          @map("expira_em")
+  utilizadoEm            DateTime?         @map("utilizado_em")
+  tokenRevogacaoHash     String?           @unique @map("token_revogacao_hash")
+  revogadoEm             DateTime?         @map("revogado_em")
+  status                 StatusAceiteTermo @default(PENDENTE)
+  aceitoEm               DateTime?         @map("aceito_em")
+  recusadoEm             DateTime?         @map("recusado_em")
+  versaoTermo            Int               @map("versao_termo")
+  conteudoTermo          String            @map("conteudo_termo")
   /// Verificações de identidade malsucedidas no link atual (proteção contra força bruta).
-  tentativasFalhas       Int                   @default(0) @map("tentativas_falhas")
+  tentativasFalhas       Int               @default(0) @map("tentativas_falhas")
   /// Origem da decisão do paciente — aceite ou recusa (auditoria).
-  ipDecisao              String?               @map("ip_decisao")
-  userAgentDecisao       String?               @map("user_agent_decisao")
-  criadoEm               DateTime              @default(now()) @map("criado_em")
-  atualizadoEm           DateTime              @updatedAt @map("atualizado_em")
+  ipDecisao              String?           @map("ip_decisao")
+  userAgentDecisao       String?           @map("user_agent_decisao")
+  criadoEm               DateTime          @default(now()) @map("criado_em")
+  atualizadoEm           DateTime          @updatedAt @map("atualizado_em")
 
   @@index([pacienteId, clinicaSolicitanteId, status])
   @@index([termoId])
@@ -783,7 +783,7 @@ model AssinaturaTermo {
   @@index([usuarioId])
   @@index([clinicaSolicitanteId])
   @@index([solicitadoPorUsuarioId])
-  @@map("assinaturas_termos")
+  @@map("aceites_termos")
 }
 
 // ============================================================================

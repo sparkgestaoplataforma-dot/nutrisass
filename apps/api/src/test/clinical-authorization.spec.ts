@@ -129,7 +129,7 @@ beforeEach(() => {
   }) as never);
   // Por padrão NENHUMA clínica tem aceite do termo de compartilhamento.
   aceitesCompartilhamento.clear();
-  prismaMock.assinaturaTermo.findFirst.mockImplementation(buscarAceite as never);
+  prismaMock.aceiteTermo.findFirst.mockImplementation(buscarAceite as never);
 });
 
 /**
@@ -816,7 +816,7 @@ describe("autorização clínica (HTTP)", () => {
         expect(filtro).toMatchObject({ pacienteId: PACIENTE_ID });
         expect(filtro).not.toHaveProperty("clinicaId");
         // A autorização consultada é a do paciente para a clínica da SESSÃO.
-        expect(db.assinaturaTermo.findFirst.mock.calls.at(-1)[0].where).toMatchObject({
+        expect(db.aceiteTermo.findFirst.mock.calls.at(-1)[0].where).toMatchObject({
           pacienteId: PACIENTE_ID,
           clinicaSolicitanteId: CLINICA_B,
           status: "ACEITO",
@@ -1249,7 +1249,7 @@ describe("autorização clínica (HTTP)", () => {
         db.clinicaPaciente.findUnique.mockResolvedValueOnce(null).mockResolvedValueOnce(cadastroNaClinica);
         mockValue(db.clinicaPaciente.count, 1);
         mockValue(db.termo.findFirst, { id: "termo-v1", versao: 1, conteudo: "Texto do termo" });
-        mockValue(db.assinaturaTermo.create, { id: "assinatura-1" });
+        mockValue(db.aceiteTermo.create, { id: "aceite-1" });
         mockValue(db.clinica.findUnique, { nome: "Clínica A" });
 
         const res = await call("POST", "/api/pacientes/vincular", token(), {
@@ -1268,7 +1268,7 @@ describe("autorização clínica (HTTP)", () => {
         expect(data).not.toHaveProperty("sexo");
         expect(data).not.toHaveProperty("dataNascimento");
         expect(db.paciente.update).not.toHaveBeenCalled();
-        expect(db.assinaturaTermo.create.mock.calls[0][0].data).toMatchObject({
+        expect(db.aceiteTermo.create.mock.calls[0][0].data).toMatchObject({
           pacienteId: PACIENTE_ID,
           clinicaSolicitanteId: CLINICA_A,
           status: "PENDENTE",
@@ -1580,8 +1580,8 @@ describe("autorização clínica (HTTP)", () => {
           expect(res.status).toBe(201);
           expect(db.avaliacao.create.mock.calls[0][0].data).not.toHaveProperty("consentimentoCompartilhamento");
           expect(db.paciente.update).not.toHaveBeenCalled();
-          expect(db.assinaturaTermo.create).not.toHaveBeenCalled();
-          expect(db.assinaturaTermo.updateMany).not.toHaveBeenCalled();
+          expect(db.aceiteTermo.create).not.toHaveBeenCalled();
+          expect(db.aceiteTermo.updateMany).not.toHaveBeenCalled();
         },
       );
     });

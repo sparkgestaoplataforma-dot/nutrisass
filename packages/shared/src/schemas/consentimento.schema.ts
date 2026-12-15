@@ -2,22 +2,22 @@ import { z } from "zod";
 import { cpfSchema } from "./cpf.schema.js";
 import { dataIsoSchema } from "./paciente.schema.js";
 import { tokenDeLinkSchema } from "./auth.schema.js";
-import type { StatusAssinaturaTermo } from "../constants/enums.js";
+import type { StatusAceiteTermo } from "../constants/enums.js";
 
 /**
  * Fluxo público de consentimento (termo de compartilhamento do histórico clínico).
  * O token do link trafega SEMPRE no corpo (nunca na URL da API), para não ser
  * registrado em logs de acesso.
  */
-export const tokenAssinaturaSchema = tokenDeLinkSchema;
+export const tokenAceiteSchema = tokenDeLinkSchema;
 
-export const validarTokenConsentimentoSchema = z.object({ token: tokenAssinaturaSchema });
+export const validarTokenConsentimentoSchema = z.object({ token: tokenAceiteSchema });
 
 export type ValidarTokenConsentimentoInput = z.infer<typeof validarTokenConsentimentoSchema>;
 
 /** Camada adicional de verificação: CPF e data de nascimento da identidade global. */
 export const verificarIdentidadeConsentimentoSchema = z.object({
-  token: tokenAssinaturaSchema,
+  token: tokenAceiteSchema,
   cpf: cpfSchema,
   dataNascimento: dataIsoSchema,
 });
@@ -28,7 +28,7 @@ export type VerificarIdentidadeConsentimentoInput = z.infer<
 
 /** Aceite ou recusa: exige o token do link e o comprovante da verificação de identidade. */
 export const decidirConsentimentoSchema = z.object({
-  token: tokenAssinaturaSchema,
+  token: tokenAceiteSchema,
   comprovante: z.string().min(1, "Verifique sua identidade novamente").max(2048),
 });
 
@@ -48,7 +48,7 @@ export interface TermoConsentimentoApresentado {
 }
 
 export interface DecisaoConsentimentoResponse {
-  status: Extract<StatusAssinaturaTermo, "ACEITO" | "RECUSADO">;
+  status: Extract<StatusAceiteTermo, "ACEITO" | "RECUSADO">;
   /** Link de revogação (somente no aceite). Também é enviado por e-mail. */
   linkRevogacao?: string;
 }

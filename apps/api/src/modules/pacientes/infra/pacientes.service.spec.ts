@@ -317,7 +317,7 @@ describe("pacientes.service", () => {
       // 1ª consulta: vínculo existente nesta clínica (nenhum); 2ª: leitura final da ficha.
       prismaMock.clinicaPaciente.findUnique.mockResolvedValueOnce(null).mockResolvedValueOnce(vinculoCompleto());
       prismaMock.clinicaPaciente.count.mockResolvedValue(1);
-      solicitacao({ situacao: "SOLICITADO", assinaturaId: "assinatura-1", token: "token-secreto", expiraEm: EXPIRA });
+      solicitacao({ situacao: "SOLICITADO", aceiteId: "aceite-1", token: "token-secreto", expiraEm: EXPIRA });
       vi.mocked(consentimentos.enviarSolicitacaoPorEmail).mockResolvedValue(true);
     });
 
@@ -372,7 +372,7 @@ describe("pacientes.service", () => {
         solicitadoPorUsuarioId: USUARIO,
       });
       expect(consentimentos.enviarSolicitacaoPorEmail).toHaveBeenCalledWith({
-        assinaturaId: "assinatura-1",
+        aceiteId: "aceite-1",
         pacienteId: PACIENTE,
         clinicaSolicitanteId: CLINICA,
         token: "token-secreto",
@@ -888,8 +888,8 @@ describe("pacientes.service", () => {
 
       expect(prismaMock.paciente.update).not.toHaveBeenCalled();
       expect(prismaMock.paciente.findUnique).not.toHaveBeenCalled();
-      expect(prismaMock.assinaturaTermo.create).not.toHaveBeenCalled();
-      expect(prismaMock.assinaturaTermo.updateMany).not.toHaveBeenCalled();
+      expect(prismaMock.aceiteTermo.create).not.toHaveBeenCalled();
+      expect(prismaMock.aceiteTermo.updateMany).not.toHaveBeenCalled();
       expect(prismaMock.avaliacao.create.mock.calls[0][0].data).not.toHaveProperty("consentimentoCompartilhamento");
     });
 
