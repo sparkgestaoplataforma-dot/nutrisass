@@ -47,7 +47,7 @@ Ver a seção 6 do plano (A1 a A6).
 | 0.3a.1 | SAASN-200 | Jeffson |
 | 0.3a.2 | SAASN-201 | Jeffson |
 | 0.3a.3 | SAASN-202 | Jeffson |
-| 0.3b | SAASN-203 | Kevin (depois do SAASN-195) |
+| 0.3b | SAASN-203 | Kevin — ✅ feito no PR #43, junto da F1.1 (SAASN-205) |
 | 0.3c | SAASN-204 | Kevin |
 | F1.1 | SAASN-205 | Jeffson |
 | F1.2 | SAASN-206 | Kevin |
@@ -233,6 +233,8 @@ O proprietário pode passar a clínica para outro profissional da equipe (venda,
 ---
 
 ### 0.3b — [Consentimentos] Renomear AssinaturaTermo para AceiteTermo
+
+> ✅ **Entregue no PR #43** (branch da F1.1, SAASN-205), pela migration `20261215120000_renomeia_aceite_termo`. Além do escopo abaixo, os identificadores internos que diziam "assinatura" para o termo também viraram "aceite" (`aceiteId`, `validarPartesAceite`, `tokenAceiteSchema`); rotas, payloads e chaves de idempotência dos e-mails não mudaram.
 
 - **Categoria**: Débito Técnico · **Prioridade**: Média · **Responsáveis**: Jeffson e/ou Kevin
 - **Depende de**: nada (pode correr em paralelo à 0.3a)

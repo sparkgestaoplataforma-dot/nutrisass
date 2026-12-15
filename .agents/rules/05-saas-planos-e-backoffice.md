@@ -5,7 +5,7 @@
 
 ## 0. Glossário (obrigatório)
 - **Assinatura** = relação comercial da clínica com o NutriSaaS: plano, add-ons, faturas (`AssinaturaClinica`, `AssinaturaAdicional`, `StatusAssinatura`, módulo `apps/api/src/modules/assinaturas/`).
-- **Aceite de termo** = decisão do paciente sobre o termo de compartilhamento de histórico. Hoje se chama `AssinaturaTermo`/`StatusAssinaturaTermo` e será renomeado para **`AceiteTermo`/`StatusAceiteTermo`** na Fase 0.3b. **Nunca** use "assinatura" para termos em código novo.
+- **Aceite de termo** = decisão do paciente sobre o termo de compartilhamento de histórico. Chama-se **`AceiteTermo`/`StatusAceiteTermo`** (tabela `aceites_termos`). **Nunca** use "assinatura" para termos em código novo.
 - **Proprietário** (`PROPRIETARIO`, Fase 0.3a) = dono e responsável financeiro de **uma clínica**.
 - **Operador da Plataforma** (`OperadorPlataforma`, Fase 3) = dono/equipe do **SaaS**, fora de qualquer clínica (antigo "Super Admin").
 

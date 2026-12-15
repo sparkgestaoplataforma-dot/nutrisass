@@ -104,7 +104,7 @@ A vitrine tem **3 planos** e o **Pro é a âncora de preço** (o antigo VIP saiu
 
 ### 2.5. Glossário
 - **Assinatura** = relação comercial da clínica com o NutriSaaS (plano, add-ons, faturas): `AssinaturaClinica`, `AssinaturaAdicional`, `StatusAssinatura`, módulo `assinaturas`.
-- **Aceite de termo** = decisão do paciente sobre o termo de compartilhamento de histórico: `AceiteTermo`, `StatusAceiteTermo` (renomeados de `AssinaturaTermo`/`StatusAssinaturaTermo` na Fase 0.3b). **Nunca** use "assinatura" para termos.
+- **Aceite de termo** = decisão do paciente sobre o termo de compartilhamento de histórico: `AceiteTermo`, `StatusAceiteTermo`, tabela `aceites_termos` (renomeados de `AssinaturaTermo`/`StatusAssinaturaTermo` na Fase 0.3b, PR #43). **Nunca** use "assinatura" para termos.
 - **Proprietário** = dono de uma clínica. **Operador da Plataforma** = dono/equipe do SaaS.
 
 ---
@@ -161,7 +161,7 @@ Como não há clínicas em produção, não existe transição para "clínicas a
 
 ### 3.4. Modelagem de Banco Prevista (`schema.prisma`)
 - **Perfil**: `enum Perfil { PROPRIETARIO ADMIN NUTRICIONISTA SECRETARIA }` + índice único parcial de um proprietário por clínica (SQL na migration). A coluna `Clinica.proprietarioUsuarioId` **não** será criada (o proprietário vive no vínculo).
-- **Renome (Fase 0.3b)**: `AssinaturaTermo` → `AceiteTermo` (tabela `assinaturas_termos` → `aceites_termos`), `StatusAssinaturaTermo` → `StatusAceiteTermo`, relações `assinaturasTermos`/`solicitacoesTermos` → `aceitesTermos`/`solicitacoesAceites`.
+- **Renome (Fase 0.3b, ✅ feito no PR #43)**: `AssinaturaTermo` → `AceiteTermo` (tabela `assinaturas_termos` → `aceites_termos`), `StatusAssinaturaTermo` → `StatusAceiteTermo`, relações `assinaturasTermos`/`solicitacoesTermos` → `aceitesTermos`/`solicitacoesAceites`.
 - **`ClinicaUsuario`**: `motivoInativacao MotivoInativacao?` (`MANUAL | DOWNGRADE_PLANO`) e `inativadoEm DateTime?`.
 - **Assinatura/catálogo**:
   - `Plano` (`id`, `codigo`, `nome`, `descricao`, `precoCentavos`, `ordemExibicao`, `destaqueAncora`, `cotasJson`, `recursosJson`, `ativo`)
@@ -226,7 +226,7 @@ flowchart TD
 1. **0.3a.1** Perfil `PROPRIETARIO` no schema (enum, índice único parcial, *backfill*), guards (`roleGuard` sempre deixa o proprietário passar; `clinicalGuard`; perfis de atendimento) e onboarding/troca de modo gravando o proprietário.
 2. **0.3a.2** Nova matriz de permissões: ADMIN rebaixado a gestor operacional, proprietário intocável, fim da regra do último ADMIN (API + web) + regra 02 e `AGENTS.md`.
 3. **0.3a.3** Transferência de propriedade pelo próprio proprietário (API + tela).
-4. **0.3b** Renome `AssinaturaTermo` → `AceiteTermo` (model, tabela, enum, relações, services, regras).
+4. ✅ **0.3b** (PR #43) Renome `AssinaturaTermo` → `AceiteTermo` (model, tabela, enum, relações, services, regras).
 5. **0.3c** "Criar nova clínica" para quem já tem conta (tela de seleção de clínica).
 
 ### Fase 1 — Fundação do Motor de *Entitlements* (`SAASN-85` expandido)
