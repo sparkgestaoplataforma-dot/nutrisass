@@ -271,6 +271,29 @@ export async function criarUsuario(
   return paraUsuarioDaClinica(vinculo);
 }
 
+type DadosIdentidade = { nome?: string; email?: string; crn?: string | null; senha?: string };
+
+/**
+ * Campos da identidade global que a edição realmente muda (SAASN-213). O formulário
+ * reenvia nome, e-mail e CRN sempre; só conta o que difere do valor atual (CRN
+ * normalizado com `trim() || null`). Senha informada sempre conta como alteração.
+ */
+function alteracoesDeIdentidade(
+  body: UpdateUsuarioInput,
+  atual: { nome: string; email: string; crn: string | null } | null,
+  senhaHash: string | undefined,
+): DadosIdentidade {
+  const dados: DadosIdentidade = {};
+  if (body.nome !== undefined && body.nome !== atual?.nome) dados.nome = body.nome;
+  if (body.email !== undefined && body.email !== atual?.email) dados.email = body.email;
+  if (body.crn !== undefined) {
+    const crn = body.crn?.trim() || null;
+    if (crn !== atual?.crn) dados.crn = crn;
+  }
+  if (senhaHash) dados.senha = senhaHash;
+  return dados;
+}
+
 export async function editarUsuario(
   id: string,
   clinicaId: string,
@@ -279,13 +302,8 @@ export async function editarUsuario(
 ) {
   garantirPerfilConcedivel(body.perfil);
 
-  const dadosIdentidade: { nome?: string; email?: string; crn?: string | null; senha?: string } = {};
-  if (body.nome !== undefined) dadosIdentidade.nome = body.nome;
-  if (body.email !== undefined) dadosIdentidade.email = body.email;
-  if (body.crn !== undefined) dadosIdentidade.crn = body.crn?.trim() || null;
   // Hash fora da transação: não segura o bloqueio da clínica durante o bcrypt.
-  if (body.senha) dadosIdentidade.senha = await bcrypt.hash(body.senha, 10);
-  const alteraIdentidade = Object.keys(dadosIdentidade).length > 0;
+  const senhaHash = body.senha ? await bcrypt.hash(body.senha, 10) : undefined;
 
   const vinculo = await prisma
     .$transaction(async (tx) => {
@@ -301,7 +319,16 @@ export async function editarUsuario(
       const alvo = { usuarioId: id, perfilAtual: atual.perfil };
       if (!edicaoDosPropriosDados(ator, body.perfil, alvo)) garantirPermissaoSobrePerfil(ator, body.perfil, alvo);
 
-      if (alteraIdentidade && (await identidadeCompartilhada(id, clinicaId, tx))) {
+      const identidadeAtual = await tx.usuario.findUnique({
+        where: { id },
+        select: { nome: true, email: true, crn: true },
+      });
+      const dadosIdentidade = alteracoesDeIdentidade(body, identidadeAtual, senhaHash);
+      const alteraIdentidade = Object.keys(dadosIdentidade).length > 0;
+
+      // A identidade é do próprio usuário: na própria linha a trava não se aplica.
+      const proprioUsuario = id === ator.usuarioId;
+      if (alteraIdentidade && !proprioUsuario && (await identidadeCompartilhada(id, clinicaId, tx))) {
         throw new AppError(
           "Os dados pessoais deste usuário são compartilhados com outra clínica e só podem ser alterados por ele mesmo.",
           403,

@@ -1869,6 +1869,68 @@ describe("gestão de usuários: SECRETARIA só gerencia SECRETARIA (SAASN-175)",
 });
 
 /**
+ * Identidade compartilhada com outra clínica (SAASN-213): o formulário reenvia nome,
+ * e-mail e CRN sempre. A trava só barra alteração real feita por outra pessoa; a própria
+ * linha e a troca só do perfil do vínculo passam.
+ */
+describe("gestão de usuários: identidade compartilhada com outra clínica (SAASN-213)", () => {
+  const ALVO_ID = "99999999-9999-4999-8999-999999999999";
+  const identidade = { nome: "Maria", email: "maria@nutri.com", crn: null };
+  const formulario = { nome: "Maria", email: "maria@nutri.com", crn: "", senha: "" };
+  const vinculoEditado = (perfil: Perfil, id = ALVO_ID) => ({
+    perfil,
+    usuario: { id, ...identidade, criadoEm: new Date("2026-01-01") },
+  });
+
+  beforeEach(() => {
+    mockValue(db.usuario.findUnique, identidade);
+    mockValue(db.clinicaUsuario.count, 1);
+    db.$transaction.mockImplementation(async (callback: any) => callback(prismaMock));
+  });
+
+  it("PUT /usuarios/:id: PROPRIETARIO troca só o perfil de um NUTRICIONISTA com o formulário completo", async () => {
+    registrarVinculo(ALVO_ID, CLINICA_A, "NUTRICIONISTA", "CLINICA");
+    mockValue(db.clinicaUsuario.update, vinculoEditado("ADMIN"));
+
+    const res = await call("PUT", `/api/usuarios/${ALVO_ID}`, tokenFor("PROPRIETARIO"), {
+      ...formulario,
+      perfil: "ADMIN",
+    });
+
+    expect(res.status).toBe(200);
+    expect(db.usuario.update).not.toHaveBeenCalled();
+    expect(db.clinicaUsuario.update).toHaveBeenCalledWith(expect.objectContaining({ data: { perfil: "ADMIN" } }));
+  });
+
+  it("PUT /usuarios/:id: ADMIN salva a própria linha com o formulário completo", async () => {
+    mockValue(db.clinicaUsuario.update, vinculoEditado("ADMIN", USER_ID));
+
+    const res = await call("PUT", `/api/usuarios/${USER_ID}`, tokenFor("ADMIN"), {
+      ...formulario,
+      nome: "Maria Gestora",
+      perfil: "ADMIN",
+    });
+
+    expect(res.status).toBe(200);
+    expect(db.usuario.update).toHaveBeenCalledWith({ where: { id: USER_ID }, data: { nome: "Maria Gestora" } });
+  });
+
+  it("PUT /usuarios/:id: PROPRIETARIO não altera o e-mail de outro usuário com identidade compartilhada (403)", async () => {
+    registrarVinculo(ALVO_ID, CLINICA_A, "NUTRICIONISTA", "CLINICA");
+
+    const res = await call("PUT", `/api/usuarios/${ALVO_ID}`, tokenFor("PROPRIETARIO"), {
+      ...formulario,
+      email: "outra@nutri.com",
+      perfil: "NUTRICIONISTA",
+    });
+
+    expect(res.status).toBe(403);
+    expect(db.usuario.update).not.toHaveBeenCalled();
+    expect(db.clinicaUsuario.update).not.toHaveBeenCalled();
+  });
+});
+
+/**
  * Matriz de permissões (SAASN-201): o ADMIN é gestor operacional. Dados da clínica e
  * modo de operação são do PROPRIETARIO; só ele concede, edita e exclui ADMIN.
  */
