@@ -5,6 +5,22 @@ import * as fs from "fs";
 import * as path from "path";
 import { importarTabelaTaco } from "./tabela_taco/import_taco";
 
+/**
+ * Assinatura GRATUITO da clínica demo (SAASN-206). O seed roda depois das migrations,
+ * então o backfill não alcança as clínicas criadas aqui. Idempotente (upsert por clínica).
+ */
+async function garantirAssinaturaGratuita(clinicaId: string) {
+  const plano = await prisma.plano.findUniqueOrThrow({
+    where: { codigo: "GRATUITO" },
+    select: { id: true },
+  });
+  await prisma.assinaturaClinica.upsert({
+    where: { clinicaId },
+    update: {},
+    create: { clinicaId, planoId: plano.id, status: "GRATUITO", precoContratadoCentavos: 0 },
+  });
+}
+
 async function main() {
   const senhaHash = await bcrypt.hash("123456", 10);
 
@@ -18,6 +34,7 @@ async function main() {
       email: "demo@nutricao.com",
     },
   });
+  await garantirAssinaturaGratuita(clinica.id);
 
   // Criar usuários como identidade global + vínculos com ClinicaUsuario.
   // CPF é obrigatório no cadastro de usuários: o `update` também preenche o CPF
@@ -221,6 +238,7 @@ async function main() {
       convenios: { create: { nome: "Particular" } },
     },
   });
+  await garantirAssinaturaGratuita(clinicaParceira.id);
 
   await criarQuestionarioPadraoParaClinica(clinicaParceira.id);
 

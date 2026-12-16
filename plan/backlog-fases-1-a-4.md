@@ -284,7 +284,7 @@ Hoje o `POST /clinica/onboarding` recusa e-mail já cadastrado (`409`): uma nutr
   - `apps/api/src/shared/middlewares/rateLimiter.ts` (limiter próprio da rota)
   - `apps/web/src/services/clinica.ts`, `apps/web/src/pages/SelecionarClinica/SelecionarClinicaPage.tsx` (botão "Criar nova clínica" + formulário; ao criar, seleciona a clínica)
   - Testes: `clinica.service.spec.ts`, `clinica.controller.spec.ts`
-- **Fora do escopo**: assinatura `GRATUITO` da clínica nova (entra na F1.2, no mesmo service); limite de clínicas por pessoa (A6).
+- **Fora do escopo**: limite de clínicas por pessoa (A6). A assinatura `GRATUITO` já vem pronta: a F1.2 a cria dentro de `criarClinicaComResponsavel`, que esta task reaproveita.
 
 #### Contratos de Dados
 - `POST /api/clinica/nova` com `criarClinicaSchema`. Acessível na **sessão sem clínica** (`authSessaoMiddleware`, igual a `GET /auth/clinicas`).
@@ -300,6 +300,7 @@ Hoje o `POST /clinica/onboarding` recusa e-mail já cadastrado (`409`): uma nutr
 - [ ] `deve retornar 409 com CNPJ já cadastrado`
 - [ ] `deve rejeitar payload inválido via Zod` (`422`)
 - [ ] `deve exigir autenticação` (`401`)
+- [ ] `deve criar a assinatura GRATUITO ao criar nova clínica` (veio da F1.2, que foi entregue antes desta task)
 
 #### Critérios de Aceite
 - [ ] Zero `api.*` direto em `.tsx`.
@@ -418,7 +419,7 @@ Toda clínica passa a ter exatamente uma `AssinaturaClinica`. As existentes (só
 
 #### Plano de Testes (TDD)
 - [ ] `deve criar a assinatura GRATUITO no onboarding`
-- [ ] `deve criar a assinatura GRATUITO ao criar nova clínica`
+- [ ] `deve criar a assinatura GRATUITO ao criar nova clínica` → movido para a 0.3c (a rota ainda não existe; a F1.2 foi entregue antes)
 - [ ] `deve desfazer clínica e vínculo se a criação da assinatura falhar` (transação única)
 - [ ] `criarAssinaturaPadrao deve falhar com erro claro se o plano GRATUITO não existir`
 
