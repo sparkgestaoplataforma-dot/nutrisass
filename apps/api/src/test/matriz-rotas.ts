@@ -201,6 +201,9 @@ export const MATRIZ_ROTAS: Record<ChaveRota, DeclaracaoRota> = {
   "PUT /api/alimentos/:id": CLINICOS,
   "DELETE /api/alimentos/:id": CLINICOS,
 
+  // ----- Assinatura da clínica (SAASN-209): limites e uso, sem dado financeiro -----
+  "GET /api/assinaturas/meus-limites": TODOS,
+
   // ----- Notificações do próprio usuário -----
   "GET /api/notificacoes/usuario": TODOS,
   "DELETE /api/notificacoes/usuario": TODOS,

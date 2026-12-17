@@ -1,5 +1,6 @@
-import type { Perfil, TipoClinica } from "../constants/enums.js";
+import type { Perfil, StatusAssinatura, TipoClinica } from "../constants/enums.js";
 import type { CodigoErro } from "../constants/erros.js";
+import type { ChaveCota, ChaveRecurso } from "../constants/limites.js";
 
 export interface ApiResponse<T = unknown> {
   success: boolean;
@@ -69,4 +70,25 @@ export interface Notificacao {
   pacienteId?: string;
   createdAt: string;
   lida?: boolean;
+}
+
+/** Limite e uso atual de uma cota da clínica. `limite: null` = ilimitado. */
+export interface UsoCota {
+  limite: number | null;
+  uso: number;
+}
+
+/**
+ * Resposta de `GET /api/assinaturas/meus-limites` (SAASN-209): limites efetivos e uso
+ * atual da clínica da sessão, para a interface antecipar o `402`. Lida por todos os
+ * perfis, por isso não traz preço, gateway nem dado de cobrança.
+ */
+export interface MeusLimites {
+  status: StatusAssinatura;
+  /** Plano que vale para a clínica agora (o Gratuito quando `status` é `GRATUITO`). */
+  plano: { codigo: string; nome: string };
+  /** ISO 8601; preenchido apenas quando a assinatura está `EM_TOLERANCIA`. */
+  toleranciaAte: string | null;
+  quotas: Record<ChaveCota, UsoCota>;
+  features: Record<ChaveRecurso, boolean>;
 }

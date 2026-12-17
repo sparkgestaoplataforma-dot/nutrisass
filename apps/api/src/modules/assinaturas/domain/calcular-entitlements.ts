@@ -59,7 +59,8 @@ export interface EntradaCalculoLimites {
 /** Validade máxima do cache dos limites no Redis. */
 export const VALIDADE_MAXIMA_CACHE_SEGUNDOS = 300;
 
-const CODIGO_PLANO_GRATUITO = "GRATUITO";
+/** Código do plano Gratuito no catálogo: base de toda clínica e piso dos limites. */
+export const CODIGO_PLANO_GRATUITO = "GRATUITO";
 
 /** Primeiro valor presente (inclusive `null`, que é ilimitado), na ordem das fontes. */
 function valorPorChave<K extends string, V>(chave: K, fontes: (Partial<Record<K, V>> | undefined)[], padrao: V): V {
