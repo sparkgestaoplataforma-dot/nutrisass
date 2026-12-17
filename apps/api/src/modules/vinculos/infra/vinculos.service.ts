@@ -78,16 +78,48 @@ export async function listarClinicasAtivasDoUsuario(usuarioId: string): Promise<
   }));
 }
 
+declare const marcaTravaDaClinica: unique symbol;
+
 /**
- * Bloqueia a linha da clínica (`SELECT ... FOR UPDATE`) até o fim da transação.
- * Serializa as operações que dependem da composição dos vínculos da clínica (quem é o
- * proprietário, quantos administradores restam, troca de modo): a segunda requisição
- * simultânea espera a primeira terminar e já lê os vínculos atualizados.
+ * Transação que já começou travando a linha da clínica (SAASN-219). Só se obtém pelo
+ * `comTravaDaClinica`: o `PrismaClient` global e o `tx` de um `$transaction` comum não têm
+ * a marca e não compilam onde este tipo é exigido (ex.: `assertQuota`). Marca só de tipo,
+ * sem custo em runtime.
+ */
+export type TransacaoTravada = Prisma.TransactionClient & { readonly [marcaTravaDaClinica]: true };
+
+/**
+ * Bloqueia a linha da clínica até o fim da transação. Interna: use `comTravaDaClinica`,
+ * que garante a trava como primeira instrução.
+ *
+ * `FOR NO KEY UPDATE`, e não `FOR UPDATE`: conflita consigo mesmo (quem trava a mesma
+ * clínica continua em fila), mas não conflita com o `FOR KEY SHARE` que o Postgres faz em
+ * toda checagem de FK. Com `FOR UPDATE`, todo INSERT com `clinica_id` dessa clínica
+ * (agendamento, medida, evolução...) esperava a trava, e um service que gravasse uma
+ * linha-filha antes de travar entrava em deadlock com outra requisição igual.
+ *
  * Depende do isolamento READ COMMITTED (padrão do Prisma no Postgres): com REPEATABLE READ,
  * as leituras depois da trava veriam o snapshot de antes da transação concorrente.
  */
-export async function travarClinica(tx: Prisma.TransactionClient, clinicaId: string): Promise<void> {
-  await tx.$queryRaw`SELECT "id" FROM "clinicas" WHERE "id" = ${clinicaId} FOR UPDATE`;
+async function travarClinica(tx: Prisma.TransactionClient, clinicaId: string): Promise<void> {
+  await tx.$queryRaw`SELECT "id" FROM "clinicas" WHERE "id" = ${clinicaId} FOR NO KEY UPDATE`;
+}
+
+/**
+ * Abre a transação com a clínica travada (SAASN-219). A trava é a **primeira instrução** da
+ * transação: nada é gravado antes dela. Serializa as operações que dependem da composição
+ * da clínica (quem é o proprietário, quantos administradores restam, troca de modo, cotas
+ * do `assertQuota`): a segunda requisição simultânea espera a primeira terminar e já lê o
+ * estado atualizado. Um erro no callback rejeita a promessa e desfaz a transação inteira.
+ */
+export function comTravaDaClinica<T>(
+  clinicaId: string,
+  fn: (tx: TransacaoTravada) => Promise<T>,
+): Promise<T> {
+  return prisma.$transaction(async (tx) => {
+    await travarClinica(tx, clinicaId);
+    return fn(tx as TransacaoTravada);
+  });
 }
 
 /**

@@ -11,7 +11,7 @@ import {
 import { env } from "@/config/env";
 import { prisma, type Prisma } from "@/shared/providers/prisma";
 import { AppError } from "@/shared/middlewares/errorHandler";
-import { relerPerfilDoAtor, travarClinica } from "@/modules/vinculos/infra/vinculos.service";
+import { comTravaDaClinica, relerPerfilDoAtor } from "@/modules/vinculos/infra/vinculos.service";
 import { isViolacaoUnicidade } from "@/shared/utils/prisma-errors";
 import { gerarToken, hashToken } from "@/shared/utils/token";
 import { redisDel, redisGet, redisGetDel, redisSetComValidade } from "@/shared/providers/redis";
@@ -200,7 +200,7 @@ export async function garantirCpfDisponivelParaUsuario(
 
 /**
  * Cadastra (ou reativa) um usuário na clínica. Roda com a clínica bloqueada
- * (`travarClinica`) e lê o modo dentro da transação: uma troca simultânea para
+ * (`comTravaDaClinica`) e lê o modo dentro da transação: uma troca simultânea para
  * AUTONOMO (`alterarModoClinica`, que usa a mesma trava) não deixa a clínica no modo
  * Autônomo com um segundo vínculo ativo.
  */
@@ -220,68 +220,65 @@ export async function criarUsuario(
   });
   const senhaHash = existente ? null : await bcrypt.hash(data.senha, 10);
 
-  const vinculo = await prisma
-    .$transaction(async (tx) => {
-      await travarClinica(tx, clinicaId);
-      const atorAtual = await atorComPerfilAtual(tx, clinicaId, ator);
+  const vinculo = await comTravaDaClinica(clinicaId, async (tx) => {
+    const atorAtual = await atorComPerfilAtual(tx, clinicaId, ator);
 
-      const clinica = await tx.clinica.findUnique({
-        where: { id: clinicaId },
-        select: { tipo: true },
+    const clinica = await tx.clinica.findUnique({
+      where: { id: clinicaId },
+      select: { tipo: true },
+    });
+    if (clinica?.tipo === "AUTONOMO") {
+      throw new AppError(
+        "Não é possível adicionar novos usuários no modo Autônomo. Migre para o modo Clínica primeiro.",
+        400,
+      );
+    }
+
+    garantirPermissaoSobrePerfil(atorAtual, data.perfil);
+
+    if (existente) {
+      // Mesmo comportamento de antes: e-mail em uso → 409. Única exceção: usuário que já
+      // foi "excluído" desta clínica e não pertence a nenhuma outra — recadastrá-lo
+      // reativa o VÍNCULO. A reativação altera somente o vínculo (situação e perfil
+      // permitido): nome, e-mail, CPF e senha da identidade global nunca são
+      // sobrescritos por esta operação.
+      const atual = await tx.clinicaUsuario.findUnique({
+        where: chaveVinculo(existente.id, clinicaId),
+        select: { status: true },
       });
-      if (clinica?.tipo === "AUTONOMO") {
-        throw new AppError(
-          "Não é possível adicionar novos usuários no modo Autônomo. Migre para o modo Clínica primeiro.",
-          400,
-        );
-      }
+      const podeReativar =
+        atual?.status === "INATIVO" && !(await identidadeCompartilhada(existente.id, clinicaId, tx));
+      if (!podeReativar) throw new AppError("E-mail já cadastrado", 409);
 
-      garantirPermissaoSobrePerfil(atorAtual, data.perfil);
-
-      if (existente) {
-        // Mesmo comportamento de antes: e-mail em uso → 409. Única exceção: usuário que já
-        // foi "excluído" desta clínica e não pertence a nenhuma outra — recadastrá-lo
-        // reativa o VÍNCULO. A reativação altera somente o vínculo (situação e perfil
-        // permitido): nome, e-mail, CPF e senha da identidade global nunca são
-        // sobrescritos por esta operação.
-        const atual = await tx.clinicaUsuario.findUnique({
-          where: chaveVinculo(existente.id, clinicaId),
-          select: { status: true },
-        });
-        const podeReativar =
-          atual?.status === "INATIVO" && !(await identidadeCompartilhada(existente.id, clinicaId, tx));
-        if (!podeReativar) throw new AppError("E-mail já cadastrado", 409);
-
-        return tx.clinicaUsuario.update({
-          where: chaveVinculo(existente.id, clinicaId),
-          // Reativar limpa o motivo e a data da inativação anterior (SAASN-205).
-          data: { status: "ATIVO", perfil: data.perfil, motivoInativacao: null, inativadoEm: null },
-          select: selectUsuarioDaClinica,
-        });
-      }
-
-      const cpf = normalizarCpf(data.cpf);
-      await garantirCpfDisponivelParaUsuario(cpf, undefined, tx);
-
-      return tx.clinicaUsuario.create({
-        data: {
-          perfil: data.perfil,
-          status: "ATIVO",
-          clinica: { connect: { id: clinicaId } },
-          usuario: {
-            create: {
-              nome: data.nome,
-              email: data.email,
-              cpf,
-              senha: senhaHash as string,
-              crn: data.crn?.trim() || null,
-            },
-          },
-        },
+      return tx.clinicaUsuario.update({
+        where: chaveVinculo(existente.id, clinicaId),
+        // Reativar limpa o motivo e a data da inativação anterior (SAASN-205).
+        data: { status: "ATIVO", perfil: data.perfil, motivoInativacao: null, inativadoEm: null },
         select: selectUsuarioDaClinica,
       });
-    })
-    .catch(conflitoDeIdentidade);
+    }
+
+    const cpf = normalizarCpf(data.cpf);
+    await garantirCpfDisponivelParaUsuario(cpf, undefined, tx);
+
+    return tx.clinicaUsuario.create({
+      data: {
+        perfil: data.perfil,
+        status: "ATIVO",
+        clinica: { connect: { id: clinicaId } },
+        usuario: {
+          create: {
+            nome: data.nome,
+            email: data.email,
+            cpf,
+            senha: senhaHash as string,
+            crn: data.crn?.trim() || null,
+          },
+        },
+      },
+      select: selectUsuarioDaClinica,
+    });
+  }).catch(conflitoDeIdentidade);
 
   return paraUsuarioDaClinica(vinculo);
 }
@@ -320,49 +317,46 @@ export async function editarUsuario(
   // Hash fora da transação: não segura o bloqueio da clínica durante o bcrypt.
   const senhaHash = body.senha ? await bcrypt.hash(body.senha, 10) : undefined;
 
-  const vinculo = await prisma
-    .$transaction(async (tx) => {
-      // Bloqueio antes da leitura: os perfis lidos (ator e alvo) não mudam até o fim da transação.
-      await travarClinica(tx, clinicaId);
-      const atorAtual = await atorComPerfilAtual(tx, clinicaId, ator);
-      const atual = await tx.clinicaUsuario.findUnique({
-        where: chaveVinculo(id, clinicaId),
-        select: { perfil: true, status: true },
-      });
-      if (!atual || atual.status !== "ATIVO") throw new AppError("Usuário não encontrado", 404);
+  const vinculo = await comTravaDaClinica(clinicaId, async (tx) => {
+    // Bloqueio antes da leitura: os perfis lidos (ator e alvo) não mudam até o fim da transação.
+    const atorAtual = await atorComPerfilAtual(tx, clinicaId, ator);
+    const atual = await tx.clinicaUsuario.findUnique({
+      where: chaveVinculo(id, clinicaId),
+      select: { perfil: true, status: true },
+    });
+    if (!atual || atual.status !== "ATIVO") throw new AppError("Usuário não encontrado", 404);
 
-      garantirProprietarioIntocado({ usuarioId: id, perfilAtual: atual.perfil }, atorAtual, body.perfil);
-      const alvo = { usuarioId: id, perfilAtual: atual.perfil };
-      if (!edicaoDosPropriosDados(atorAtual, body.perfil, alvo)) {
-        garantirPermissaoSobrePerfil(atorAtual, body.perfil, alvo);
-      }
+    garantirProprietarioIntocado({ usuarioId: id, perfilAtual: atual.perfil }, atorAtual, body.perfil);
+    const alvo = { usuarioId: id, perfilAtual: atual.perfil };
+    if (!edicaoDosPropriosDados(atorAtual, body.perfil, alvo)) {
+      garantirPermissaoSobrePerfil(atorAtual, body.perfil, alvo);
+    }
 
-      const identidadeAtual = await tx.usuario.findUnique({
-        where: { id },
-        select: { nome: true, email: true, crn: true },
-      });
-      const dadosIdentidade = alteracoesDeIdentidade(body, identidadeAtual, senhaHash);
-      const alteraIdentidade = Object.keys(dadosIdentidade).length > 0;
+    const identidadeAtual = await tx.usuario.findUnique({
+      where: { id },
+      select: { nome: true, email: true, crn: true },
+    });
+    const dadosIdentidade = alteracoesDeIdentidade(body, identidadeAtual, senhaHash);
+    const alteraIdentidade = Object.keys(dadosIdentidade).length > 0;
 
-      // A identidade é do próprio usuário: na própria linha a trava não se aplica.
-      const proprioUsuario = id === atorAtual.usuarioId;
-      if (alteraIdentidade && !proprioUsuario && (await identidadeCompartilhada(id, clinicaId, tx))) {
-        throw new AppError(
-          "Os dados pessoais deste usuário são compartilhados com outra clínica e só podem ser alterados por ele mesmo.",
-          403,
-        );
-      }
+    // A identidade é do próprio usuário: na própria linha a trava não se aplica.
+    const proprioUsuario = id === atorAtual.usuarioId;
+    if (alteraIdentidade && !proprioUsuario && (await identidadeCompartilhada(id, clinicaId, tx))) {
+      throw new AppError(
+        "Os dados pessoais deste usuário são compartilhados com outra clínica e só podem ser alterados por ele mesmo.",
+        403,
+      );
+    }
 
-      if (alteraIdentidade) {
-        await tx.usuario.update({ where: { id }, data: dadosIdentidade });
-      }
-      return tx.clinicaUsuario.update({
-        where: chaveVinculo(id, clinicaId),
-        data: body.perfil !== undefined ? { perfil: body.perfil } : {},
-        select: selectUsuarioDaClinica,
-      });
-    })
-    .catch(conflitoDeIdentidade);
+    if (alteraIdentidade) {
+      await tx.usuario.update({ where: { id }, data: dadosIdentidade });
+    }
+    return tx.clinicaUsuario.update({
+      where: chaveVinculo(id, clinicaId),
+      data: body.perfil !== undefined ? { perfil: body.perfil } : {},
+      select: selectUsuarioDaClinica,
+    });
+  }).catch(conflitoDeIdentidade);
 
   return paraUsuarioDaClinica(vinculo);
 }
@@ -375,8 +369,7 @@ export async function editarUsuario(
  * a clínica bloqueada, para os perfis lidos (ator e alvo) não mudarem até o fim da transação.
  */
 export async function excluirUsuario(id: string, clinicaId: string, ator: AtorGestaoUsuarios) {
-  await prisma.$transaction(async (tx) => {
-    await travarClinica(tx, clinicaId);
+  await comTravaDaClinica(clinicaId, async (tx) => {
     const atorAtual = await atorComPerfilAtual(tx, clinicaId, ator);
     const atual = await tx.clinicaUsuario.findUnique({
       where: chaveVinculo(id, clinicaId),

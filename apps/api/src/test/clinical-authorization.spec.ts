@@ -2017,7 +2017,7 @@ describe("matriz de permissões: ADMIN como gestor operacional (SAASN-201)", () 
 
 /**
  * Perfil do ator relido depois da trava (SAASN-214): o authMiddleware lê o perfil antes de
- * `travarClinica`. Se a transferência de propriedade terminar enquanto a requisição do
+ * `comTravaDaClinica`. Se a transferência de propriedade terminar enquanto a requisição do
  * antigo dono espera a trava, a decisão usa o vínculo já atualizado, não o da entrada.
  */
 describe("perfil do ator relido depois da trava da clínica (SAASN-214)", () => {

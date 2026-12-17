@@ -192,7 +192,7 @@ export async function obterEntitlements(clinicaId: string): Promise<LimitesClini
 
 /**
  * Limites efetivos lidos pela transação `tx`, sem ler nem gravar o cache. Exclusivo da
- * trava de cota (`assertQuota`), que chama depois de `travarClinica`: o valor reflete o
+ * trava de cota (`assertQuota`), que chama depois de `comTravaDaClinica`: o valor reflete o
  * banco no momento da trava, nunca um cálculo antigo guardado no Redis.
  */
 export async function lerEntitlementsNaTransacao(tx: Prisma.TransactionClient, clinicaId: string): Promise<LimitesClinica> {

@@ -115,7 +115,7 @@ describe('Clinica Service (TDD - Clean Architecture)', () => {
       prismaMock.clinicaUsuario.count.mockResolvedValue(0);
     });
 
-    /** O vínculo do ator foi relido pela clínica da sessão, depois de `travarClinica`. */
+    /** O vínculo do ator foi relido pela clínica da sessão, depois de `comTravaDaClinica`. */
     function vinculoRelidoDepoisDaTrava() {
       expect(prismaMock.clinicaUsuario.findUnique).toHaveBeenCalledWith(
         expect.objectContaining({ where: { clinicaId_usuarioId: { clinicaId, usuarioId: userId } } }),

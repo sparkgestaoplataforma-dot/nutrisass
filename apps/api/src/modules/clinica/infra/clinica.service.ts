@@ -11,7 +11,7 @@ import {
 } from '@nutricao/shared';
 import { emitirSessao } from '@/modules/auth/application/sessao';
 import { garantirCpfDisponivelParaUsuario } from '@/modules/usuarios/infra/usuarios.service';
-import { relerPerfilDoAtor, travarClinica } from '@/modules/vinculos/infra/vinculos.service';
+import { comTravaDaClinica, relerPerfilDoAtor } from '@/modules/vinculos/infra/vinculos.service';
 import { criarAssinaturaPadrao } from '@/modules/assinaturas/infra/assinaturas.service';
 
 type TipoClinica = 'CLINICA' | 'AUTONOMO';
@@ -113,18 +113,15 @@ async function garantirAindaProprietario(tx: Prisma.TransactionClient, clinicaId
 
 /** Dados cadastrais da clínica: só o proprietário, conferido com a clínica travada. */
 export async function atualizarDadosClinica(clinicaId: string, atorId: string, dados: UpdateClinicaInput) {
-  return prisma
-    .$transaction(async (tx) => {
-      await travarClinica(tx, clinicaId);
-      await garantirAindaProprietario(tx, clinicaId, atorId);
+  return comTravaDaClinica(clinicaId, async (tx) => {
+    await garantirAindaProprietario(tx, clinicaId, atorId);
 
-      return tx.clinica.update({
-        where: { id: clinicaId },
-        // CNPJ vazio vira null: evita colisão na restrição de unicidade.
-        data: { ...dados, ...(dados.cnpj !== undefined && { cnpj: dados.cnpj || null }) },
-      });
-    })
-    .catch(conflitoDeCadastro);
+    return tx.clinica.update({
+      where: { id: clinicaId },
+      // CNPJ vazio vira null: evita colisão na restrição de unicidade.
+      data: { ...dados, ...(dados.cnpj !== undefined && { cnpj: dados.cnpj || null }) },
+    });
+  }).catch(conflitoDeCadastro);
 }
 
 /**
@@ -132,7 +129,7 @@ export async function atualizarDadosClinica(clinicaId: string, atorId: string, d
  * proprietário continua PROPRIETARIO nos dois modos (SAASN-200). Para ir ao modo
  * Autônomo, o único vínculo ATIVO deve ser o do proprietário.
  *
- * Roda com a clínica bloqueada (`travarClinica`): a contagem de vínculos e a troca de
+ * Roda com a clínica bloqueada (`comTravaDaClinica`): a contagem de vínculos e a troca de
  * modo acontecem sem que outro usuário seja incluído ou reativado no meio do caminho, e o
  * ator é conferido de novo como PROPRIETARIO já com a trava (SAASN-214).
  */
@@ -144,8 +141,7 @@ export async function alterarModoClinica(params: {
 }) {
   const { clinicaId, userId, sid, tipo } = params;
 
-  await prisma.$transaction(async (tx) => {
-    await travarClinica(tx, clinicaId);
+  await comTravaDaClinica(clinicaId, async (tx) => {
     await garantirAindaProprietario(tx, clinicaId, userId);
 
     const clinica = await tx.clinica.findUnique({ where: { id: clinicaId }, select: { tipo: true } });
@@ -191,7 +187,7 @@ export async function alterarModoClinica(params: {
  * ADMIN ou NUTRICIONISTA com vínculo ATIVO nesta clínica, vira PROPRIETARIO e o ator
  * vira ADMIN. A transferência pelo Operador da Plataforma (F3.3) reaproveita este service.
  *
- * Roda com a clínica bloqueada (`travarClinica`) e confere de novo, já com a trava, que
+ * Roda com a clínica bloqueada (`comTravaDaClinica`) e confere de novo, já com a trava, que
  * o ator ainda é o proprietário: duas transferências simultâneas não passam juntas.
  */
 export async function transferirPropriedade(clinicaId: string, atorId: string, destinoUsuarioId: string) {
@@ -201,8 +197,7 @@ export async function transferirPropriedade(clinicaId: string, atorId: string, d
 
   const chave = (usuarioId: string) => ({ clinicaId_usuarioId: { clinicaId, usuarioId } });
 
-  await prisma.$transaction(async (tx) => {
-    await travarClinica(tx, clinicaId);
+  await comTravaDaClinica(clinicaId, async (tx) => {
 
     const ator = await tx.clinicaUsuario.findUnique({
       where: chave(atorId),

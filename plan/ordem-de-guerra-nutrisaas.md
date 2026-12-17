@@ -126,7 +126,7 @@ flowchart LR
 
 - Módulo em `apps/api/src/modules/assinaturas/` (o nome `modulos` já pertence às seções de questionários).
 - `featureGuard(chave)` em `apps/api/src/shared/middlewares/featureGuard.ts`: responde `402` com `codigo: 'FEATURE_LOCKED'`.
-- `assertQuota(tx, clinicaId, chave, incremento = 1)` dentro de `$transaction` nos `*.service.ts`: trava a linha da clínica, conta o uso atual pelo contador único do módulo `assinaturas` e responde `402` com `codigo: 'QUOTA_EXCEEDED'` quando `uso + incremento > limite`.
+- `assertQuota(tx, clinicaId, chave, incremento = 1)` dentro de `comTravaDaClinica` nos `*.service.ts` (a transação que já trava a linha da clínica; SAASN-219), conta o uso atual pelo contador único do módulo `assinaturas` e responde `402` com `codigo: 'QUOTA_EXCEEDED'` quando `uso + incremento > limite`.
 - **Cortesias** (`CortesiaClinica`): concedidas pelo Operador da Plataforma, **substituem** o valor do plano em cada chave (a mais recente vence; ex.: plano dá 2 templates e a cortesia dá 10 → 10). Os add-ons pagos somam por cima da cortesia: ela nunca tira o que a clínica paga (PR #48). Têm `validoAte` com data ou **nulo = indeterminada** (vale até o operador remover).
 
 ### 3.2. Assinatura, Cobrança e Downgrade Suave
@@ -188,7 +188,7 @@ Detalhadas em `.agents/rules/` (`01` a `05`) e no `AGENTS.md`:
 2. **Matriz RBAC** explícita (regra 02; ganha o `PROPRIETARIO` na Fase 0.3a).
 3. **Zod obrigatório** em toda rota `POST`/`PUT`/`PATCH` com payload.
 4. **Checklist de cota/feature**: todo recurso novo declara se exige `featureGuard` ou `assertQuota`.
-5. **Regras de histórico, concorrência (`FOR UPDATE`) e exclusão que preserva histórico** (regra 02).
+5. **Regras de histórico, concorrência (`FOR UPDATE` / `comTravaDaClinica`) e exclusão que preserva histórico** (regra 02).
 
 ### 4.2. Skills da Esteira (`.agents/skills/` ↔ `.claude/skills/`)
 

@@ -56,7 +56,7 @@ Um achado só é **Bloqueador** com um teste que falha demonstrando o problema:
 - O teste deve falhar **pelo motivo do achado** (status, dado vazado, gravação indevida), não por erro de setup. Se falhar por setup, conserte o setup ou rebaixe para Suspeita.
 - **Nunca edite** código de produção nem specs existentes. Você está numa worktree isolada; o código do teste é copiado no relatório como evidência, e o arquivo é **apagado no fim da revisão**, depois da publicação. No Claude Code, o subagente `revisor` também devolve a worktree ao estado em que nasceu, para o harness removê-la (seção **Limpeza** de `.claude/agents/revisor.md`).
 
-Corrida (concorrência) raramente é reproduzível com mock: prove pela ordem das chamadas (ex.: `travarClinica` não foi chamado antes da leitura do modo; leitura feita fora do `tx`) com `expect(mock).toHaveBeenCalledBefore` ou inspecionando `mock.invocationCallOrder`.
+Corrida (concorrência) raramente é reproduzível com mock: prove pela ordem das chamadas (ex.: a trava do `comTravaDaClinica` não foi chamada antes da leitura do modo; leitura feita fora do `tx`) com `expect(mock).toHaveBeenCalledBefore` ou inspecionando `mock.invocationCallOrder`.
 
 Sem teste que falha → o achado vai para **Suspeitas**, com o motivo de não ter sido provado.
 

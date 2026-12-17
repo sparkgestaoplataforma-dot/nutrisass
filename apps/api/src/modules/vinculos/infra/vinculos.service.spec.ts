@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { prismaMock } from "@/shared/providers/__mocks__/prisma";
 import { CODIGOS_ERRO } from "@nutricao/shared";
 import {
@@ -10,7 +10,7 @@ import {
   compartilhamentoHistoricoAutorizado,
   fichaDoPaciente,
   pacienteNaClinica,
-  travarClinica,
+  comTravaDaClinica,
   relerPerfilDoAtor,
 } from "./vinculos.service";
 
@@ -106,14 +106,68 @@ describe("vinculos.service", () => {
     });
   });
 
-  describe("travarClinica", () => {
-    it("deve bloquear a linha da clínica informada com SELECT ... FOR UPDATE", async () => {
-      await travarClinica(prismaMock, CLINICA_A);
+  describe("comTravaDaClinica (SAASN-219)", () => {
+    function transacaoPeloMock() {
+      prismaMock.$transaction.mockImplementation((async (fn: (tx: typeof prismaMock) => unknown) =>
+        fn(prismaMock)) as never);
+    }
 
+    it("deve bloquear a linha da clínica com SELECT ... FOR NO KEY UPDATE", async () => {
+      transacaoPeloMock();
+
+      await comTravaDaClinica(CLINICA_A, async () => undefined);
+
+      expect(prismaMock.$transaction).toHaveBeenCalledOnce();
       expect(prismaMock.$queryRaw).toHaveBeenCalledOnce();
       const [sql, clinicaId] = prismaMock.$queryRaw.mock.calls[0] as unknown as [TemplateStringsArray, string];
-      expect(sql.join("?")).toBe('SELECT "id" FROM "clinicas" WHERE "id" = ? FOR UPDATE');
+      expect(sql.join("?")).toBe('SELECT "id" FROM "clinicas" WHERE "id" = ? FOR NO KEY UPDATE');
       expect(clinicaId).toBe(CLINICA_A);
+    });
+
+    it("deve travar a clínica antes de executar o callback, com o tx da transação", async () => {
+      transacaoPeloMock();
+      const callback = vi.fn(async (tx: unknown) => {
+        await (tx as typeof prismaMock).clinicaUsuario.count();
+      });
+
+      await comTravaDaClinica(CLINICA_A, callback);
+
+      expect(callback).toHaveBeenCalledWith(prismaMock);
+      const trava = prismaMock.$queryRaw.mock.invocationCallOrder[0];
+      expect(trava).toBeLessThan(callback.mock.invocationCallOrder[0]);
+      expect(trava).toBeLessThan(prismaMock.clinicaUsuario.count.mock.invocationCallOrder[0]);
+    });
+
+    it("deve devolver o resultado do callback", async () => {
+      transacaoPeloMock();
+
+      await expect(comTravaDaClinica(CLINICA_A, async () => ({ ok: 1 }))).resolves.toEqual({ ok: 1 });
+    });
+
+    it("deve propagar o erro do callback para o $transaction (rollback)", async () => {
+      const erro = new Error("falhou no meio");
+      let rejeitouDentroDaTransacao = false;
+      prismaMock.$transaction.mockImplementation((async (fn: (tx: typeof prismaMock) => Promise<unknown>) =>
+        fn(prismaMock).catch((e: unknown) => {
+          rejeitouDentroDaTransacao = true;
+          throw e;
+        })) as never);
+
+      await expect(
+        comTravaDaClinica(CLINICA_A, async () => {
+          throw erro;
+        }),
+      ).rejects.toBe(erro);
+      expect(rejeitouDentroDaTransacao).toBe(true);
+    });
+
+    it("não deve executar o callback se a trava falhar", async () => {
+      transacaoPeloMock();
+      prismaMock.$queryRaw.mockRejectedValue(new Error("lock timeout"));
+      const callback = vi.fn(async () => undefined);
+
+      await expect(comTravaDaClinica(CLINICA_A, callback)).rejects.toThrow("lock timeout");
+      expect(callback).not.toHaveBeenCalled();
     });
   });
 
