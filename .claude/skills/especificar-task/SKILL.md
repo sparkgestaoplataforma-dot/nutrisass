@@ -68,6 +68,7 @@ Arquivo(s): `<modulo>.service.spec.ts` / `<arquivo>.spec.ts`
 
 ## Critérios de Aceite
 - [ ] Segue Clean Architecture (zero `prisma` no controller; zero `api.*` direto em `.tsx`).
+- [ ] Toda rota nova declarada em `MATRIZ_ROTAS` (`apps/api/src/test/matriz-rotas.ts`).
 - [ ] Se rota clínica nova, adicionada em `apps/api/src/test/clinical-authorization.spec.ts`.
 - [ ] `npm run lint`, `npm test` e `npm run build` passando com 0 erros.
 ```

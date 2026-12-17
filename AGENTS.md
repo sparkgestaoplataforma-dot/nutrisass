@@ -85,7 +85,7 @@ Cada módulo em `apps/api/src/modules/<modulo>/` deve respeitar estritamente a s
 Todo desenvolvimento de feature ou correção de bug segue o ciclo **Red → Green → Refactor**:
 1. Escreva ou atualize o teste unitário primeiro (`*.spec.ts`).
 2. Implemente o código mínimo necessário para o teste passar.
-3. Se criar um novo endpoint clínico na API, adicione-o obrigatoriamente na matriz `clinicalEndpoints` em `apps/api/src/test/clinical-authorization.spec.ts`.
+3. Toda rota nova da API (clínica ou não) deve ser declarada em `MATRIZ_ROTAS` (`apps/api/src/test/matriz-rotas.ts`); sem isso o `npm test` falha. Se for endpoint clínico, adicione-o também na matriz `clinicalEndpoints` em `apps/api/src/test/clinical-authorization.spec.ts`.
 4. Antes de finalizar qualquer tarefa, execute e garanta `0` erros em:
    - `npm run lint` (TypeScript `tsc --noEmit` em todos os pacotes)
    - `npm test` (Vitest em `@nutricao/api` e `@nutricao/web`)
