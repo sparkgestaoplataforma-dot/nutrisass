@@ -1,5 +1,7 @@
-import type { output, ZodTypeAny } from "zod";
+import { z, type output, type ZodTypeAny } from "zod";
 import {
+  CHAVES_RECURSO,
+  StatusAssinatura,
   cotasCortesiaJsonSchema,
   cotasJsonSchema,
   efeitoAdicionalSchema,
@@ -30,7 +32,24 @@ import { CODIGO_PLANO_PADRAO } from "@/modules/assinaturas/infra/assinaturas.ser
 
 const chaveCache = (clinicaId: string) => `entitlements:${clinicaId}`;
 
-/** Valida um JSON do banco; inválido vira `null` e é logado, sem derrubar a requisição. */
+/**
+ * Formato exato do `LimitesClinica` em cache. Um valor fora dele (gravado por uma versão
+ * anterior, sem uma chave de cota ou recurso nova, ou adulterado) vale como *miss*: a
+ * leitura nunca devolve cota `undefined`, que deixaria a trava aberta.
+ */
+const limitesEmCacheSchema = z
+  .object({
+    status: z.enum(Object.values(StatusAssinatura) as [StatusAssinatura, ...StatusAssinatura[]]),
+    planoCodigo: z.string(),
+    cotas: cotasJsonSchema,
+    recursos: z
+      .object(Object.fromEntries(Object.values(CHAVES_RECURSO).map((r) => [r, z.boolean()])))
+      .strict(),
+    toleranciaAte: z.string().datetime().nullable(),
+  })
+  .strict();
+
+/** Valida o efeito de um adicional; inválido vira `null` (ignorado) e é logado, sem derrubar a requisição. */
 function validarJson<S extends ZodTypeAny>(
   schema: S,
   valor: unknown,
@@ -43,14 +62,42 @@ function validarJson<S extends ZodTypeAny>(
   return null;
 }
 
+/**
+ * Valida um JSON chave por chave com o `shape` do schema da F1.1: as chaves válidas são
+ * mantidas e só a inválida (ou ausente, quando o schema não tem padrão) fica de fora e
+ * cai no Gratuito no motor. Assim, uma chave nova gravada por uma migration que este
+ * código ainda não conhece não derruba o plano inteiro. Chave desconhecida é ignorada.
+ */
+function validarPorChave<S extends Record<string, ZodTypeAny>>(
+  shape: S,
+  json: unknown,
+  origem: string,
+  clinicaId: string,
+): Partial<{ [K in keyof S]: output<S[K]> }> {
+  const objeto = json !== null && typeof json === "object" && !Array.isArray(json) ? (json as Record<string, unknown>) : {};
+  const validos: Partial<{ [K in keyof S]: output<S[K]> }> = {};
+  const problemas = Object.keys(objeto).filter((chave) => !(chave in shape));
+  for (const [chave, schema] of Object.entries(shape) as [keyof S & string, ZodTypeAny][]) {
+    const resultado = schema.safeParse(objeto[chave]);
+    if (!resultado.success) problemas.push(chave);
+    else if (resultado.data !== undefined) validos[chave] = resultado.data;
+  }
+  if (problemas.length > 0 || objeto !== json) {
+    console.error(
+      `[Limites] JSON inválido em ${origem} (clínica ${clinicaId}), chaves: ${problemas.join(", ") || "(não é objeto)"}; elas caem no Gratuito.`,
+    );
+  }
+  return validos;
+}
+
 function paraPlano(
   plano: { codigo: string; cotasJson: unknown; recursosJson: unknown },
   clinicaId: string,
 ): PlanoParaLimites {
   return {
     codigo: plano.codigo,
-    cotas: validarJson(cotasJsonSchema, plano.cotasJson, `Plano ${plano.codigo}.cotasJson`, clinicaId),
-    recursos: validarJson(recursosJsonSchema, plano.recursosJson, `Plano ${plano.codigo}.recursosJson`, clinicaId),
+    cotas: validarPorChave(cotasJsonSchema.shape, plano.cotasJson, `Plano ${plano.codigo}.cotasJson`, clinicaId),
+    recursos: validarPorChave(recursosJsonSchema.shape, plano.recursosJson, `Plano ${plano.codigo}.recursosJson`, clinicaId),
   };
 }
 
@@ -71,8 +118,8 @@ async function calcularDoBanco(clinicaId: string, agora: Date) {
     prisma.plano.findUnique({ where: { codigo: CODIGO_PLANO_PADRAO }, select: selectPlano }),
     prisma.cortesiaClinica.findMany({
       where: { clinicaId, OR: [{ validoAte: null }, { validoAte: { gt: agora } }] },
-      select: { cotasJson: true, recursosJson: true, validoAte: true, criadoEm: true },
-      orderBy: { criadoEm: "asc" },
+      select: { id: true, cotasJson: true, recursosJson: true, validoAte: true, criadoEm: true },
+      orderBy: [{ criadoEm: "asc" }, { id: "asc" }],
     }),
   ]);
 
@@ -81,11 +128,15 @@ async function calcularDoBanco(clinicaId: string, agora: Date) {
   }
 
   const cortesiasValidadas: CortesiaParaLimites[] = cortesias.map((c) => ({
-    cotas: c.cotasJson === null ? null : validarJson(cotasCortesiaJsonSchema, c.cotasJson, "CortesiaClinica.cotasJson", clinicaId),
+    id: c.id,
+    cotas:
+      c.cotasJson === null
+        ? null
+        : validarPorChave(cotasCortesiaJsonSchema.shape, c.cotasJson, "CortesiaClinica.cotasJson", clinicaId),
     recursos:
       c.recursosJson === null
         ? null
-        : validarJson(recursosCortesiaJsonSchema, c.recursosJson, "CortesiaClinica.recursosJson", clinicaId),
+        : validarPorChave(recursosCortesiaJsonSchema.shape, c.recursosJson, "CortesiaClinica.recursosJson", clinicaId),
     validoAte: c.validoAte,
     criadoEm: c.criadoEm,
   }));
@@ -110,12 +161,16 @@ async function calcularDoBanco(clinicaId: string, agora: Date) {
 async function lerCache(clinicaId: string): Promise<LimitesClinica | null> {
   const bruto = await redisGet(chaveCache(clinicaId));
   if (!bruto) return null;
+  let valor: unknown;
   try {
-    return JSON.parse(bruto) as LimitesClinica;
+    valor = JSON.parse(bruto);
   } catch {
-    console.error(`[Limites] Cache corrompido para a clínica ${clinicaId}; recalculando.`);
-    return null;
+    valor = undefined;
   }
+  const resultado = limitesEmCacheSchema.safeParse(valor);
+  if (resultado.success) return resultado.data as LimitesClinica;
+  console.error(`[Limites] Cache inválido para a clínica ${clinicaId}; recalculando.`);
+  return null;
 }
 
 /** Limites efetivos da clínica da sessão: cache quando houver, banco no *miss*. */

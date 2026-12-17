@@ -53,7 +53,7 @@ const pacoteProfissionais = (quantidade = 1, multiplicavel = true): AdicionalCon
 });
 
 function cortesia(parcial: Partial<CortesiaParaLimites>): CortesiaParaLimites {
-  return { cotas: null, recursos: null, validoAte: null, criadoEm: ONTEM, ...parcial };
+  return { id: "cortesia-1", cotas: null, recursos: null, validoAte: null, criadoEm: ONTEM, ...parcial };
 }
 
 describe("calcularEntitlements (SAASN-207)", () => {
@@ -160,10 +160,9 @@ describe("calcularEntitlements (SAASN-207)", () => {
   });
 
   describe("cortesias", () => {
-    it("deve aplicar cortesia vigente substituindo o valor do plano e dos add-ons", () => {
+    it("deve aplicar cortesia vigente substituindo o valor do plano", () => {
       const limites = calcularEntitlements(
         entrada({
-          adicionais: [pacoteProfissionais()],
           cortesias: [
             cortesia({
               cotas: { max_profissionais_clinicos: 3, max_questionarios: null },
@@ -178,6 +177,40 @@ describe("calcularEntitlements (SAASN-207)", () => {
       expect(limites.cotas.max_questionarios).toBeNull();
       expect(limites.cotas.max_secretarias).toBe(COTAS_PLUS.max_secretarias);
       expect(limites.recursos.relatorios_completos).toBe(false);
+    });
+
+    // A cortesia troca o valor do PLANO; o que a clínica paga soma por cima (decisão do PR #48).
+    it("deve manter o pacote pago somando por cima da cortesia (cortesia 4 + pacote 5 → 9)", () => {
+      const limites = calcularEntitlements(
+        entrada({
+          adicionais: [pacoteProfissionais()],
+          cortesias: [cortesia({ cotas: { max_profissionais_clinicos: 4 } })],
+        }),
+      );
+
+      expect(limites.cotas.max_profissionais_clinicos).toBe(4 + 5);
+    });
+
+    it("deve manter ilimitada a cota de um adicional pago mesmo com cortesia numérica na mesma chave", () => {
+      const limites = calcularEntitlements(
+        entrada({
+          adicionais: [{ efeito: { tipo: "COTA_ILIMITADA", cota: "max_questionarios" }, quantidade: 1, multiplicavel: false }],
+          cortesias: [cortesia({ cotas: { max_questionarios: 20 } })],
+        }),
+      );
+
+      expect(limites.cotas.max_questionarios).toBeNull();
+    });
+
+    it("deve manter ligado o recurso de um adicional pago mesmo com cortesia que o desliga", () => {
+      const limites = calcularEntitlements(
+        entrada({
+          adicionais: [{ efeito: { tipo: "LIBERA_RECURSO", recurso: "relatorios_completos" }, quantidade: 1, multiplicavel: false }],
+          cortesias: [cortesia({ recursos: { relatorios_completos: false } })],
+        }),
+      );
+
+      expect(limites.recursos.relatorios_completos).toBe(true);
     });
 
     it("deve tratar cortesia com validoAte nulo como indeterminada", () => {
@@ -212,11 +245,19 @@ describe("calcularEntitlements (SAASN-207)", () => {
       expect(limites.cotas.max_secretarias).toBe(9);
       expect(limites.cotas.max_questionarios).toBe(7);
     });
+
+    it("deve desempatar pelo id as cortesias criadas no mesmo instante, qualquer que seja a ordem recebida", () => {
+      const a = cortesia({ id: "a", cotas: { max_secretarias: 6 }, criadoEm: AGORA });
+      const b = cortesia({ id: "b", cotas: { max_secretarias: 8 }, criadoEm: AGORA });
+
+      expect(calcularEntitlements(entrada({ cortesias: [a, b] })).cotas.max_secretarias).toBe(8);
+      expect(calcularEntitlements(entrada({ cortesias: [b, a] })).cotas.max_secretarias).toBe(8);
+    });
   });
 
   describe("falha fechada", () => {
     it("deve cair no plano GRATUITO do banco quando o JSON do plano contratado for inválido", () => {
-      const planoInvalido: PlanoParaLimites = { codigo: "PLUS", cotas: null, recursos: null };
+      const planoInvalido: PlanoParaLimites = { codigo: "PLUS", cotas: {}, recursos: {} };
 
       const limites = calcularEntitlements(entrada({ plano: planoInvalido }));
 
@@ -231,8 +272,25 @@ describe("calcularEntitlements (SAASN-207)", () => {
       expect(limites.cotas).toEqual(COTAS_GRATUITAS);
     });
 
+    it("deve cair no Gratuito só na chave que faltar no plano contratado, mantendo as demais", () => {
+      const { max_alimentos_custom: _ausente, ...cotasSemUmaChave } = COTAS_PLUS;
+      const plano: PlanoParaLimites = { codigo: "PLUS", cotas: cotasSemUmaChave, recursos: {} };
+
+      const limites = calcularEntitlements(entrada({ plano }));
+
+      expect(limites.planoCodigo).toBe("PLUS");
+      expect(limites.cotas).toEqual({ ...COTAS_PLUS, max_alimentos_custom: COTAS_GRATUITAS.max_alimentos_custom });
+      expect(limites.recursos).toEqual({ relatorios_completos: false });
+    });
+
+    it("deve manter null (ilimitado) do plano como valor válido, sem cair no Gratuito", () => {
+      const plano: PlanoParaLimites = { codigo: "PRO", cotas: { ...COTAS_PLUS, max_questionarios: null }, recursos: {} };
+
+      expect(calcularEntitlements(entrada({ plano })).cotas.max_questionarios).toBeNull();
+    });
+
     it("deve cair nas cotas gratuitas quando uma chave não existir em lugar nenhum", () => {
-      const ilegivel: PlanoParaLimites = { codigo: "GRATUITO", cotas: null, recursos: null };
+      const ilegivel: PlanoParaLimites = { codigo: "GRATUITO", cotas: {}, recursos: {} };
 
       const limites = calcularEntitlements(
         entrada({ plano: { ...ilegivel, codigo: "PRO" }, planoGratuito: ilegivel }),
