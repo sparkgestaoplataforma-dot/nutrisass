@@ -157,6 +157,24 @@ describe("GET /api/assinaturas/meus-limites (SAASN-209)", () => {
     expect(res.texto).not.toContain(OUTRA_CLINICA);
   });
 
+  it("não deve mostrar a fatura vencida à SECRETARIA, só ao PROPRIETARIO", async () => {
+    vi.mocked(obterEntitlements).mockResolvedValue({
+      ...LIMITES_GRATUITO,
+      status: "EM_TOLERANCIA",
+      planoCodigo: "PLUS",
+      toleranciaAte: "2026-12-20T00:00:00.000Z",
+    });
+
+    const secretaria = await get("/api/assinaturas/meus-limites", tokenDaClinica("SECRETARIA"));
+    expect(secretaria.status).toBe(200);
+    expect(secretaria.body.data).toMatchObject({ status: "ATIVA", toleranciaAte: null });
+    expect(secretaria.texto).not.toMatch(/EM_TOLERANCIA|2026-12-20/);
+
+    const proprietario = await get("/api/assinaturas/meus-limites", tokenDaClinica("PROPRIETARIO"));
+    expect(proprietario.status).toBe(200);
+    expect(proprietario.body.data).toMatchObject({ status: "EM_TOLERANCIA", toleranciaAte: "2026-12-20T00:00:00.000Z" });
+  });
+
   it("não deve conter campos de preço ou gateway na resposta", async () => {
     const res = await get("/api/assinaturas/meus-limites", tokenDaClinica("SECRETARIA"));
 

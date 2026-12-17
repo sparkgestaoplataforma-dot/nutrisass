@@ -538,6 +538,7 @@ Expor ao front os limites e o uso atual da clínica, para a interface desabilita
 
 #### Matriz de Segurança, Multi-Tenancy e Plano
 - `authMiddleware`; **todos os perfis** leem (a SECRETARIA precisa saber se pode cadastrar outra secretária). Sem dado financeiro. Rotas financeiras (Fase 2/4) usam `roleGuard('PROPRIETARIO')`.
+- Status de cobrança só para o PROPRIETARIO (decisão do PR #51, mesmo critério do `roleGuard('PROPRIETARIO')`, que libera o modo AUTONOMO): para os demais perfis, `EM_TOLERANCIA` e `CANCELAMENTO_AGENDADO` saem como `ATIVA` e `toleranciaAte` como `null`.
 - Não é rota clínica: não entra em `clinical-authorization.spec.ts`.
 
 #### Plano de Testes (TDD)

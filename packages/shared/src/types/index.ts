@@ -81,13 +81,17 @@ export interface UsoCota {
 /**
  * Resposta de `GET /api/assinaturas/meus-limites` (SAASN-209): limites efetivos e uso
  * atual da clínica da sessão, para a interface antecipar o `402`. Lida por todos os
- * perfis, por isso não traz preço, gateway nem dado de cobrança.
+ * perfis, por isso não traz preço nem gateway, e a cobrança só aparece ao PROPRIETARIO.
  */
 export interface MeusLimites {
+  /**
+   * Status da assinatura. Para quem não é PROPRIETARIO (fora do modo AUTONOMO),
+   * `EM_TOLERANCIA` e `CANCELAMENTO_AGENDADO` chegam como `ATIVA`.
+   */
   status: StatusAssinatura;
   /** Plano que vale para a clínica agora (o Gratuito quando `status` é `GRATUITO`). */
   plano: { codigo: string; nome: string };
-  /** ISO 8601; preenchido apenas quando a assinatura está `EM_TOLERANCIA`. */
+  /** ISO 8601; só para o PROPRIETARIO, quando a assinatura está `EM_TOLERANCIA`. */
   toleranciaAte: string | null;
   quotas: Record<ChaveCota, UsoCota>;
   features: Record<ChaveRecurso, boolean>;
