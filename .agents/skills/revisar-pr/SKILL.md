@@ -54,7 +54,7 @@ Um achado só é **Bloqueador** com um teste que falha demonstrando o problema:
 - Escreva o teste **num arquivo novo** com sufixo `.revisor.spec.ts`, ao lado do spec existente do módulo (ou em `apps/api/src/test/`), reaproveitando os mocks do spec vizinho (`prismaMock`, `supertest` no `app`).
 - Rode só ele: `npx vitest run <caminho> --root apps/api` (ou `--root apps/web`).
 - O teste deve falhar **pelo motivo do achado** (status, dado vazado, gravação indevida), não por erro de setup. Se falhar por setup, conserte o setup ou rebaixe para Suspeita.
-- **Nunca edite** código de produção nem specs existentes. Você está numa worktree isolada; o teste fica como evidência e é copiado no relatório.
+- **Nunca edite** código de produção nem specs existentes. Você está numa worktree isolada; o código do teste é copiado no relatório como evidência, e o arquivo é **apagado no fim da revisão**, depois da publicação. No Claude Code, o subagente `revisor` também devolve a worktree ao estado em que nasceu, para o harness removê-la (seção **Limpeza** de `.claude/agents/revisor.md`).
 
 Corrida (concorrência) raramente é reproduzível com mock: prove pela ordem das chamadas (ex.: `travarClinica` não foi chamado antes da leitura do modo; leitura feita fora do `tx`) com `expect(mock).toHaveBeenCalledBefore` ou inspecionando `mock.invocationCallOrder`.
 
