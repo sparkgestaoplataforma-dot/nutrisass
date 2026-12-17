@@ -7,6 +7,7 @@ import {
   ehContextoDeClinicaIndisponivel,
   selecionarClinicaComContexto,
 } from './sessao';
+import { CHAVE_MEUS_LIMITES } from '@/hooks/useEntitlements';
 
 function erroHttp(status: number, data: unknown) {
   const headers = new AxiosHeaders();
@@ -131,6 +132,15 @@ describe('sessão e clínica ativa', () => {
 
       expect(queryClient.getQueryCache().getAll()).toHaveLength(0);
       expect(queryClient.getQueryData(['pacientes'])).toBeUndefined();
+    });
+
+    it('descarta os limites e o uso da clínica anterior (SAASN-209)', () => {
+      const queryClient = new QueryClient();
+      queryClient.setQueryData([...CHAVE_MEUS_LIMITES], { plano: { codigo: 'PRO', nome: 'Pro' } });
+
+      descartarDadosDaClinica(queryClient);
+
+      expect(queryClient.getQueryData([...CHAVE_MEUS_LIMITES])).toBeUndefined();
     });
 
     it('também descarta mutações pendentes da clínica anterior', () => {

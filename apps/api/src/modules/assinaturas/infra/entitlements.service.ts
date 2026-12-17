@@ -12,12 +12,12 @@ import {
 import { prisma, type Prisma } from "@/shared/providers/prisma";
 import { redisDel, redisGet, redisSetComValidade } from "@/shared/providers/redis";
 import {
+  CODIGO_PLANO_GRATUITO,
   calcularEntitlements,
   segundosDeValidadeDoCache,
   type CortesiaParaLimites,
   type PlanoParaLimites,
 } from "@/modules/assinaturas/domain/calcular-entitlements";
-import { CODIGO_PLANO_PADRAO } from "@/modules/assinaturas/infra/assinaturas.service";
 
 /**
  * Limites efetivos da clínica (SAASN-207, regra 05 §1), com cache no Redis.
@@ -122,7 +122,7 @@ async function calcularDoBanco(db: ClienteBanco, clinicaId: string, agora: Date)
         adicionais: { select: { quantidade: true, adicional: { select: { multiplicavel: true, efeitoJson: true } } } },
       },
     }),
-    db.plano.findUnique({ where: { codigo: CODIGO_PLANO_PADRAO }, select: selectPlano }),
+    db.plano.findUnique({ where: { codigo: CODIGO_PLANO_GRATUITO }, select: selectPlano }),
     db.cortesiaClinica.findMany({
       where: { clinicaId, OR: [{ validoAte: null }, { validoAte: { gt: agora } }] },
       select: { id: true, cotasJson: true, recursosJson: true, validoAte: true, criadoEm: true },
