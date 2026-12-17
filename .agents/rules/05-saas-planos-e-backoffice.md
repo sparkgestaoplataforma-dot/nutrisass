@@ -15,6 +15,10 @@
   1. **Feature Flag (`boolean`)**: verificada nas rotas via `featureGuard('chave')` → HTTP `402` com `codigo: 'FEATURE_LOCKED'`.
   2. **Quota (`number | null`, onde `null` = ilimitado)**: verificada dentro de `prisma.$transaction` nos Services via `assertQuota(tx, clinicaId, 'chave', incremento = 1)` → HTTP `402` com `codigo: 'QUOTA_EXCEEDED'` quando `uso + incremento > limite`. A própria trava bloqueia a linha da clínica e conta o uso pelo contador único do módulo `assinaturas` (o chamador não passa o total).
 - **Add-ons valem em cima de qualquer plano**, inclusive o Gratuito.
+- **Motor (SAASN-207)**: `calcularEntitlements` (função pura em `assinaturas/domain/calcular-entitlements.ts`) é o único lugar que decide qual plano vale; `obterEntitlements(clinicaId)` (`assinaturas/infra/entitlements.service.ts`) lê o banco filtrando por `clinicaId` **da sessão**, valida os JSONs com os schemas de `@nutricao/shared` e guarda o resultado no Redis por até 300s (menos, se uma cortesia vencer antes).
+  - **O `status` manda na base**: `GRATUITO` → plano GRATUITO do catálogo, mesmo que o `planoId` aponte para outro; os demais status → plano contratado. A coerência entre `status` e `planoId` é do service que troca de plano (F3.4).
+  - **Falha fechada**: JSON inválido no banco é logado e cai no Gratuito (adicional ou cortesia inválidos são ignorados); clínica sem assinatura responde como Gratuito.
+  - **`invalidarEntitlements(clinicaId)` é obrigatório depois de toda escrita** em assinatura, adicional ou cortesia (depois do commit da transação). A clínica recém-criada dispensa: ainda não há cache para ela.
 - **Cortesias** (`CortesiaClinica`): **substituem** o valor do plano por chave (a mais recente vence); `validoAte` com data ou nulo (indeterminada, até o operador remover).
 - **Nome do módulo**: `apps/api/src/modules/assinaturas/` (o diretório `modulos/` já pertence às seções de questionários).
 - **Frontend**: componentes consultam limites e uso via `useEntitlements()` e disparam o modal de upgrade ao receber `402`.
