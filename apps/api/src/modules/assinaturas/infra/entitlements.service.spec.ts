@@ -1,8 +1,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { CHAVES_COTA, COTAS_GRATUITAS, type LimitesClinica } from "@nutricao/shared";
+import { mockDeep } from "vitest-mock-extended";
+import type { PrismaClient } from "../../../../prisma/generated/client";
 import { prismaMock } from "@/shared/providers/__mocks__/prisma";
 import { redisDel, redisGet, redisSetComValidade } from "@/shared/providers/redis";
-import { invalidarEntitlements, obterEntitlements } from "./entitlements.service";
+import { invalidarEntitlements, lerEntitlementsNaTransacao, obterEntitlements } from "./entitlements.service";
 
 vi.mock("@/shared/providers/redis", () => ({
   redisGet: vi.fn(),
@@ -267,6 +269,28 @@ describe("entitlements.service (SAASN-207)", () => {
       await obterEntitlements(CLINICA);
 
       expect(prismaMock.assinaturaClinica.findUnique).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  describe("lerEntitlementsNaTransacao (SAASN-208)", () => {
+    it("deve calcular pela transação recebida, sem ler nem gravar o cache", async () => {
+      const tx = mockDeep<PrismaClient>();
+      tx.assinaturaClinica.findUnique.mockResolvedValue(assinaturaDb() as never);
+      tx.plano.findUnique.mockResolvedValue(PLANO_GRATUITO_DB as never);
+      tx.cortesiaClinica.findMany.mockResolvedValue([] as never);
+      vi.mocked(redisGet).mockResolvedValue(JSON.stringify({ ...LIMITES_PLUS, planoCodigo: "PRO" }));
+
+      await expect(lerEntitlementsNaTransacao(tx as never, CLINICA)).resolves.toEqual(LIMITES_PLUS);
+
+      expect(tx.assinaturaClinica.findUnique).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { clinicaId: CLINICA } }),
+      );
+      expect(tx.cortesiaClinica.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: expect.objectContaining({ clinicaId: CLINICA }) }),
+      );
+      expect(prismaMock.assinaturaClinica.findUnique).not.toHaveBeenCalled();
+      expect(redisGet).not.toHaveBeenCalled();
+      expect(redisSetComValidade).not.toHaveBeenCalled();
     });
   });
 

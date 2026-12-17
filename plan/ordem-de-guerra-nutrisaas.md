@@ -31,7 +31,7 @@ A vitrine tem **3 planos** e o **Pro é a âncora de preço** (o antigo VIP saiu
 | Profissionais clínicos (vínculos ATIVOS `PROPRIETARIO` + `ADMIN` + `NUTRICIONISTA`) | `max_profissionais_clinicos` | 1 | 1 | 5 |
 | Secretárias (vínculos ATIVOS `SECRETARIA`) | `max_secretarias` | 1 | 1 | 3 |
 | Templates de plano alimentar (`isTemplate`) | `max_templates_plano` | 2 | ilimitado | ilimitado |
-| Questionários personalizados | `max_questionarios` | 1 | ilimitado | ilimitado |
+| Questionários ativos (o padrão do onboarding conta: o padrão + 1 próprio no Gratuito) | `max_questionarios` | 2 | ilimitado | ilimitado |
 | Alimentos próprios (TACO sempre livre) | `max_alimentos_custom` | 10 | ilimitado | ilimitado |
 | Relatórios gerenciais completos e impressão | `relatorios_completos` | últimos 30 dias | ✅ | ✅ |
 | Módulos futuros (`SAASN-36` logo, `SAASN-163` envio de medidas, chatbot) | uma chave de recurso por módulo | ❌ | ❌ | ✅ |
