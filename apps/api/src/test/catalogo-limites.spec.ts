@@ -29,6 +29,27 @@ function jsonsDaLinha(codigo: string): unknown[] {
   return [...linha.matchAll(/'(\{.*?\})'/g)].map((m) => JSON.parse(m[1]));
 }
 
+/**
+ * Cotas do plano como ficam depois de todas as migrations: as do INSERT do catálogo com
+ * os `jsonb_set` das migrations posteriores aplicados (ex.: SAASN-208, Gratuito com 2
+ * questionários). A migration aplicada nunca é editada; o ajuste vem numa nova.
+ */
+function cotasAposMigrations(codigo: string): Record<string, unknown> {
+  const cotas = { ...(jsonsDaLinha(codigo)[0] as Record<string, unknown>) };
+  const posteriores = readdirSync(PASTA_MIGRATIONS)
+    .filter((p) => pastaCatalogo && p > pastaCatalogo && !p.endsWith(".toml"))
+    .sort();
+  const ajuste =
+    /UPDATE "planos"\s+SET "cotas_json" = jsonb_set\("cotas_json", '\{(\w+)\}', '([^']+)'::jsonb\)[^;]*?WHERE "codigo" = '(\w+)'/g;
+  for (const pasta of posteriores) {
+    const sql = readFileSync(join(PASTA_MIGRATIONS, pasta, "migration.sql"), "utf8");
+    for (const [, chave, valor, alvo] of sql.matchAll(ajuste)) {
+      if (alvo === codigo) cotas[chave] = JSON.parse(valor);
+    }
+  }
+  return cotas;
+}
+
 const PLANOS = ["GRATUITO", "PLUS", "PRO"] as const;
 const ADICIONAIS = [
   "PACOTE_PROFISSIONAIS",
@@ -46,15 +67,15 @@ describe("catálogo de limites (SAASN-205)", () => {
       max_profissionais_clinicos: 1,
       max_secretarias: 1,
       max_templates_plano: 2,
-      max_questionarios: 1,
+      // O questionário padrão do onboarding ocupa a cota: o padrão + 1 próprio (SAASN-208).
+      max_questionarios: 2,
       max_alimentos_custom: 10,
     });
   });
 
   it("deve aceitar no cotasJsonSchema os valores dos planos GRATUITO, PLUS e PRO da migration", () => {
     expect(pastaCatalogo).toBeDefined();
-    const [cotasGratuito] = jsonsDaLinha("GRATUITO");
-    expect(cotasJsonSchema.parse(cotasGratuito)).toEqual(COTAS_GRATUITAS);
+    expect(cotasJsonSchema.parse(cotasAposMigrations("GRATUITO"))).toEqual(COTAS_GRATUITAS);
 
     for (const codigo of PLANOS) {
       const [cotas, recursos] = jsonsDaLinha(codigo);

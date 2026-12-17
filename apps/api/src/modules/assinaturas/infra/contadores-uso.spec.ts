@@ -1,56 +1,61 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, beforeEach } from "vitest";
 import { CHAVES_COTA } from "@nutricao/shared";
-import { prismaMock } from "@/shared/providers/__mocks__/prisma";
+import { mockDeep, mockReset } from "vitest-mock-extended";
+import type { PrismaClient } from "../../../../prisma/generated/client";
 import { contarUso } from "./contadores-uso";
 
 const CLINICA = "clinica-1";
-const tx = prismaMock as never;
+/** `tx` próprio, separado do `prisma` global mockado: um acesso fora da transação não passa despercebido. */
+const txMock = mockDeep<PrismaClient>();
+const tx = txMock as never;
 
 describe("contarUso (SAASN-208)", () => {
+  beforeEach(() => mockReset(txMock));
+
   it("contarUso deve contar o PROPRIETARIO como profissional clínico", async () => {
-    prismaMock.clinicaUsuario.count.mockResolvedValue(3);
+    txMock.clinicaUsuario.count.mockResolvedValue(3);
 
     await expect(contarUso(tx, CLINICA, CHAVES_COTA.MAX_PROFISSIONAIS_CLINICOS)).resolves.toBe(3);
-    expect(prismaMock.clinicaUsuario.count).toHaveBeenCalledWith({
+    expect(txMock.clinicaUsuario.count).toHaveBeenCalledWith({
       where: { clinicaId: CLINICA, status: "ATIVO", perfil: { in: ["PROPRIETARIO", "ADMIN", "NUTRICIONISTA"] } },
     });
   });
 
   it("deve contar só os vínculos ATIVOS de SECRETARIA da clínica", async () => {
-    prismaMock.clinicaUsuario.count.mockResolvedValue(1);
+    txMock.clinicaUsuario.count.mockResolvedValue(1);
 
     await expect(contarUso(tx, CLINICA, CHAVES_COTA.MAX_SECRETARIAS)).resolves.toBe(1);
-    expect(prismaMock.clinicaUsuario.count).toHaveBeenCalledWith({
+    expect(txMock.clinicaUsuario.count).toHaveBeenCalledWith({
       where: { clinicaId: CLINICA, status: "ATIVO", perfil: "SECRETARIA" },
     });
   });
 
   it("deve contar só os planos alimentares template da clínica", async () => {
-    prismaMock.planoAlimentar.count.mockResolvedValue(2);
+    txMock.planoAlimentar.count.mockResolvedValue(2);
 
     await expect(contarUso(tx, CLINICA, CHAVES_COTA.MAX_TEMPLATES_PLANO)).resolves.toBe(2);
-    expect(prismaMock.planoAlimentar.count).toHaveBeenCalledWith({ where: { clinicaId: CLINICA, isTemplate: true } });
+    expect(txMock.planoAlimentar.count).toHaveBeenCalledWith({ where: { clinicaId: CLINICA, isTemplate: true } });
   });
 
   it("deve contar só os questionários ativos da clínica", async () => {
-    prismaMock.questionario.count.mockResolvedValue(4);
+    txMock.questionario.count.mockResolvedValue(4);
 
     await expect(contarUso(tx, CLINICA, CHAVES_COTA.MAX_QUESTIONARIOS)).resolves.toBe(4);
-    expect(prismaMock.questionario.count).toHaveBeenCalledWith({ where: { clinicaId: CLINICA, ativo: true } });
+    expect(txMock.questionario.count).toHaveBeenCalledWith({ where: { clinicaId: CLINICA, ativo: true } });
   });
 
   it("deve contar só os alimentos ativos da própria clínica (a TACO, sem clinicaId, fica de fora)", async () => {
-    prismaMock.alimento.count.mockResolvedValue(7);
+    txMock.alimento.count.mockResolvedValue(7);
 
     await expect(contarUso(tx, CLINICA, CHAVES_COTA.MAX_ALIMENTOS_CUSTOM)).resolves.toBe(7);
-    expect(prismaMock.alimento.count).toHaveBeenCalledWith({ where: { clinicaId: CLINICA, ativo: true } });
+    expect(txMock.alimento.count).toHaveBeenCalledWith({ where: { clinicaId: CLINICA, ativo: true } });
   });
 
   it("deve ter um contador para cada chave de cota", async () => {
-    prismaMock.clinicaUsuario.count.mockResolvedValue(0);
-    prismaMock.planoAlimentar.count.mockResolvedValue(0);
-    prismaMock.questionario.count.mockResolvedValue(0);
-    prismaMock.alimento.count.mockResolvedValue(0);
+    txMock.clinicaUsuario.count.mockResolvedValue(0);
+    txMock.planoAlimentar.count.mockResolvedValue(0);
+    txMock.questionario.count.mockResolvedValue(0);
+    txMock.alimento.count.mockResolvedValue(0);
 
     for (const chave of Object.values(CHAVES_COTA)) {
       await expect(contarUso(tx, CLINICA, chave)).resolves.toBe(0);

@@ -8,7 +8,9 @@ import { obterEntitlements } from '@/modules/assinaturas/infra/entitlements.serv
  * regra 05 §1). Recurso desligado → `402` com `codigo: 'FEATURE_LOCKED'`, que o cliente
  * usa para abrir o modal de upgrade.
  *
- * - Deve ser usado SEMPRE após `authMiddleware`: a clínica vem da sessão, nunca do payload.
+ * - Deve ser usado SEMPRE após `authMiddleware` (a clínica vem da sessão, nunca do payload)
+ *   e depois dos guards de perfil (`roleGuard`/`clinicalGuard`): quem não pode usar a rota
+ *   em plano nenhum recebe `403`, e não o `402` que abre o modal de upgrade.
  * - Vale para todos os perfis e modos (AUTONOMO inclusive): é limite comercial, não de
  *   permissão. Não substitui `roleGuard`/`clinicalGuard`.
  * - Lê os limites do cache (`obterEntitlements`). Recurso ausente nos limites = desligado.
