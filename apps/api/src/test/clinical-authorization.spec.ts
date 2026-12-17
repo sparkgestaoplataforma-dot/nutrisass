@@ -2062,7 +2062,9 @@ describe("perfil do ator relido depois da trava da clínica (SAASN-214)", () => 
     vinculoDoAtorMudaNaTrava("ADMIN");
 
     const criacao = await call("POST", "/api/usuarios", token, { ...formulario, perfil: "ADMIN" });
-    const edicao = await call("PUT", `/api/usuarios/${ALVO_ID}`, token, { nome: "Outro Nome" });
+    // A trava do POST já rebaixou o vínculo: o PUT volta a entrar como PROPRIETARIO, para o
+    // 403 vir da releitura depois da trava, e não do authMiddleware.
+    const edicao = await call("PUT", `/api/usuarios/${ALVO_ID}`, tokenFor("PROPRIETARIO"), { nome: "Outro Nome" });
 
     expect(criacao.status).toBe(403);
     expect(edicao.status).toBe(403);
@@ -2091,7 +2093,9 @@ describe("perfil do ator relido depois da trava da clínica (SAASN-214)", () => 
 
     const res = await call("DELETE", `/api/usuarios/${ALVO_ID}`, token);
 
+    // Mesmo código do authMiddleware: a tela volta para a seleção de clínica.
     expect(res.status).toBe(403);
+    expect(res.body).toMatchObject({ success: false, codigo: "VINCULO_INATIVO" });
     expect(db.clinicaUsuario.update).not.toHaveBeenCalled();
   });
 });

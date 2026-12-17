@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { prismaMock } from "@/shared/providers/__mocks__/prisma";
+import { CODIGOS_ERRO } from "@nutricao/shared";
 import {
   buscarVinculoUsuarioAtivo,
   listarClinicasAtivasDoUsuario,
@@ -133,7 +134,10 @@ describe("vinculos.service", () => {
     ])("deve retornar 403 quando o vínculo do ator estiver %s depois da trava", async (_caso, vinculo) => {
       prismaMock.clinicaUsuario.findUnique.mockResolvedValue(vinculo as never);
 
-      await expect(relerPerfilDoAtor(prismaMock, CLINICA_A, USUARIO)).rejects.toMatchObject({ statusCode: 403 });
+      await expect(relerPerfilDoAtor(prismaMock, CLINICA_A, USUARIO)).rejects.toMatchObject({
+        statusCode: 403,
+        codigo: CODIGOS_ERRO.VINCULO_INATIVO,
+      });
     });
   });
 
