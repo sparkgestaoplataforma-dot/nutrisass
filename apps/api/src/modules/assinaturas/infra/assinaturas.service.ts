@@ -1,7 +1,7 @@
 import type { Prisma } from '@/shared/providers/prisma';
 
 /** Código do plano que toda clínica recebe ao nascer (catálogo inserido pela migration da SAASN-205). */
-const CODIGO_PLANO_PADRAO = 'GRATUITO';
+export const CODIGO_PLANO_PADRAO = 'GRATUITO';
 
 /**
  * Cria a assinatura GRATUITO da clínica recém-criada (SAASN-206). Roda dentro da
