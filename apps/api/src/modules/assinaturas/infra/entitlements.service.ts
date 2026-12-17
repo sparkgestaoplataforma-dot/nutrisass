@@ -9,7 +9,7 @@ import {
   recursosJsonSchema,
   type LimitesClinica,
 } from "@nutricao/shared";
-import { prisma } from "@/shared/providers/prisma";
+import { prisma, type Prisma } from "@/shared/providers/prisma";
 import { redisDel, redisGet, redisSetComValidade } from "@/shared/providers/redis";
 import {
   calcularEntitlements,
@@ -25,6 +25,10 @@ import { CODIGO_PLANO_PADRAO } from "@/modules/assinaturas/infra/assinaturas.ser
  * - `clinicaId` vem sempre da sessão de quem chama (nunca do payload): é a chave do
  *   cache e o filtro de todas as leituras.
  * - Sem Redis (testes/dev) ou com o Redis fora, calcula a cada chamada.
+ * - O cache serve só para leitura (`featureGuard`, tela de limites). A trava de cota
+ *   (`assertQuota`, SAASN-208) lê pela transação, depois de travar a clínica, com
+ *   `lerEntitlementsNaTransacao`: um cálculo feito antes de um downgrade e gravado no
+ *   cache depois da invalidação deixaria a cota antiga valendo por até 300s.
  * - Toda escrita em assinatura, adicional ou cortesia chama `invalidarEntitlements`
  *   depois de gravar. A clínica recém-criada (`criarAssinaturaPadrao`) dispensa: ainda
  *   não existe cache para ela.
@@ -103,9 +107,12 @@ function paraPlano(
 
 const selectPlano = { codigo: true, cotasJson: true, recursosJson: true } as const;
 
-async function calcularDoBanco(clinicaId: string, agora: Date) {
+/** `PrismaClient` ou o `tx` de uma transação: o cálculo é o mesmo nos dois caminhos. */
+type ClienteBanco = Prisma.TransactionClient;
+
+async function calcularDoBanco(db: ClienteBanco, clinicaId: string, agora: Date) {
   const [assinatura, planoGratuito, cortesias] = await Promise.all([
-    prisma.assinaturaClinica.findUnique({
+    db.assinaturaClinica.findUnique({
       where: { clinicaId },
       select: {
         status: true,
@@ -115,8 +122,8 @@ async function calcularDoBanco(clinicaId: string, agora: Date) {
         adicionais: { select: { quantidade: true, adicional: { select: { multiplicavel: true, efeitoJson: true } } } },
       },
     }),
-    prisma.plano.findUnique({ where: { codigo: CODIGO_PLANO_PADRAO }, select: selectPlano }),
-    prisma.cortesiaClinica.findMany({
+    db.plano.findUnique({ where: { codigo: CODIGO_PLANO_PADRAO }, select: selectPlano }),
+    db.cortesiaClinica.findMany({
       where: { clinicaId, OR: [{ validoAte: null }, { validoAte: { gt: agora } }] },
       select: { id: true, cotasJson: true, recursosJson: true, validoAte: true, criadoEm: true },
       orderBy: [{ criadoEm: "asc" }, { id: "asc" }],
@@ -178,8 +185,18 @@ export async function obterEntitlements(clinicaId: string): Promise<LimitesClini
   const emCache = await lerCache(clinicaId);
   if (emCache) return emCache;
 
-  const { limites, validadeSegundos } = await calcularDoBanco(clinicaId, new Date());
+  const { limites, validadeSegundos } = await calcularDoBanco(prisma, clinicaId, new Date());
   await redisSetComValidade(chaveCache(clinicaId), JSON.stringify(limites), validadeSegundos);
+  return limites;
+}
+
+/**
+ * Limites efetivos lidos pela transação `tx`, sem ler nem gravar o cache. Exclusivo da
+ * trava de cota (`assertQuota`), que chama depois de `travarClinica`: o valor reflete o
+ * banco no momento da trava, nunca um cálculo antigo guardado no Redis.
+ */
+export async function lerEntitlementsNaTransacao(tx: Prisma.TransactionClient, clinicaId: string): Promise<LimitesClinica> {
+  const { limites } = await calcularDoBanco(tx, clinicaId, new Date());
   return limites;
 }
 

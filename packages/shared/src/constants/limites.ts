@@ -17,7 +17,7 @@ export const CHAVES_COTA = {
   MAX_SECRETARIAS: 'max_secretarias',
   /** Planos alimentares marcados como template. */
   MAX_TEMPLATES_PLANO: 'max_templates_plano',
-  /** Questionários personalizados. */
+  /** Questionários ativos da clínica, inclusive o padrão criado no onboarding (SAASN-208). */
   MAX_QUESTIONARIOS: 'max_questionarios',
   /** Alimentos próprios da clínica (a TACO é sempre livre). */
   MAX_ALIMENTOS_CUSTOM: 'max_alimentos_custom',
@@ -37,16 +37,17 @@ export type CotasClinica = Record<ChaveCota, number | null>;
 export type RecursosClinica = Record<ChaveRecurso, boolean>;
 
 /**
- * Cotas do Gratuito no catálogo inicial. Servem de piso de segurança quando o plano
- * Gratuito não pode ser lido do banco; a fonte da verdade continua sendo
- * `Plano.cotasJson` do GRATUITO (que o operador pode editar depois). O teste do
- * catálogo garante que a migration nasce com estes mesmos valores.
+ * Cotas do Gratuito no catálogo, depois de todas as migrations. Servem de piso de
+ * segurança quando o plano Gratuito não pode ser lido do banco; a fonte da verdade
+ * continua sendo `Plano.cotasJson` do GRATUITO (que o operador pode editar depois). O
+ * teste do catálogo garante que as migrations chegam a estes mesmos valores.
+ * `max_questionarios` = 2: o padrão do onboarding + 1 próprio (SAASN-208).
  */
 export const COTAS_GRATUITAS: Readonly<CotasClinica> = Object.freeze({
   max_profissionais_clinicos: 1,
   max_secretarias: 1,
   max_templates_plano: 2,
-  max_questionarios: 1,
+  max_questionarios: 2,
   max_alimentos_custom: 10,
 });
 

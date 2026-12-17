@@ -12,8 +12,8 @@
 ## 1. Motor de *Entitlements* (Proibido `if (plano === 'PRO')`)
 - O código de aplicação **jamais** verifica nomes ou códigos de planos (`if (clinica.plano === 'GRATUITO')`).
 - Todo controle comercial é resolvido em um objeto efetivo `LimitesClinica` (`Plano + Add-ons Ativos + Cortesias`), cacheado no Redis (`entitlements:${clinicaId}`):
-  1. **Feature Flag (`boolean`)**: verificada nas rotas via `featureGuard('chave')` → HTTP `402` com `codigo: 'FEATURE_LOCKED'`.
-  2. **Quota (`number | null`, onde `null` = ilimitado)**: verificada dentro de `prisma.$transaction` nos Services via `assertQuota(tx, clinicaId, 'chave', incremento = 1)` → HTTP `402` com `codigo: 'QUOTA_EXCEEDED'` quando `uso + incremento > limite`. A própria trava bloqueia a linha da clínica e conta o uso pelo contador único do módulo `assinaturas` (o chamador não passa o total).
+  1. **Feature Flag (`boolean`)**: verificada nas rotas via `featureGuard('chave')` → HTTP `402` com `codigo: 'FEATURE_LOCKED'`. Vai depois do `authMiddleware` **e dos guards de perfil** (`roleGuard`/`clinicalGuard`): quem não pode usar a rota em plano nenhum recebe `403`, não o `402` do modal de upgrade.
+  2. **Quota (`number | null`, onde `null` = ilimitado)**: verificada dentro de `prisma.$transaction` nos Services via `assertQuota(tx, clinicaId, 'chave', incremento = 1)` → HTTP `402` com `codigo: 'QUOTA_EXCEEDED'` quando `uso + incremento > limite`. A própria trava bloqueia a linha da clínica, **lê os limites pela própria transação, depois da trava e sem cache** (`lerEntitlementsNaTransacao`; um cálculo antigo gravado no cache depois de uma invalidação reabriria a brecha do downgrade) e conta o uso pelo contador único `contarUso` do módulo `assinaturas` (o chamador não passa o total). O cache serve só às leituras (`featureGuard`, tela de limites).
 - **Add-ons valem em cima de qualquer plano**, inclusive o Gratuito.
 - **Motor (SAASN-207)**: `calcularEntitlements` (função pura em `assinaturas/domain/calcular-entitlements.ts`) é o único lugar que decide qual plano vale; `obterEntitlements(clinicaId)` (`assinaturas/infra/entitlements.service.ts`) lê o banco filtrando por `clinicaId` **da sessão**, valida os JSONs com os schemas de `@nutricao/shared` e guarda o resultado no Redis por até 300s (menos, se uma cortesia vencer antes).
   - **O `status` manda na base**: `GRATUITO` → plano GRATUITO do catálogo, mesmo que o `planoId` aponte para outro; os demais status → plano contratado. A coerência entre `status` e `planoId` é do service que troca de plano (F3.4).
@@ -28,7 +28,7 @@
 - **Sempre livres e ilimitados**: modo `AUTONOMO`/`CLINICA`, pacientes, agendamentos, evoluções, medidas, planos alimentares de pacientes, exames, convênios/TISS e o **compartilhamento de histórico entre clínicas** (termo, leitura compartilhada, e-mails de consentimento).
 - **Chaves controladas**:
   - `max_profissionais_clinicos`, `max_secretarias` (assentos; pacotes multiplicáveis de +5)
-  - `max_templates_plano` (`isTemplate = true`), `max_questionarios` (ativos), `max_alimentos_custom` (`clinicaId != null` e `ativo = true`)
+  - `max_templates_plano` (`isTemplate = true`), `max_questionarios` (ativos, inclusive o padrão do onboarding: o Gratuito tem 2, o padrão + 1 próprio), `max_alimentos_custom` (`clinicaId != null` e `ativo = true`)
   - `relatorios_completos` (sem ela: últimos 30 dias, sem impressão/exportação)
   - Uma feature por módulo futuro (logo, envio de medidas, chatbot)
 - **Add-ons** ficam com `ativo = false` até existir gateway (Fase 4). Plus e Pro são vendidos manualmente ("Contratar" abre o WhatsApp comercial) até lá.

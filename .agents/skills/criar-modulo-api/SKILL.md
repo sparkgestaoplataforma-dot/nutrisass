@@ -60,7 +60,7 @@ Responda explicitamente para o endpoint:
 
 ## Passo 5 — Expor no `<modulo>.controller.ts` e `<modulo>.routes.ts`
 1. No `<modulo>.controller.ts`, **não importe o `prisma`**. Apenas extraia `clinicaId = getClinicaId(req)`, chame o `<modulo>.service.ts` e retorne `res.status(...).json({ success: true, data })`.
-2. No `<modulo>.routes.ts`, aplique `authMiddleware`, o guard correspondente (`clinicalGuard` / `roleGuard` / `featureGuard`) e `validate(schema)` / `validateQuery(schema)`.
+2. No `<modulo>.routes.ts`, aplique `authMiddleware`, o guard correspondente (`clinicalGuard` / `roleGuard` e, depois deles, `featureGuard`) e `validate(schema)` / `validateQuery(schema)`.
 
 ## Passo 6 — Registrar nas Matrizes de Autorização e Service Web
 1. **Toda rota nova** (clínica ou não, autenticada ou pública) entra em `MATRIZ_ROTAS` em `apps/api/src/test/matriz-rotas.ts`, com a chave `MÉTODO /api/caminho/:param` exatamente como registrada no Express. Sem isso o `route-authorization-matrix.spec.ts` quebra o `npm test`. Escolha a decisão pela tabela da regra 02, §3:
