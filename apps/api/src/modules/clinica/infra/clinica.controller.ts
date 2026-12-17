@@ -19,8 +19,8 @@ export async function getClinica(req: Request, res: Response) {
 }
 
 export async function atualizarClinica(req: Request, res: Response) {
-  const clinicaId = getClinicaId(req);
-  const clinica = await clinicaService.atualizarDadosClinica(clinicaId, req.body);
+  const { clinicaId, userId } = getUsuarioAutenticado(req);
+  const clinica = await clinicaService.atualizarDadosClinica(clinicaId, userId, req.body);
 
   return res.json({ success: true, data: clinica });
 }

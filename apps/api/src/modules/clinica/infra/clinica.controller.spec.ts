@@ -69,23 +69,17 @@ describe("clinica.controller", () => {
   });
 
   describe("atualizarClinica", () => {
-    it("deve atualizar os dados da clinica", async () => {
+    it("deve atualizar os dados da clínica da sessão, informando o ator para a releitura do perfil (SAASN-214)", async () => {
       mockReq.body = { nome: "Novo Nome" };
-      prismaMock.clinica.update.mockResolvedValue({ id: "clinica-1", nome: "Novo Nome" } as never);
+      const atualizar = vi
+        .spyOn(clinicaService, "atualizarDadosClinica")
+        .mockResolvedValue({ id: "clinica-1", nome: "Novo Nome" } as never);
 
       await atualizarClinica(req(), res());
 
-      expect(prismaMock.clinica.update).toHaveBeenCalledWith({ where: { id: "clinica-1" }, data: { nome: "Novo Nome" } });
+      expect(atualizar).toHaveBeenCalledWith("clinica-1", "user-1", { nome: "Novo Nome" });
       expect(mockRes.json).toHaveBeenCalledWith({ success: true, data: { id: "clinica-1", nome: "Novo Nome" } });
-    });
-
-    it("converte CNPJ vazio em null para não colidir na unicidade", async () => {
-      mockReq.body = { cnpj: "" };
-      prismaMock.clinica.update.mockResolvedValue({ id: "clinica-1" } as never);
-
-      await atualizarClinica(req(), res());
-
-      expect(prismaMock.clinica.update).toHaveBeenCalledWith({ where: { id: "clinica-1" }, data: { cnpj: null } });
+      atualizar.mockRestore();
     });
   });
 

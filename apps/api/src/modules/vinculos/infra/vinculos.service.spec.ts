@@ -10,6 +10,7 @@ import {
   fichaDoPaciente,
   pacienteNaClinica,
   travarClinica,
+  relerPerfilDoAtor,
 } from "./vinculos.service";
 
 const CLINICA_A = "clinica-a";
@@ -112,6 +113,27 @@ describe("vinculos.service", () => {
       const [sql, clinicaId] = prismaMock.$queryRaw.mock.calls[0] as unknown as [TemplateStringsArray, string];
       expect(sql.join("?")).toBe('SELECT "id" FROM "clinicas" WHERE "id" = ? FOR UPDATE');
       expect(clinicaId).toBe(CLINICA_A);
+    });
+  });
+
+  describe("relerPerfilDoAtor (SAASN-214)", () => {
+    it("deve devolver o perfil do vínculo ATIVO do ator, lido pelo tx e pela clínica da sessão", async () => {
+      prismaMock.clinicaUsuario.findUnique.mockResolvedValue({ perfil: "ADMIN", status: "ATIVO" } as never);
+
+      await expect(relerPerfilDoAtor(prismaMock, CLINICA_A, USUARIO)).resolves.toBe("ADMIN");
+      expect(prismaMock.clinicaUsuario.findUnique).toHaveBeenCalledWith({
+        where: { clinicaId_usuarioId: { clinicaId: CLINICA_A, usuarioId: USUARIO } },
+        select: { perfil: true, status: true },
+      });
+    });
+
+    it.each([
+      ["ausente", null],
+      ["INATIVO", { perfil: "PROPRIETARIO", status: "INATIVO" }],
+    ])("deve retornar 403 quando o vínculo do ator estiver %s depois da trava", async (_caso, vinculo) => {
+      prismaMock.clinicaUsuario.findUnique.mockResolvedValue(vinculo as never);
+
+      await expect(relerPerfilDoAtor(prismaMock, CLINICA_A, USUARIO)).rejects.toMatchObject({ statusCode: 403 });
     });
   });
 

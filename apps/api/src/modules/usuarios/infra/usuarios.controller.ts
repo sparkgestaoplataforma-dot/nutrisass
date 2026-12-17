@@ -33,22 +33,22 @@ export async function listarNutricionistas(req: Request, res: Response) {
 }
 
 export async function criar(req: Request, res: Response) {
-  const { clinicaId, userId, perfil } = getUsuarioAutenticado(req);
-  const usuario = await service.criarUsuario(clinicaId, req.body, { usuarioId: userId, perfil });
+  const { clinicaId, userId } = getUsuarioAutenticado(req);
+  const usuario = await service.criarUsuario(clinicaId, req.body, { usuarioId: userId });
   return res.status(201).json({ success: true, data: usuario });
 }
 
 export async function editar(req: Request<{ id: string }>, res: Response) {
-  const { clinicaId, userId, perfil } = getUsuarioAutenticado(req);
+  const { clinicaId, userId } = getUsuarioAutenticado(req);
   const { id } = req.params;
-  const usuario = await service.editarUsuario(id, clinicaId, req.body, { usuarioId: userId, perfil });
+  const usuario = await service.editarUsuario(id, clinicaId, req.body, { usuarioId: userId });
   return res.json({ success: true, data: usuario });
 }
 
 export async function excluir(req: Request<{ id: string }>, res: Response) {
-  const { clinicaId, userId, perfil } = getUsuarioAutenticado(req);
+  const { clinicaId, userId } = getUsuarioAutenticado(req);
   const { id } = req.params;
-  const resultado = await service.excluirUsuario(id, clinicaId, { usuarioId: userId, perfil });
+  const resultado = await service.excluirUsuario(id, clinicaId, { usuarioId: userId });
   return res.json({ success: true, ...resultado });
 }
 

@@ -11,7 +11,7 @@ import {
 } from '@nutricao/shared';
 import { emitirSessao } from '@/modules/auth/application/sessao';
 import { garantirCpfDisponivelParaUsuario } from '@/modules/usuarios/infra/usuarios.service';
-import { travarClinica } from '@/modules/vinculos/infra/vinculos.service';
+import { relerPerfilDoAtor, travarClinica } from '@/modules/vinculos/infra/vinculos.service';
 import { criarAssinaturaPadrao } from '@/modules/assinaturas/infra/assinaturas.service';
 
 type TipoClinica = 'CLINICA' | 'AUTONOMO';
@@ -100,12 +100,29 @@ export async function obterClinicaPorId(clinicaId: string) {
   });
 }
 
-export async function atualizarDadosClinica(clinicaId: string, dados: UpdateClinicaInput) {
-  return prisma.clinica
-    .update({
-      where: { id: clinicaId },
-      // CNPJ vazio vira null: evita colisão na restrição de unicidade.
-      data: { ...dados, ...(dados.cnpj !== undefined && { cnpj: dados.cnpj || null }) },
+/**
+ * Confere, com a clínica já travada, que o ator ainda é o PROPRIETARIO (SAASN-214): o
+ * perfil da sessão é lido antes da trava e uma transferência pode ter terminado no meio.
+ */
+async function garantirAindaProprietario(tx: Prisma.TransactionClient, clinicaId: string, atorId: string) {
+  const perfil = await relerPerfilDoAtor(tx, clinicaId, atorId);
+  if (perfil !== 'PROPRIETARIO') {
+    throw new AppError('Apenas o proprietário pode alterar os dados ou o modo da clínica', 403);
+  }
+}
+
+/** Dados cadastrais da clínica: só o proprietário, conferido com a clínica travada. */
+export async function atualizarDadosClinica(clinicaId: string, atorId: string, dados: UpdateClinicaInput) {
+  return prisma
+    .$transaction(async (tx) => {
+      await travarClinica(tx, clinicaId);
+      await garantirAindaProprietario(tx, clinicaId, atorId);
+
+      return tx.clinica.update({
+        where: { id: clinicaId },
+        // CNPJ vazio vira null: evita colisão na restrição de unicidade.
+        data: { ...dados, ...(dados.cnpj !== undefined && { cnpj: dados.cnpj || null }) },
+      });
     })
     .catch(conflitoDeCadastro);
 }
@@ -116,7 +133,8 @@ export async function atualizarDadosClinica(clinicaId: string, dados: UpdateClin
  * Autônomo, o único vínculo ATIVO deve ser o do proprietário.
  *
  * Roda com a clínica bloqueada (`travarClinica`): a contagem de vínculos e a troca de
- * modo acontecem sem que outro usuário seja incluído ou reativado no meio do caminho.
+ * modo acontecem sem que outro usuário seja incluído ou reativado no meio do caminho, e o
+ * ator é conferido de novo como PROPRIETARIO já com a trava (SAASN-214).
  */
 export async function alterarModoClinica(params: {
   clinicaId: string;
@@ -126,8 +144,9 @@ export async function alterarModoClinica(params: {
 }) {
   const { clinicaId, userId, sid, tipo } = params;
 
-  const perfil = await prisma.$transaction(async (tx) => {
+  await prisma.$transaction(async (tx) => {
     await travarClinica(tx, clinicaId);
+    await garantirAindaProprietario(tx, clinicaId, userId);
 
     const clinica = await tx.clinica.findUnique({ where: { id: clinicaId }, select: { tipo: true } });
     if (!clinica) throw new AppError('Clínica não encontrada', 404);
@@ -153,22 +172,16 @@ export async function alterarModoClinica(params: {
       where: { id: clinicaId },
       data: { tipo },
     });
-
-    const vinculo = await tx.clinicaUsuario.findUnique({
-      where: { clinicaId_usuarioId: { clinicaId, usuarioId: userId } },
-      select: { perfil: true },
-    });
-    if (!vinculo) throw new AppError('Usuário não encontrado', 404);
-    return vinculo.perfil;
   });
 
   // Perfil e tipo são resolvidos do vínculo a cada requisição; a sessão atual é
   // apenas renovada (mesmo `sid`) para manter o contrato de resposta do frontend.
   const tokens = await emitirSessao(userId, clinicaId, sid);
 
+  // O ator foi conferido como PROPRIETARIO com a clínica travada; trocar o modo não muda o perfil.
   return {
     tipo,
-    perfil,
+    perfil: 'PROPRIETARIO' as const,
     tokens,
   };
 }

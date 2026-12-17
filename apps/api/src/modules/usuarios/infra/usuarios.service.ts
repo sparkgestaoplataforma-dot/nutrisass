@@ -11,7 +11,7 @@ import {
 import { env } from "@/config/env";
 import { prisma, type Prisma } from "@/shared/providers/prisma";
 import { AppError } from "@/shared/middlewares/errorHandler";
-import { travarClinica } from "@/modules/vinculos/infra/vinculos.service";
+import { relerPerfilDoAtor, travarClinica } from "@/modules/vinculos/infra/vinculos.service";
 import { isViolacaoUnicidade } from "@/shared/utils/prisma-errors";
 import { gerarToken, hashToken } from "@/shared/utils/token";
 import { redisDel, redisGet, redisGetDel, redisSetComValidade } from "@/shared/providers/redis";
@@ -32,12 +32,26 @@ import { emailRedefinicaoSenha } from "./usuarios.emails.js";
  * - Quem concede, edita e exclui cada perfil segue a matriz `perfisGeridosPor`
  *   (`@nutricao/shared`, SAASN-201), a mesma que a tela usa. Como a clínica sempre tem o
  *   proprietário, não há regra de "último ADMIN" nem de "único usuário".
+ * - O perfil do ator é relido do vínculo com a clínica já travada (SAASN-214): o perfil da
+ *   sessão é lido antes da trava e pode ter mudado por uma transferência de propriedade.
  */
 
-/** Quem executa a operação, com o perfil do vínculo na clínica ativa. */
+/** Quem executa a operação. O perfil não vem da sessão: é relido depois da trava. */
 export interface AtorGestaoUsuarios {
   usuarioId: string;
+}
+
+/** Ator com o perfil do vínculo relido com a clínica travada (`atorComPerfilAtual`). */
+interface AtorComPerfil extends AtorGestaoUsuarios {
   perfil: Perfil;
+}
+
+async function atorComPerfilAtual(
+  tx: Prisma.TransactionClient,
+  clinicaId: string,
+  ator: AtorGestaoUsuarios,
+): Promise<AtorComPerfil> {
+  return { usuarioId: ator.usuarioId, perfil: await relerPerfilDoAtor(tx, clinicaId, ator.usuarioId) };
 }
 
 const selectUsuarioDaClinica = {
@@ -77,7 +91,7 @@ function chaveVinculo(usuarioId: string, clinicaId: string) {
  * `edicaoDosPropriosDados`, aplicada só na edição (excluir o próprio vínculo segue a matriz).
  */
 function garantirPermissaoSobrePerfil(
-  ator: AtorGestaoUsuarios,
+  ator: AtorComPerfil,
   perfilDestino: Perfil | undefined,
   alvo?: { usuarioId: string; perfilAtual: Perfil },
 ) {
@@ -94,7 +108,7 @@ function garantirPermissaoSobrePerfil(
  * pessoais mantendo o perfil (ex.: o ADMIN no próprio cadastro).
  */
 function edicaoDosPropriosDados(
-  ator: AtorGestaoUsuarios,
+  ator: AtorComPerfil,
   perfilDestino: Perfil | undefined,
   alvo: { usuarioId: string; perfilAtual: Perfil },
 ) {
@@ -209,6 +223,7 @@ export async function criarUsuario(
   const vinculo = await prisma
     .$transaction(async (tx) => {
       await travarClinica(tx, clinicaId);
+      const atorAtual = await atorComPerfilAtual(tx, clinicaId, ator);
 
       const clinica = await tx.clinica.findUnique({
         where: { id: clinicaId },
@@ -221,7 +236,7 @@ export async function criarUsuario(
         );
       }
 
-      garantirPermissaoSobrePerfil(ator, data.perfil);
+      garantirPermissaoSobrePerfil(atorAtual, data.perfil);
 
       if (existente) {
         // Mesmo comportamento de antes: e-mail em uso → 409. Única exceção: usuário que já
@@ -307,17 +322,20 @@ export async function editarUsuario(
 
   const vinculo = await prisma
     .$transaction(async (tx) => {
-      // Bloqueio antes da leitura: o perfil lido não muda até o fim da transação.
+      // Bloqueio antes da leitura: os perfis lidos (ator e alvo) não mudam até o fim da transação.
       await travarClinica(tx, clinicaId);
+      const atorAtual = await atorComPerfilAtual(tx, clinicaId, ator);
       const atual = await tx.clinicaUsuario.findUnique({
         where: chaveVinculo(id, clinicaId),
         select: { perfil: true, status: true },
       });
       if (!atual || atual.status !== "ATIVO") throw new AppError("Usuário não encontrado", 404);
 
-      garantirProprietarioIntocado({ usuarioId: id, perfilAtual: atual.perfil }, ator, body.perfil);
+      garantirProprietarioIntocado({ usuarioId: id, perfilAtual: atual.perfil }, atorAtual, body.perfil);
       const alvo = { usuarioId: id, perfilAtual: atual.perfil };
-      if (!edicaoDosPropriosDados(ator, body.perfil, alvo)) garantirPermissaoSobrePerfil(ator, body.perfil, alvo);
+      if (!edicaoDosPropriosDados(atorAtual, body.perfil, alvo)) {
+        garantirPermissaoSobrePerfil(atorAtual, body.perfil, alvo);
+      }
 
       const identidadeAtual = await tx.usuario.findUnique({
         where: { id },
@@ -327,7 +345,7 @@ export async function editarUsuario(
       const alteraIdentidade = Object.keys(dadosIdentidade).length > 0;
 
       // A identidade é do próprio usuário: na própria linha a trava não se aplica.
-      const proprioUsuario = id === ator.usuarioId;
+      const proprioUsuario = id === atorAtual.usuarioId;
       if (alteraIdentidade && !proprioUsuario && (await identidadeCompartilhada(id, clinicaId, tx))) {
         throw new AppError(
           "Os dados pessoais deste usuário são compartilhados com outra clínica e só podem ser alterados por ele mesmo.",
@@ -354,18 +372,19 @@ export async function editarUsuario(
  * e data da inativação, SAASN-205). A identidade
  * global e o histórico não são apagados. O vínculo do proprietário não pode ser encerrado
  * (403) e o ator só exclui perfis que gerencia (o ADMIN não exclui outro ADMIN). Roda com
- * a clínica bloqueada, para o perfil lido não mudar até o fim da transação.
+ * a clínica bloqueada, para os perfis lidos (ator e alvo) não mudarem até o fim da transação.
  */
 export async function excluirUsuario(id: string, clinicaId: string, ator: AtorGestaoUsuarios) {
   await prisma.$transaction(async (tx) => {
     await travarClinica(tx, clinicaId);
+    const atorAtual = await atorComPerfilAtual(tx, clinicaId, ator);
     const atual = await tx.clinicaUsuario.findUnique({
       where: chaveVinculo(id, clinicaId),
       select: { perfil: true, status: true },
     });
     if (!atual || atual.status !== "ATIVO") throw new AppError("Usuário não encontrado", 404);
     if (atual.perfil === "PROPRIETARIO") throw new AppError(MSG_PROPRIETARIO_INTOCAVEL, 403);
-    garantirPermissaoSobrePerfil(ator, undefined, { usuarioId: id, perfilAtual: atual.perfil });
+    garantirPermissaoSobrePerfil(atorAtual, undefined, { usuarioId: id, perfilAtual: atual.perfil });
 
     await tx.clinicaUsuario.update({
       where: chaveVinculo(id, clinicaId),

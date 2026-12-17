@@ -89,6 +89,25 @@ export async function travarClinica(tx: Prisma.TransactionClient, clinicaId: str
 }
 
 /**
+ * Perfil do ator relido com a clínica já travada (SAASN-214). O perfil da sessão
+ * (`req.user.perfil`) é lido pelo authMiddleware antes da trava: se uma transferência de
+ * propriedade terminar enquanto a requisição espera, ele já está velho. Toda decisão de
+ * permissão tomada com a clínica travada usa este perfil. Vínculo ausente ou não ATIVO → 403.
+ */
+export async function relerPerfilDoAtor(
+  tx: Prisma.TransactionClient,
+  clinicaId: string,
+  usuarioId: string,
+): Promise<Perfil> {
+  const vinculo = await tx.clinicaUsuario.findUnique({
+    where: { clinicaId_usuarioId: { clinicaId, usuarioId } },
+    select: { perfil: true, status: true },
+  });
+  if (vinculo?.status !== "ATIVO") throw new AppError("Sem acesso a esta clínica", 403);
+  return vinculo.perfil;
+}
+
+/**
  * Garante que o profissional informado possui vínculo ATIVO com a clínica e um
  * dos perfis permitidos. Responde 404 para não revelar identidades de outras clínicas.
  */
