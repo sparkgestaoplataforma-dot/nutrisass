@@ -5,6 +5,8 @@ import { AppError } from "@/shared/middlewares/errorHandler";
 import { enviarEmail, type MensagemEmail } from "@/shared/providers/email";
 import { redisSetComValidade } from "@/shared/providers/redis";
 import { hashToken } from "@/shared/utils/token";
+import type { Perfil } from "@nutricao/shared";
+import { relerPerfilDoAtor } from "@/modules/vinculos/infra/vinculos.service";
 import {
   pegarUsuarios,
   pegarTodosNutricionistas,
@@ -38,6 +40,13 @@ vi.mock("@/shared/providers/redis", () => ({
   }),
 }));
 
+// O perfil do ator é relido do vínculo depois da trava (SAASN-214); a leitura em si é
+// testada em vinculos.service.spec.ts e, ponta a ponta, em clinical-authorization.spec.ts.
+vi.mock("@/modules/vinculos/infra/vinculos.service", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/modules/vinculos/infra/vinculos.service")>()),
+  relerPerfilDoAtor: vi.fn(),
+}));
+
 vi.mock("@/shared/providers/email", () => ({ enviarEmail: vi.fn().mockResolvedValue(true) }));
 
 vi.mock("bcryptjs", () => ({
@@ -49,9 +58,17 @@ vi.mock("bcryptjs", () => ({
 
 const CLINICA = "clinica-1";
 const USUARIO = "usuario-1";
-const ADMIN: AtorGestaoUsuarios = { usuarioId: "admin-1", perfil: "ADMIN" };
-const SECRETARIA: AtorGestaoUsuarios = { usuarioId: "sec-1", perfil: "SECRETARIA" };
-const PROPRIETARIO: AtorGestaoUsuarios = { usuarioId: "dono-1", perfil: "PROPRIETARIO" };
+const ADMIN: AtorGestaoUsuarios = { usuarioId: "admin-1" };
+const SECRETARIA: AtorGestaoUsuarios = { usuarioId: "sec-1" };
+const PROPRIETARIO: AtorGestaoUsuarios = { usuarioId: "dono-1" };
+/** Perfil do vínculo de cada ator na clínica, como o banco devolve depois da trava. */
+const perfilNaClinica = new Map<string, Perfil>();
+function perfisPadraoDosAtores() {
+  perfilNaClinica.clear();
+  perfilNaClinica.set(ADMIN.usuarioId, "ADMIN");
+  perfilNaClinica.set(SECRETARIA.usuarioId, "SECRETARIA");
+  perfilNaClinica.set(PROPRIETARIO.usuarioId, "PROPRIETARIO");
+}
 
 /** A linha da clínica foi bloqueada (`travarClinica`) antes de o vínculo ser lido. */
 function clinicaBloqueadaAntesDaLeitura() {
@@ -108,6 +125,12 @@ describe("usuarios.service (contrato atual sobre vínculos ClinicaUsuario)", () 
     vi.clearAllMocks();
     prismaMock.$transaction.mockImplementation((async (fn: (tx: typeof prismaMock) => unknown) =>
       fn(prismaMock)) as never);
+    perfisPadraoDosAtores();
+    vi.mocked(relerPerfilDoAtor).mockImplementation(async (_tx, _clinicaId, usuarioId) => {
+      const perfil = perfilNaClinica.get(usuarioId);
+      if (!perfil) throw new AppError("Sem acesso a esta clínica", 403);
+      return perfil;
+    });
   });
 
   describe("pegarUsuarios", () => {
@@ -772,6 +795,117 @@ describe("usuarios.service (contrato atual sobre vínculos ClinicaUsuario)", () 
 
       prismaMock.clinicaUsuario.findUnique.mockResolvedValue(null);
       await expect(excluirUsuario(USUARIO, CLINICA, ADMIN)).rejects.toMatchObject({ statusCode: 404 });
+    });
+  });
+
+  describe("perfil do ator relido depois da trava da clínica (SAASN-214)", () => {
+    // O token ainda diz PROPRIETARIO, mas a transferência terminou enquanto a requisição
+    // esperava a trava: o vínculo do antigo dono já é ADMIN.
+    const ANTIGO_DONO: AtorGestaoUsuarios = { usuarioId: "antigo-dono" };
+
+    beforeEach(() => {
+      perfilNaClinica.set(ANTIGO_DONO.usuarioId, "ADMIN");
+      prismaMock.clinica.findUnique.mockResolvedValue({ tipo: "CLINICA" } as never);
+      prismaMock.usuario.findUnique.mockResolvedValue(null);
+    });
+
+    /** O perfil foi relido pelo tx, com a clínica da sessão, depois de `travarClinica`. */
+    function perfilRelidoDepoisDaTrava(ator: AtorGestaoUsuarios) {
+      expect(relerPerfilDoAtor).toHaveBeenCalledWith(prismaMock, CLINICA, ator.usuarioId);
+      expect(prismaMock.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
+        vi.mocked(relerPerfilDoAtor).mock.invocationCallOrder[0],
+      );
+    }
+
+    it("deve retornar 403 quando o antigo dono, já rebaixado a ADMIN depois da trava, excluir outro ADMIN", async () => {
+      prismaMock.clinicaUsuario.findUnique.mockResolvedValue({ perfil: "ADMIN", status: "ATIVO" } as never);
+
+      await expect(excluirUsuario(USUARIO, CLINICA, ANTIGO_DONO)).rejects.toMatchObject({ statusCode: 403 });
+
+      perfilRelidoDepoisDaTrava(ANTIGO_DONO);
+      expect(prismaMock.clinicaUsuario.update).not.toHaveBeenCalled();
+    });
+
+    it("deve retornar 403 quando o antigo dono, já rebaixado, conceder ADMIN ou editar outro ADMIN", async () => {
+      await expect(
+        criarUsuario(CLINICA, { ...novoUsuario, perfil: "ADMIN" }, ANTIGO_DONO),
+      ).rejects.toMatchObject({ statusCode: 403 });
+      perfilRelidoDepoisDaTrava(ANTIGO_DONO);
+      expect(prismaMock.clinicaUsuario.create).not.toHaveBeenCalled();
+
+      vi.clearAllMocks();
+      prismaMock.clinicaUsuario.findUnique.mockResolvedValue({ perfil: "ADMIN", status: "ATIVO" } as never);
+      await expect(editarUsuario(USUARIO, CLINICA, { nome: "Outro" }, ANTIGO_DONO)).rejects.toMatchObject({
+        statusCode: 403,
+      });
+      perfilRelidoDepoisDaTrava(ANTIGO_DONO);
+
+      prismaMock.clinicaUsuario.findUnique.mockResolvedValue({ perfil: "NUTRICIONISTA", status: "ATIVO" } as never);
+      await expect(
+        editarUsuario(USUARIO, CLINICA, { perfil: "ADMIN" }, ANTIGO_DONO),
+      ).rejects.toMatchObject({ statusCode: 403 });
+
+      expect(prismaMock.usuario.update).not.toHaveBeenCalled();
+      expect(prismaMock.clinicaUsuario.update).not.toHaveBeenCalled();
+    });
+
+    it("deve continuar permitindo ao antigo dono, agora ADMIN, gerir NUTRICIONISTA e SECRETARIA", async () => {
+      prismaMock.clinicaUsuario.findUnique.mockResolvedValue({ perfil: "SECRETARIA", status: "ATIVO" } as never);
+
+      await excluirUsuario(USUARIO, CLINICA, ANTIGO_DONO);
+
+      expect(prismaMock.clinicaUsuario.update).toHaveBeenCalledWith({ where: chave, data: INATIVACAO_MANUAL });
+    });
+
+    it("deve tratar o novo dono, promovido enquanto esperava a trava, como PROPRIETARIO", async () => {
+      const NOVO_DONO: AtorGestaoUsuarios = { usuarioId: "novo-dono" };
+      perfilNaClinica.set(NOVO_DONO.usuarioId, "PROPRIETARIO");
+      prismaMock.clinicaUsuario.findUnique.mockResolvedValue({ perfil: "ADMIN", status: "ATIVO" } as never);
+
+      await excluirUsuario(USUARIO, CLINICA, NOVO_DONO);
+
+      expect(prismaMock.clinicaUsuario.update).toHaveBeenCalledWith({ where: chave, data: INATIVACAO_MANUAL });
+    });
+
+    const operacoesDoAtor = (ator: AtorGestaoUsuarios) =>
+      [
+        ["criar", () => criarUsuario(CLINICA, novoUsuario, ator)],
+        ["editar", () => editarUsuario(USUARIO, CLINICA, { nome: "Outro" }, ator)],
+        ["excluir", () => excluirUsuario(USUARIO, CLINICA, ator)],
+      ] as const;
+
+    it.each(operacoesDoAtor({ usuarioId: "sem-vinculo" }))(
+      "deve retornar 403 ao %s quando o ator não tiver vínculo com a clínica depois da trava",
+      async (_op, operacao) => {
+        prismaMock.clinicaUsuario.findUnique.mockResolvedValue({ perfil: "SECRETARIA", status: "ATIVO" } as never);
+
+        await expect(operacao()).rejects.toMatchObject({ statusCode: 403 });
+
+        expect(prismaMock.clinicaUsuario.create).not.toHaveBeenCalled();
+        expect(prismaMock.clinicaUsuario.update).not.toHaveBeenCalled();
+        expect(prismaMock.usuario.update).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each(operacoesDoAtor(ANTIGO_DONO))("deve retornar 403 ao %s quando o vínculo do ator estiver INATIVO depois da trava", async (_op, operacao) => {
+      // Releitura real: o vínculo do ator foi encerrado enquanto a requisição esperava a trava.
+      const { relerPerfilDoAtor: releituraReal } = await vi.importActual<
+        typeof import("@/modules/vinculos/infra/vinculos.service")
+      >("@/modules/vinculos/infra/vinculos.service");
+      vi.mocked(relerPerfilDoAtor).mockImplementation(releituraReal);
+      prismaMock.clinicaUsuario.findUnique.mockImplementation((async (args: {
+        where: { clinicaId_usuarioId: { usuarioId: string } };
+      }) =>
+        args.where.clinicaId_usuarioId.usuarioId === ANTIGO_DONO.usuarioId
+          ? { perfil: "PROPRIETARIO", status: "INATIVO" }
+          : { perfil: "SECRETARIA", status: "ATIVO" }) as never);
+
+      await expect(operacao()).rejects.toMatchObject({ statusCode: 403, codigo: "VINCULO_INATIVO" });
+
+      expect(prismaMock.$queryRaw).toHaveBeenCalledOnce();
+      expect(prismaMock.clinicaUsuario.create).not.toHaveBeenCalled();
+      expect(prismaMock.clinicaUsuario.update).not.toHaveBeenCalled();
+      expect(prismaMock.usuario.update).not.toHaveBeenCalled();
     });
   });
 

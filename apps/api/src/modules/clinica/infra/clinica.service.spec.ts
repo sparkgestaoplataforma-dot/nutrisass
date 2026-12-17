@@ -31,6 +31,8 @@ describe('Clinica Service (TDD - Clean Architecture)', () => {
       prismaMock.$transaction.mockImplementation((async (fn: (tx: typeof prismaMock) => unknown) =>
         fn(prismaMock)) as never);
       prismaMock.plano.findUnique.mockResolvedValue({ id: 'plano-gratuito' } as never);
+      // Vínculo do ator relido depois da trava (SAASN-214).
+      prismaMock.clinicaUsuario.findUnique.mockResolvedValue({ perfil: 'PROPRIETARIO', status: 'ATIVO' } as never);
     });
 
     it.each(['CLINICA', 'AUTONOMO'] as const)(
@@ -76,7 +78,6 @@ describe('Clinica Service (TDD - Clean Architecture)', () => {
       async (atual, destino) => {
         prismaMock.clinica.findUnique.mockResolvedValue({ id: clinicaId, tipo: atual } as never);
         prismaMock.clinicaUsuario.count.mockResolvedValue(0);
-        prismaMock.clinicaUsuario.findUnique.mockResolvedValue({ perfil: 'PROPRIETARIO' } as never);
         const emitir = vi.spyOn(sessao, 'emitirSessao');
 
         const res = await clinicaService.alterarModoClinica({ clinicaId, userId, sid, tipo: destino });
@@ -100,6 +101,71 @@ describe('Clinica Service (TDD - Clean Architecture)', () => {
         clinicaService.alterarModoClinica({ clinicaId, userId, sid, tipo: 'CLINICA' }),
       ).rejects.toMatchObject({ statusCode: 400 });
       expect(prismaMock.clinica.update).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('perfil do ator relido depois da trava da clínica (SAASN-214)', () => {
+    const vinculoDoAtor = (perfil: string, status = 'ATIVO') =>
+      prismaMock.clinicaUsuario.findUnique.mockResolvedValue({ perfil, status } as never);
+
+    beforeEach(() => {
+      prismaMock.$transaction.mockImplementation((async (fn: (tx: typeof prismaMock) => unknown) =>
+        fn(prismaMock)) as never);
+      prismaMock.clinica.findUnique.mockResolvedValue({ id: clinicaId, tipo: 'CLINICA' } as never);
+      prismaMock.clinicaUsuario.count.mockResolvedValue(0);
+    });
+
+    /** O vínculo do ator foi relido pela clínica da sessão, depois de `travarClinica`. */
+    function vinculoRelidoDepoisDaTrava() {
+      expect(prismaMock.clinicaUsuario.findUnique).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { clinicaId_usuarioId: { clinicaId, usuarioId: userId } } }),
+      );
+      expect(prismaMock.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
+        prismaMock.clinicaUsuario.findUnique.mock.invocationCallOrder[0],
+      );
+    }
+
+    it.each([
+      ['já rebaixado a ADMIN', 'ADMIN', 'ATIVO'],
+      ['com o vínculo INATIVO', 'PROPRIETARIO', 'INATIVO'],
+    ])('deve retornar 403 quando o antigo dono, %s depois da trava, trocar o modo da clínica', async (_caso, perfil, status) => {
+      vinculoDoAtor(perfil, status);
+
+      await expect(
+        clinicaService.alterarModoClinica({ clinicaId, userId, sid, tipo: 'AUTONOMO' }),
+      ).rejects.toMatchObject({ statusCode: 403 });
+
+      vinculoRelidoDepoisDaTrava();
+      expect(prismaMock.clinica.update).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['já rebaixado a ADMIN', 'ADMIN', 'ATIVO'],
+      ['com o vínculo INATIVO', 'PROPRIETARIO', 'INATIVO'],
+    ])('deve retornar 403 quando o antigo dono, %s depois da trava, editar os dados da clínica', async (_caso, perfil, status) => {
+      vinculoDoAtor(perfil, status);
+
+      await expect(
+        clinicaService.atualizarDadosClinica(clinicaId, userId, { nome: 'Outra' }),
+      ).rejects.toMatchObject({ statusCode: 403 });
+
+      expect(prismaMock.$transaction).toHaveBeenCalledOnce();
+      vinculoRelidoDepoisDaTrava();
+      expect(prismaMock.clinica.update).not.toHaveBeenCalled();
+    });
+
+    it('deve permitir ao PROPRIETARIO editar os dados da clínica com ela travada (CNPJ vazio vira null)', async () => {
+      vinculoDoAtor('PROPRIETARIO');
+      prismaMock.clinica.update.mockResolvedValue({ id: clinicaId, nome: 'Nova' } as never);
+
+      const res = await clinicaService.atualizarDadosClinica(clinicaId, userId, { nome: 'Nova', cnpj: '' });
+
+      vinculoRelidoDepoisDaTrava();
+      expect(prismaMock.clinica.update).toHaveBeenCalledWith({
+        where: { id: clinicaId },
+        data: { nome: 'Nova', cnpj: null },
+      });
+      expect(res).toMatchObject({ nome: 'Nova' });
     });
   });
 

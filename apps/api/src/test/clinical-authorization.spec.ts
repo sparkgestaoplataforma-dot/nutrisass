@@ -2016,6 +2016,91 @@ describe("matriz de permissões: ADMIN como gestor operacional (SAASN-201)", () 
 });
 
 /**
+ * Perfil do ator relido depois da trava (SAASN-214): o authMiddleware lê o perfil antes de
+ * `travarClinica`. Se a transferência de propriedade terminar enquanto a requisição do
+ * antigo dono espera a trava, a decisão usa o vínculo já atualizado, não o da entrada.
+ */
+describe("perfil do ator relido depois da trava da clínica (SAASN-214)", () => {
+  const ALVO_ID = "99999999-9999-4999-8999-999999999999";
+  const formulario = {
+    nome: "Maria",
+    email: "maria@nutri.com",
+    cpf: "529.982.247-25",
+    senha: "segredo1",
+    crn: "",
+  };
+
+  /** A trava só é obtida depois que o vínculo do ator mudou (transferência concluída). */
+  function vinculoDoAtorMudaNaTrava(perfil: Perfil, status: StatusVinculo = "ATIVO") {
+    db.$queryRaw.mockImplementation(async () => {
+      registrarVinculo(USER_ID, CLINICA_A, perfil, "CLINICA", status);
+      return [];
+    });
+  }
+
+  beforeEach(() => {
+    mockValue(db.clinica.findUnique, { tipo: "CLINICA" });
+    mockValue(db.usuario.findUnique, null);
+    mockValue(db.clinicaUsuario.count, 0);
+    db.$transaction.mockImplementation(async (callback: any) => callback(prismaMock));
+  });
+
+  it("deve retornar 403 quando o antigo dono, já rebaixado a ADMIN depois da trava, excluir outro ADMIN", async () => {
+    const token = tokenFor("PROPRIETARIO");
+    registrarVinculo(ALVO_ID, CLINICA_A, "ADMIN", "CLINICA");
+    vinculoDoAtorMudaNaTrava("ADMIN");
+
+    const res = await call("DELETE", `/api/usuarios/${ALVO_ID}`, token);
+
+    expect(res.status).toBe(403);
+    expect(db.clinicaUsuario.update).not.toHaveBeenCalled();
+  });
+
+  it("deve retornar 403 quando o antigo dono, já rebaixado, conceder ADMIN ou editar outro ADMIN", async () => {
+    const token = tokenFor("PROPRIETARIO");
+    registrarVinculo(ALVO_ID, CLINICA_A, "ADMIN", "CLINICA");
+    vinculoDoAtorMudaNaTrava("ADMIN");
+
+    const criacao = await call("POST", "/api/usuarios", token, { ...formulario, perfil: "ADMIN" });
+    // A trava do POST já rebaixou o vínculo: o PUT volta a entrar como PROPRIETARIO, para o
+    // 403 vir da releitura depois da trava, e não do authMiddleware.
+    const edicao = await call("PUT", `/api/usuarios/${ALVO_ID}`, tokenFor("PROPRIETARIO"), { nome: "Outro Nome" });
+
+    expect(criacao.status).toBe(403);
+    expect(edicao.status).toBe(403);
+    expect(db.clinicaUsuario.create).not.toHaveBeenCalled();
+    expect(db.usuario.update).not.toHaveBeenCalled();
+    expect(db.clinicaUsuario.update).not.toHaveBeenCalled();
+  });
+
+  it("deve retornar 403 quando o antigo dono, já rebaixado, trocar o modo ou editar os dados da clínica", async () => {
+    const token = tokenFor("PROPRIETARIO");
+    vinculoDoAtorMudaNaTrava("ADMIN");
+
+    const dados = await call("PUT", "/api/clinica", token, { nome: "Outra Clínica" });
+    // A trava da primeira requisição já rebaixou o vínculo: renova o token com o perfil de entrada.
+    const modo = await call("PUT", "/api/clinica/tipo", tokenFor("PROPRIETARIO"), { tipo: "AUTONOMO" });
+
+    expect(dados.status).toBe(403);
+    expect(modo.status).toBe(403);
+    expect(db.clinica.update).not.toHaveBeenCalled();
+  });
+
+  it("deve retornar 403 quando o vínculo do ator estiver INATIVO depois da trava", async () => {
+    const token = tokenFor("PROPRIETARIO");
+    registrarVinculo(ALVO_ID, CLINICA_A, "SECRETARIA", "CLINICA");
+    vinculoDoAtorMudaNaTrava("PROPRIETARIO", "INATIVO");
+
+    const res = await call("DELETE", `/api/usuarios/${ALVO_ID}`, token);
+
+    // Mesmo código do authMiddleware: a tela volta para a seleção de clínica.
+    expect(res.status).toBe(403);
+    expect(res.body).toMatchObject({ success: false, codigo: "VINCULO_INATIVO" });
+    expect(db.clinicaUsuario.update).not.toHaveBeenCalled();
+  });
+});
+
+/**
  * Transferência de propriedade (SAASN-202): só o PROPRIETARIO passa a clínica para um
  * ADMIN ou NUTRICIONISTA ATIVO dela. Quem recebe vira PROPRIETARIO e o antigo dono, ADMIN.
  */

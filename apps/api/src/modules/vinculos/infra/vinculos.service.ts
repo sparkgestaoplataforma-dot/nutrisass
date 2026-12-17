@@ -1,4 +1,4 @@
-import type { ClinicaDisponivel, Perfil, TipoClinica } from "@nutricao/shared";
+import { CODIGOS_ERRO, type ClinicaDisponivel, type Perfil, type TipoClinica } from "@nutricao/shared";
 import { prisma, type Prisma } from "@/shared/providers/prisma";
 import { AppError } from "@/shared/middlewares/errorHandler";
 
@@ -83,9 +83,37 @@ export async function listarClinicasAtivasDoUsuario(usuarioId: string): Promise<
  * Serializa as operações que dependem da composição dos vínculos da clínica (quem é o
  * proprietário, quantos administradores restam, troca de modo): a segunda requisição
  * simultânea espera a primeira terminar e já lê os vínculos atualizados.
+ * Depende do isolamento READ COMMITTED (padrão do Prisma no Postgres): com REPEATABLE READ,
+ * as leituras depois da trava veriam o snapshot de antes da transação concorrente.
  */
 export async function travarClinica(tx: Prisma.TransactionClient, clinicaId: string): Promise<void> {
   await tx.$queryRaw`SELECT "id" FROM "clinicas" WHERE "id" = ${clinicaId} FOR UPDATE`;
+}
+
+/**
+ * Perfil do ator relido com a clínica já travada (SAASN-214). O perfil da sessão
+ * (`req.user.perfil`) é lido pelo authMiddleware antes da trava: se uma transferência de
+ * propriedade terminar enquanto a requisição espera, ele já está velho. Toda decisão de
+ * permissão tomada com a clínica travada usa este perfil. Vínculo ausente ou não ATIVO → 403
+ * `VINCULO_INATIVO`, o mesmo do authMiddleware: a tela volta para a seleção de clínica.
+ */
+export async function relerPerfilDoAtor(
+  tx: Prisma.TransactionClient,
+  clinicaId: string,
+  usuarioId: string,
+): Promise<Perfil> {
+  const vinculo = await tx.clinicaUsuario.findUnique({
+    where: { clinicaId_usuarioId: { clinicaId, usuarioId } },
+    select: { perfil: true, status: true },
+  });
+  if (vinculo?.status !== "ATIVO") {
+    throw new AppError(
+      "Seu acesso a esta clínica foi encerrado. Selecione outra clínica.",
+      403,
+      CODIGOS_ERRO.VINCULO_INATIVO,
+    );
+  }
+  return vinculo.perfil;
 }
 
 /**
