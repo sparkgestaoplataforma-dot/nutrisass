@@ -64,10 +64,13 @@ NODE_ENV=development
 ### Banco de Dados
 
 ```bash
+npm run build --workspace=@nutricao/shared   # A seed importa o pacote compartilhado já compilado
 cd apps/api
 npx prisma migrate dev    # Aplicar migrations
 npx tsx prisma/seed.ts    # Criar dados iniciais
 ```
+
+Da raiz, `npm run db:seed` compila o `@nutricao/shared` antes da seed.
 
 ### Rodar
 
