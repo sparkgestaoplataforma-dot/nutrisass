@@ -135,11 +135,24 @@ function mesmoMiddleware(registrado: Middleware, original: Middleware): boolean 
  * Regra 02, §4.4: cada rota tem instância própria de limiter (as contagens não se
  * somam). Única exceção: o fluxo público de consentimento divide uma cota só por IP
  * entre as suas rotas, que são passos de um mesmo fluxo (a força bruta de identidade
- * já é contida pelo bloqueio por solicitação).
+ * já é contida pelo bloqueio por solicitação). A exceção só cobre rotas desse prefixo
+ * declaradas como `publica` com esse limiter: uma rota autenticada criada no mesmo
+ * router herdaria a cota pública pelo `router.use`, e o teste acusa.
  */
 const LIMITERS_COMPARTILHADOS: Partial<Record<NomeLimiter, RegExp>> = {
   consentimentoRateLimiter: /^POST \/api\/consentimentos\//,
 };
+
+function dentroDaExcecao(nome: NomeLimiter, chave: ChaveRota): boolean {
+  const prefixo = LIMITERS_COMPARTILHADOS[nome];
+  const declaracao = MATRIZ_ROTAS[chave];
+  return (
+    prefixo !== undefined &&
+    prefixo.test(chave) &&
+    declaracao?.acesso === "publica" &&
+    declaracao.limiter === nome
+  );
+}
 
 const rotasRegistradas: RotaRegistrada[] = [];
 garantirSemParam((app as any)._router, "");
@@ -319,8 +332,7 @@ describe("matriz de autorização de rotas (SAASN-212)", () => {
           .filter((rota) => rota.middlewares.some((m) => mesmoMiddleware(m, limiters[nome])))
           .map((rota) => rota.chave);
         if (rotas.length <= 1) return [];
-        const permitidas = LIMITERS_COMPARTILHADOS[nome];
-        const foraDaExcecao = permitidas ? rotas.filter((chave) => !permitidas.test(chave)) : rotas;
+        const foraDaExcecao = rotas.filter((chave) => !dentroDaExcecao(nome, chave));
         return foraDaExcecao.length > 0 ? [`${nome}: ${rotas.join(", ")}`] : [];
       });
       expect(
