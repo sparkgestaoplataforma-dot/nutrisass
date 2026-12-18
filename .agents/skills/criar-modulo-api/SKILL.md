@@ -66,7 +66,7 @@ Responda explicitamente para o endpoint:
 1. **Toda rota nova** (clínica ou não, autenticada ou pública) entra em `MATRIZ_ROTAS` em `apps/api/src/test/matriz-rotas.ts`, com a chave `MÉTODO /api/caminho/:param` exatamente como registrada no Express. Sem isso o `route-authorization-matrix.spec.ts` quebra o `npm test`. Escolha a decisão pela tabela da regra 02, §3:
    - `publica("<limiter>")`: sem `authMiddleware`; a rota precisa ter esse limiter de `rateLimiter.ts`.
    - `SESSAO`: só `authSessaoMiddleware` (funciona sem clínica selecionada).
-   - `TODOS`, `CLINICOS`, `GESTAO`, `GESTAO_USUARIOS`, `SO_PROPRIETARIO` (ou `{ acesso: "clinica", permitidos: [...] }`): perfis que passam pelos guards em `CLINICA`; os demais devem receber `403`. Se o `validate(...)` vier antes do `roleGuard`, informe um `corpo` válido.
+   - `TODOS`, `CLINICOS`, `GESTAO`, `GESTAO_USUARIOS`, `SO_PROPRIETARIO` (ou `{ acesso: "clinica", permitidos: [...] }`): perfis que passam pelos guards em `CLINICA`; os demais devem receber `403`. O guard (`roleGuard`/`clinicalGuard`) vem **sempre antes** do `validate(...)`: a matriz manda corpo inválido para o perfil negado e exige `403`, nunca `422` (SAASN-217).
 2. Se protegido pelo `clinicalGuard`, adicione também o endpoint no array `clinicalEndpoints` em `apps/api/src/test/clinical-authorization.spec.ts` (isolamento por `clinicaId`).
 3. Crie/atualize o serviço tipado no frontend em `apps/web/src/services/<modulo>.ts`.
 
