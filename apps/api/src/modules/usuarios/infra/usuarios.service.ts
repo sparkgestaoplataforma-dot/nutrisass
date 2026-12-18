@@ -12,6 +12,8 @@ import { env } from "@/config/env";
 import { prisma, type Prisma } from "@/shared/providers/prisma";
 import { AppError } from "@/shared/middlewares/errorHandler";
 import { comTravaDaClinica, relerPerfilDoAtor } from "@/modules/vinculos/infra/vinculos.service";
+import { assertQuota } from "@/modules/assinaturas/infra/assert-quota";
+import { chaveCotaDoPerfil } from "@/modules/assinaturas/infra/contadores-uso";
 import { isViolacaoUnicidade } from "@/shared/utils/prisma-errors";
 import { gerarToken, hashToken } from "@/shared/utils/token";
 import { redisDel, redisGet, redisGetDel, redisSetComValidade } from "@/shared/providers/redis";
@@ -203,6 +205,9 @@ export async function garantirCpfDisponivelParaUsuario(
  * (`comTravaDaClinica`) e lê o modo dentro da transação: uma troca simultânea para
  * AUTONOMO (`alterarModoClinica`, que usa a mesma trava) não deixa a clínica no modo
  * Autônomo com um segundo vínculo ativo.
+ *
+ * Criar e reativar ocupam assento (SAASN-220, regra 05 §2): `assertQuota` pela categoria
+ * do perfil informado, depois dos 403/409 e antes de gravar. Sem saldo → 402.
  */
 export async function criarUsuario(
   clinicaId: string,
@@ -250,6 +255,10 @@ export async function criarUsuario(
         atual?.status === "INATIVO" && !(await identidadeCompartilhada(existente.id, clinicaId, tx));
       if (!podeReativar) throw new AppError("E-mail já cadastrado", 409);
 
+      // Reativar ocupa assento, qualquer que seja o motivo da saída (inclusive
+      // DOWNGRADE_PLANO). Vale a categoria do perfil novo, não a do vínculo antigo.
+      await assertQuota(tx, clinicaId, chaveCotaDoPerfil(data.perfil));
+
       return tx.clinicaUsuario.update({
         where: chaveVinculo(existente.id, clinicaId),
         // Reativar limpa o motivo e a data da inativação anterior (SAASN-205).
@@ -258,8 +267,15 @@ export async function criarUsuario(
       });
     }
 
+    // O e-mail foi lido antes da trava: outra requisição pode tê-lo gravado enquanto esta
+    // esperava. Relido aqui, o conflito responde 409 antes da cota (SAASN-220), não 402.
+    if (await tx.usuario.findUnique({ where: { email: data.email }, select: { id: true } })) {
+      throw new AppError("E-mail já cadastrado", 409);
+    }
+
     const cpf = normalizarCpf(data.cpf);
     await garantirCpfDisponivelParaUsuario(cpf, undefined, tx);
+    await assertQuota(tx, clinicaId, chaveCotaDoPerfil(data.perfil));
 
     return tx.clinicaUsuario.create({
       data: {
@@ -346,6 +362,23 @@ export async function editarUsuario(
         "Os dados pessoais deste usuário são compartilhados com outra clínica e só podem ser alterados por ele mesmo.",
         403,
       );
+    }
+
+    // E-mail de outra identidade → 409 antes da cota (SAASN-220): sem esta checagem o
+    // conflito só aparecia na escrita, depois do 402. A corrida continua coberta pelo
+    // P2002 (`conflitoDeIdentidade`).
+    if (dadosIdentidade.email !== undefined) {
+      const dono = await tx.usuario.findFirst({
+        where: { email: dadosIdentidade.email, id: { not: id } },
+        select: { id: true },
+      });
+      if (dono) throw new AppError("E-mail já cadastrado", 409);
+    }
+
+    // Trocar de categoria (clínico ↔ secretária) ocupa um assento da nova (SAASN-220);
+    // ADMIN ↔ NUTRICIONISTA fica na mesma categoria e não passa pela cota.
+    if (body.perfil !== undefined && chaveCotaDoPerfil(body.perfil) !== chaveCotaDoPerfil(atual.perfil)) {
+      await assertQuota(tx, clinicaId, chaveCotaDoPerfil(body.perfil));
     }
 
     if (alteraIdentidade) {
