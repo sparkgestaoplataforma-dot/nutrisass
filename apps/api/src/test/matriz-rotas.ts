@@ -13,6 +13,8 @@ import type * as limiters from "@/shared/middlewares/rateLimiter";
  * - `clinica`: exige clínica selecionada (`authMiddleware`); `permitidos` são os perfis
  *   que passam pelos guards em `TipoClinica.CLINICA`. Os demais recebem `403`.
  *   Fonte da decisão: tabela da regra 02, §3 (`.agents/rules/02-regras-negocio-seguranca.md`).
+ *   O guard vem antes do `validate(...)`: o perfil negado é testado com corpo inválido e
+ *   precisa receber `403`, nunca `422` com o formato esperado (SAASN-217).
  * - `infra`: fora de `/api`, sem dado nenhum (ex.: probe de saúde). O spec falha se uma
  *   rota `infra` estiver em `/api`: lá, rota sem token é `publica` e exige limiter.
  *
@@ -33,15 +35,7 @@ export type DeclaracaoRota =
   | { acesso: "infra"; motivo: string }
   | { acesso: "publica"; limiter: NomeLimiter }
   | { acesso: "sessao" }
-  | {
-      acesso: "clinica";
-      permitidos: readonly Perfil[];
-      /**
-       * Corpo válido, para a validação Zod não responder antes dos guards. Só é
-       * necessário quando o `validate(...)` vem antes do `roleGuard` na rota.
-       */
-      corpo?: unknown;
-    };
+  | { acesso: "clinica"; permitidos: readonly Perfil[] };
 
 // Grupos de perfis da tabela da regra 02, §3 (o PROPRIETARIO pode tudo).
 const TODOS = { acesso: "clinica", permitidos: PERFIS } as const;
@@ -146,18 +140,7 @@ export const MATRIZ_ROTAS: Record<ChaveRota, DeclaracaoRota> = {
   "PUT /api/usuarios/meu-perfil": TODOS,
   "GET /api/usuarios/nutricionistas/clinicaId/:clinicaId": TODOS,
   "GET /api/usuarios": GESTAO_USUARIOS,
-  // O validate(...) vem antes do roleGuard: sem corpo válido, o perfil negado
-  // receberia 422 e o guard não seria exercitado (inversão na SAASN-217).
-  "POST /api/usuarios": {
-    ...GESTAO_USUARIOS,
-    corpo: {
-      nome: "Pessoa Teste",
-      email: "pessoa.teste@nutri.com",
-      cpf: "52998224725",
-      senha: "senha-teste",
-      perfil: "SECRETARIA",
-    },
-  },
+  "POST /api/usuarios": GESTAO_USUARIOS,
   "PUT /api/usuarios/:id": GESTAO_USUARIOS,
   "DELETE /api/usuarios/:id": GESTAO,
 
