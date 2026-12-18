@@ -4,6 +4,9 @@ import { mockDeep, mockReset } from "vitest-mock-extended";
 import type { PrismaClient } from "../../../../prisma/generated/client";
 import { AppError } from "@/shared/middlewares/errorHandler";
 import { lerEntitlementsNaTransacao, obterEntitlements } from "@/modules/assinaturas/infra/entitlements.service";
+import { prisma } from "@/shared/providers/prisma";
+import { comTravaDaClinica } from "@/modules/vinculos/infra/vinculos.service";
+import { comoTransacaoTravada } from "@/test/transacao-travada";
 import { assertQuota } from "./assert-quota";
 
 vi.mock("@/modules/assinaturas/infra/entitlements.service", () => ({
@@ -14,7 +17,7 @@ vi.mock("@/modules/assinaturas/infra/entitlements.service", () => ({
 const CLINICA = "clinica-1";
 /** `tx` próprio, separado do `prisma` global mockado: um acesso fora da transação não passa despercebido. */
 const txMock = mockDeep<PrismaClient>();
-const tx = txMock as never;
+const tx = comoTransacaoTravada(txMock);
 
 function limites(cotas: Partial<LimitesClinica["cotas"]> = {}): LimitesClinica {
   return {
@@ -40,7 +43,6 @@ describe("assertQuota (SAASN-208)", () => {
     mockReset(txMock);
     vi.mocked(lerEntitlementsNaTransacao).mockReset();
     vi.mocked(obterEntitlements).mockReset();
-    txMock.$queryRaw.mockResolvedValue([] as never);
   });
 
   it("assertQuota deve passar abaixo do limite e quando o limite for null", async () => {
@@ -120,17 +122,27 @@ describe("assertQuota (SAASN-208)", () => {
     expect(lerEntitlementsNaTransacao).not.toHaveBeenCalled();
   });
 
-  it("assertQuota deve travar a clínica antes de contar", async () => {
+  it("não deve travar de novo: a trava já foi feita pelo comTravaDaClinica (SAASN-219)", async () => {
     vi.mocked(lerEntitlementsNaTransacao).mockResolvedValue(limites({ max_secretarias: 5 }));
     txMock.clinicaUsuario.count.mockResolvedValue(1);
 
     await assertQuota(tx, CLINICA, CHAVES_COTA.MAX_SECRETARIAS);
 
-    const trava = txMock.$queryRaw.mock.invocationCallOrder[0];
-    expect(trava).toBeDefined();
-    expect(trava).toBeLessThan(vi.mocked(lerEntitlementsNaTransacao).mock.invocationCallOrder[0]);
-    expect(trava).toBeLessThan(txMock.clinicaUsuario.count.mock.invocationCallOrder[0]);
-    expect(txMock.$queryRaw.mock.calls[0]).toContain(CLINICA);
+    expect(txMock.$queryRaw).not.toHaveBeenCalled();
+  });
+
+  it("só deve aceitar o tx do comTravaDaClinica (verificado pelo tsc no npm run lint)", () => {
+    // Nunca executado: o que vale são as checagens de tipo abaixo.
+    const _checagensDeTipo = async () => {
+      // @ts-expect-error o prisma global roda a contagem em autocommit, sem trava
+      await assertQuota(prisma, CLINICA, CHAVES_COTA.MAX_SECRETARIAS);
+      await prisma.$transaction(async (txComum) => {
+        // @ts-expect-error tx de $transaction sem a trava da clínica
+        await assertQuota(txComum, CLINICA, CHAVES_COTA.MAX_SECRETARIAS);
+      });
+      await comTravaDaClinica(CLINICA, (txTravado) => assertQuota(txTravado, CLINICA, CHAVES_COTA.MAX_SECRETARIAS));
+    };
+    expect(_checagensDeTipo).toBeTypeOf("function");
   });
 
   it("deve ler os limites pela transação, depois da trava e sem cache", async () => {

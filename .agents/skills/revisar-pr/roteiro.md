@@ -15,7 +15,7 @@ Ao adicionar um item: diga o caso real (card/PR), a pergunta e como provar.
 | `usuarios.service.ts`: `criarUsuario` (ramo de **reativação**), `editarUsuario`, `excluirUsuario`, `garantirPermissaoSobrePerfil`, `garantirProprietarioIntocado` | #18, #28, #37, #38: escalonamento, reativação paralela, corrida, exceção do "próprio usuário" vazando para a exclusão |
 | `pacientes.service.ts`: `criarPacienteClinica`, `editarPacienteClinica`, `vincularPacienteExistente`, `anonimizarFichaPaciente`, leitura pública do nome; `pacientes.routes.ts` (rotas públicas, `DELETE`, `/inativos`) | #18, #35: identidade global sobrescrita, cópia sobrevivendo à anonimização, rota pública lendo dado global |
 | `clinica.service.ts`: `alterarModoClinica`, onboarding/criação de clínica | #37: troca de modo × cadastro de usuário; AUTONOMO libera tudo |
-| `vinculos.service.ts` (`travarClinica`, `escopoLeituraHistorico`, `garantir*Vinculado`) | base do isolamento e das travas |
+| `vinculos.service.ts` (`comTravaDaClinica`, `escopoLeituraHistorico`, `garantir*Vinculado`) | base do isolamento e das travas |
 | `shared/middlewares/auth.ts` (`roleGuard`, `authMiddleware`), `clinicalGuard.ts`, `rateLimiter.ts`, `config/trust-proxy.ts` | todo perfil/modo novo passa por aqui |
 | `packages/shared/src/constants/enums.ts` (`perfisGeridosPor`, `PERFIS_*`), schemas de usuário/paciente | tela e API leem daqui; schema de edição × valores do formulário (#33) |
 | Web: `permissoesUsuarios.ts`, `permissoesPacientes.ts`, `anonimizacaoPaciente.ts`, `formularioUsuario.ts`, `UsuariosConfig.tsx`, `ConfigPage.tsx`, `Sidebar.tsx`, `OnboardingPage.tsx`, `AgendamentoModal.tsx`, `useAuth.ts` | divergência tela × API e comparações `perfil === 'ADMIN'` espalhadas |
@@ -96,7 +96,7 @@ Procure também, em todo o `apps/web/src`, comparações literais de perfil: `gr
 
 ### 11. Corrida (checar e depois gravar)
 **Pergunta:** existe checagem (conflito, contagem, cota, perfil, modo) seguida de gravação que duas requisições simultâneas atravessam juntas?
-**Como atacar:** checagem e gravação no mesmo `$transaction`, **depois** do `SELECT ... FOR UPDATE` da linha-pai; leitura pelo `tx`, não pelo `prisma` global; **todos** os caminhos que gravam o mesmo estado disputam a **mesma** trava (inclusive reativação via `UPDATE`). Prove pela ordem das chamadas no mock (`toHaveBeenCalledBefore` / `invocationCallOrder`).
+**Como atacar:** checagem e gravação no mesmo `$transaction`, **depois** do `SELECT ... FOR UPDATE` da linha-pai (para a clínica, dentro do `comTravaDaClinica`, com `FOR NO KEY UPDATE`; ataque gravação fora do `tx` do callback, wrapper dentro de outro `$transaction` e cast do `TransacaoTravada`); leitura pelo `tx`, não pelo `prisma` global; **todos** os caminhos que gravam o mesmo estado disputam a **mesma** trava (inclusive reativação via `UPDATE`). Prove pela ordem das chamadas no mock (`toHaveBeenCalledBefore` / `invocationCallOrder`).
 **Casos reais:** SAASN-185 (conflito de agenda), SAASN-197 e PR #28 (contagem do último ADMIN fora da transação), PR #37 (troca de modo × cadastro/reativação).
 
 ### 12. Rota pública

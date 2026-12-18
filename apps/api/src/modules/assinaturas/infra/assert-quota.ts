@@ -1,7 +1,6 @@
 import { CHAVES_COTA, CODIGOS_ERRO, type ChaveCota } from "@nutricao/shared";
-import type { Prisma } from "@/shared/providers/prisma";
 import { AppError } from "@/shared/middlewares/errorHandler";
-import { travarClinica } from "@/modules/vinculos/infra/vinculos.service";
+import type { TransacaoTravada } from "@/modules/vinculos/infra/vinculos.service";
 import { lerEntitlementsNaTransacao } from "@/modules/assinaturas/infra/entitlements.service";
 import { contarUso } from "@/modules/assinaturas/infra/contadores-uso";
 
@@ -15,19 +14,22 @@ const ROTULO_COTA: Record<ChaveCota, string> = {
 };
 
 /**
- * Trava de cota (SAASN-208, regra 05 §1): obrigatória dentro do `prisma.$transaction`
- * do service, antes de gravar o que ocupa a cota (criar, reativar ou trocar de categoria).
+ * Trava de cota (SAASN-208, regra 05 §1): obrigatória antes de gravar o que ocupa a cota
+ * (criar, reativar ou trocar de categoria), dentro do `comTravaDaClinica` do service.
  *
- * 1. Bloqueia a linha da clínica (`travarClinica`): duas criações simultâneas não passam
- *    juntas, porque a segunda espera a primeira terminar e já conta o registro dela.
+ * 1. O `tx` só se obtém pelo `comTravaDaClinica` (SAASN-219), que já travou a clínica como
+ *    primeira instrução da transação: duas criações simultâneas não passam juntas, porque a
+ *    segunda espera a primeira terminar e já conta o registro dela. O `prisma` global ou o
+ *    `tx` de um `$transaction` comum não compilam aqui.
  * 2. Lê os limites pela própria transação, depois da trava e sem cache.
  * 3. `null` = ilimitado; senão, `uso + incremento > limite` → `402 QUOTA_EXCEEDED`.
  *
  * Itens que já existem acima da cota (depois de um downgrade) continuam utilizáveis: a
- * trava só barra o que é novo. `clinicaId` vem sempre da sessão, nunca do payload.
+ * trava só barra o que é novo. `clinicaId` vem sempre da sessão, nunca do payload, e deve
+ * ser o mesmo passado ao `comTravaDaClinica`.
  */
 export async function assertQuota(
-  tx: Prisma.TransactionClient,
+  tx: TransacaoTravada,
   clinicaId: string,
   chave: ChaveCota,
   incremento = 1,
@@ -35,8 +37,6 @@ export async function assertQuota(
   if (!Number.isInteger(incremento) || incremento < 1) {
     throw new Error(`assertQuota: incremento inválido (${incremento}); use um inteiro >= 1.`);
   }
-
-  await travarClinica(tx, clinicaId);
 
   const { cotas } = await lerEntitlementsNaTransacao(tx, clinicaId);
   const limite = cotas[chave];

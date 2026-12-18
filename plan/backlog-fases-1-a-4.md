@@ -498,12 +498,12 @@ Entregar as duas travas que a Fase 2 aplica nos módulos: `featureGuard` nas rot
   - `max_templates_plano`: `planoAlimentar.count({ clinicaId, isTemplate: true })`
   - `max_questionarios`: `questionario.count({ clinicaId, ativo: true })`
   - `max_alimentos_custom`: `alimento.count({ clinicaId, ativo: true })`
-- `assertQuota`: `travarClinica(tx, clinicaId)` → limite lido pelo `tx`, depois da trava e sem cache (`lerEntitlementsNaTransacao`; decisão do PR #48: o cache fica só para o `featureGuard` e a F1.5); `null` passa; `contarUso + incremento > limite` → `AppError(msg, 402, "QUOTA_EXCEEDED")`.
+- `assertQuota`: `travarClinica(tx, clinicaId)` (desde o SAASN-219, a trava fica no `comTravaDaClinica` e o `assertQuota` só aceita o `TransacaoTravada`) → limite lido pelo `tx`, depois da trava e sem cache (`lerEntitlementsNaTransacao`; decisão do PR #48: o cache fica só para o `featureGuard` e a F1.5); `null` passa; `contarUso + incremento > limite` → `AppError(msg, 402, "QUOTA_EXCEEDED")`.
 - `featureGuard(chave)`: depois do `authMiddleware`; feature desligada → `402` com `codigo: "FEATURE_LOCKED"`.
 
 #### Matriz de Segurança, Multi-Tenancy e Plano
 - `clinicaId` sempre da sessão/parâmetro do service, nunca do body.
-- `travarClinica` antes da contagem evita que duas criações simultâneas passem juntas.
+- A trava da clínica antes da contagem (hoje no `comTravaDaClinica`, SAASN-219) evita que duas criações simultâneas passem juntas.
 
 #### Plano de Testes (TDD)
 - [ ] `featureGuard deve chamar next quando a feature estiver ligada`
@@ -568,7 +568,7 @@ A Fase 2 aplica `assertQuota`/`featureGuard` em 4 módulos. Esta skill transform
 
 #### Conteúdo Mínimo da Skill
 - Quando usar `featureGuard` (rota inteira) × `assertQuota` (criação no service) × filtro sem erro (ex.: relatórios de 30 dias).
-- Onde chamar `assertQuota` (dentro da `$transaction`, antes da escrita) e quais transições consomem cota (criar, reativar, trocar categoria de perfil).
+- Onde chamar `assertQuota` (dentro do `comTravaDaClinica`, antes da escrita, gravando pelo mesmo `tx`) e quais transições consomem cota (criar, reativar, trocar categoria de perfil).
 - Como registrar uma chave nova (`CHAVES_COTA`/`CHAVES_RECURSO`, `contarUso`, catálogo via migration).
 - Testes obrigatórios (`402 QUOTA_EXCEEDED`, `402 FEATURE_LOCKED`, limite `null`, corrida).
 - Front: `useEntitlements().podeCriar` antes do clique e o modal global do `402`.
@@ -603,7 +603,7 @@ O operador não anonimiza fichas de paciente: o pedido de eliminação do titula
 | **F3.1** [Backoffice] Schema e bootstrap do operador | Modelos `OperadorPlataforma` e `BackofficeAuditLog` (`operadorId`); FK de `CortesiaClinica.criadoPorOperadorId`; script CLI para criar operadores (senha digitada no terminal, nunca em arquivo ou seed). `JWT_BACKOFFICE_SECRET` no `env.ts`. | Vários operadores, mesmos poderes; variável no Railway (Talles) | Fase 1 |
 | **F3.2** [Backoffice] Autenticação isolada | `POST /api/backoffice/auth/login` com rate limit; `operadorMiddleware` exigindo `aud: "backoffice"`; token de `Usuario` recusado. Helper `registrarAuditoria(tx, ...)`. | Token de clínica → `401` no backoffice e vice-versa | F3.1 |
 | **F3.3** [Backoffice] Clínicas e usuários | Listagem/detalhe com **só contadores agregados**; suspender/reativar clínica (`Clinica.ativa`) e vínculo (`status` + `motivoInativacao = MANUAL`, nunca o proprietário); **transferência de propriedade** reaproveitando o service da 0.3a.3. Toda mutação audita na mesma transação. | Teste de não-vazamento de dado clínico | F3.2 |
-| **F3.4** [Backoffice] Assinaturas, catálogo e cortesias | Trocar plano e add-ons de uma clínica manualmente; CRUD de cortesias (`validoAte` com data ou indeterminada); editar catálogo de planos, add-ons e **pacotes de assento**. Toda escrita em assinatura, adicional ou cortesia roda com `travarClinica` (serializa com o `assertQuota` das criações em andamento; revisão do PR #49) e chama `invalidarEntitlements` depois do commit. | *Grandfathering* testado | F3.2 |
+| **F3.4** [Backoffice] Assinaturas, catálogo e cortesias | Trocar plano e add-ons de uma clínica manualmente; CRUD de cortesias (`validoAte` com data ou indeterminada); editar catálogo de planos, add-ons e **pacotes de assento**. Toda escrita em assinatura, adicional ou cortesia roda em `comTravaDaClinica` (serializa com o `assertQuota` das criações em andamento; revisão do PR #49). **Obrigatório** desde o SAASN-219: com `FOR NO KEY UPDATE`, uma escrita sem a trava não espera mais um `assertQuota` em andamento e chama `invalidarEntitlements` depois do commit. | *Grandfathering* testado | F3.2 |
 | **F3.5** [Backoffice] Dashboard de métricas | MRR, clínicas por plano e status, crescimento mensal, uso do provedor de e-mail. | Só agregados | F3.4 |
 | **F3.6** [Web] Login e layout do `/backoffice` | `React.lazy`, `backofficeAuthStore`, cliente HTTP próprio. | O bundle das clínicas não importa nada do backoffice | F3.2 |
 | **F3.7** [Web] Telas do backoffice | Clínicas, catálogo, cortesias, dashboard. | Funções em `services/backoffice.ts` | F3.3–F3.6 |

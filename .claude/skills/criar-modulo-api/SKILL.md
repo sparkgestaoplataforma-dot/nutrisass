@@ -28,7 +28,7 @@ Responda explicitamente para o endpoint:
    - Liste todos os IDs recebidos em `req.body` (`pacienteId`, `nutricionistaId`, `convenioId`, `alimentoId`, `medidaCaseiraId`, `perguntaId`, `exameBaseId`) que precisarão de `findFirst` comprovando pertença à `clinicaId` (ou `clinicaId: null` para TACO global).
 3. **Limites do Plano (`.agents/rules/05-saas-planos-e-backoffice.md`)**:
    - Exige módulo pago? → `featureGuard('chave')` na rota (`402 FEATURE_LOCKED`).
-   - Possui limite de quantidade no Gratuito? → `assertQuota(tx, clinicaId, 'chave', incremento)` dentro de `prisma.$transaction` (`402 QUOTA_EXCEEDED`); `incremento` (padrão 1) é quanto a operação vai ocupar, e o `assertQuota` conta o uso atual sozinho. **Proibido** usar `if (plano === 'PRO')`.
+   - Possui limite de quantidade no Gratuito? → `assertQuota(tx, clinicaId, 'chave', incremento)` dentro de `comTravaDaClinica(clinicaId, async (tx) => …)`, antes de gravar (`402 QUOTA_EXCEEDED`); o `assertQuota` só aceita o `tx` desse wrapper (`TransacaoTravada`, SAASN-219); a gravação usa o mesmo `tx` do callback e o wrapper nunca roda dentro de outra transação; `incremento` (padrão 1) é quanto a operação vai ocupar, e o `assertQuota` conta o uso atual sozinho. **Proibido** usar `if (plano === 'PRO')`.
    - Precisa de uma cota, um recurso ou um adicional novo? Nunca crie coluna, `if` por código de adicional nem regra no service. O que cada adicional libera fica declarado em **`Adicional.efeitoJson`**, validado por `efeitoAdicionalSchema`:
      - `{"tipo": "PACOTE_COTA", "cota": "<chave>", "incremento": N}` soma `N` à cota, multiplicado pela `AssinaturaAdicional.quantidade` quando `multiplicavel = true` (pacotes de assentos);
      - `{"tipo": "COTA_ILIMITADA", "cota": "<chave>"}` torna a cota ilimitada (`null`);
@@ -56,7 +56,7 @@ Responda explicitamente para o endpoint:
 3. **Regras Inegociáveis**:
    - Nunca faça `update` ou `delete` direto por `id` sem antes verificar `findFirst({ where: { id, clinicaId } })` (registros históricos têm `clinicaId` próprio; **nunca** filtre via `paciente: { vinculos: ... }`).
    - Valide todas as FKs do `body` contra `clinicaId`: `pacienteId` com `garantirPacienteVinculado`, profissionais com `garantirProfissionalVinculado` (`apps/api/src/modules/vinculos/infra/vinculos.service.ts`).
-   - Envolva verificações de conflito de horário ou cota (`assertQuota`) + escrita em `prisma.$transaction`.
+   - Envolva verificações de conflito de horário + escrita em `prisma.$transaction` com a linha-pai bloqueada; checagens que dependem da clínica (cota com `assertQuota`, perfis, modo) + escrita vão em `comTravaDaClinica` (nunca chame a trava no meio de uma transação).
 
 ## Passo 5 — Expor no `<modulo>.controller.ts` e `<modulo>.routes.ts`
 1. No `<modulo>.controller.ts`, **não importe o `prisma`**. Apenas extraia `clinicaId = getClinicaId(req)`, chame o `<modulo>.service.ts` e retorne `res.status(...).json({ success: true, data })`.

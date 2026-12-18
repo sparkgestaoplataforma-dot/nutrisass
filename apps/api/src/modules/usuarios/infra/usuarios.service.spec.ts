@@ -70,7 +70,7 @@ function perfisPadraoDosAtores() {
   perfilNaClinica.set(PROPRIETARIO.usuarioId, "PROPRIETARIO");
 }
 
-/** A linha da clínica foi bloqueada (`travarClinica`) antes de o vínculo ser lido. */
+/** A linha da clínica foi bloqueada (`comTravaDaClinica`) antes de o vínculo ser lido. */
 function clinicaBloqueadaAntesDaLeitura() {
   expect(prismaMock.$queryRaw).toHaveBeenCalled();
   expect(prismaMock.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
@@ -809,7 +809,7 @@ describe("usuarios.service (contrato atual sobre vínculos ClinicaUsuario)", () 
       prismaMock.usuario.findUnique.mockResolvedValue(null);
     });
 
-    /** O perfil foi relido pelo tx, com a clínica da sessão, depois de `travarClinica`. */
+    /** O perfil foi relido pelo tx, com a clínica da sessão, depois de `comTravaDaClinica`. */
     function perfilRelidoDepoisDaTrava(ator: AtorGestaoUsuarios) {
       expect(relerPerfilDoAtor).toHaveBeenCalledWith(prismaMock, CLINICA, ator.usuarioId);
       expect(prismaMock.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
