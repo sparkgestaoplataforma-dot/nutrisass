@@ -8,7 +8,8 @@ import type * as limiters from "@/shared/middlewares/rateLimiter";
  * Para cada rota, o teste confere por HTTP a decisão de acesso declarada.
  *
  * Toda rota nova precisa entrar nesta matriz, no mesmo PR, com uma decisão explícita:
- * - `publica`: sem token. Obrigatório um limiter próprio de `rateLimiter.ts` (regra 02, §4.4).
+ * - `publica`: sem token. Obrigatório um limiter próprio de `rateLimiter.ts` (regra 02, §4.4):
+ *   uma instância por rota, exceto a cota única das rotas de `/consentimentos`.
  * - `sessao`: só exige sessão autenticada (`authSessaoMiddleware`), com ou sem clínica.
  * - `clinica`: exige clínica selecionada (`authMiddleware`); `permitidos` são os perfis
  *   que passam pelos guards em `TipoClinica.CLINICA`. Os demais recebem `403`.
@@ -86,8 +87,8 @@ export const MATRIZ_ROTAS: Record<ChaveRota, DeclaracaoRota> = {
   "DELETE /api/agendamentos/:id": TODOS,
 
   // ----- Pacientes -----
-  "POST /api/pacientes/:id/questionarios/:questionarioId/avaliacoes": publica("publicRateLimiter"),
-  "GET /api/pacientes/:id/questionarios/:questionarioId/nome": publica("publicRateLimiter"),
+  "POST /api/pacientes/:id/questionarios/:questionarioId/avaliacoes": publica("respostaQuestionarioRateLimiter"),
+  "GET /api/pacientes/:id/questionarios/:questionarioId/nome": publica("nomePacienteQuestionarioRateLimiter"),
   "GET /api/pacientes": TODOS,
   "GET /api/pacientes/inativos": GESTAO,
   "POST /api/pacientes/verificar-cpf": TODOS,
@@ -134,8 +135,8 @@ export const MATRIZ_ROTAS: Record<ChaveRota, DeclaracaoRota> = {
   "POST /api/exames/resultado": CLINICOS,
 
   // ----- Usuários -----
-  "POST /api/usuarios/esqueci-senha": publica("publicRateLimiter"),
-  "POST /api/usuarios/redefinir-senha": publica("publicRateLimiter"),
+  "POST /api/usuarios/esqueci-senha": publica("esqueciSenhaRateLimiter"),
+  "POST /api/usuarios/redefinir-senha": publica("redefinirSenhaRateLimiter"),
   "GET /api/usuarios/meu-perfil": TODOS,
   "PUT /api/usuarios/meu-perfil": TODOS,
   "GET /api/usuarios/nutricionistas/clinicaId/:clinicaId": TODOS,
@@ -145,7 +146,7 @@ export const MATRIZ_ROTAS: Record<ChaveRota, DeclaracaoRota> = {
   "DELETE /api/usuarios/:id": GESTAO,
 
   // ----- Questionários (estrutura é catálogo clínico) -----
-  "GET /api/questionarios/:id": publica("publicRateLimiter"),
+  "GET /api/questionarios/:id": publica("questionarioPublicoRateLimiter"),
   "GET /api/questionarios": TODOS,
   "POST /api/questionarios": CLINICOS,
   "POST /api/questionarios/default": CLINICOS,

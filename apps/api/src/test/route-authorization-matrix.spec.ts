@@ -9,7 +9,14 @@ import { env } from "@/config/env";
 import * as limiters from "@/shared/middlewares/rateLimiter";
 import { prismaMock } from "@/shared/providers/__mocks__/prisma";
 import { Prisma } from "../../prisma/generated/client";
-import { MATRIZ_ROTAS, PERFIS, type ChaveRota, type DeclaracaoRota, type Perfil } from "./matriz-rotas";
+import {
+  MATRIZ_ROTAS,
+  PERFIS,
+  type ChaveRota,
+  type DeclaracaoRota,
+  type NomeLimiter,
+  type Perfil,
+} from "./matriz-rotas";
 
 /**
  * SAASN-212: nenhuma rota entra no app sem uma decisão de acesso declarada em
@@ -121,6 +128,29 @@ function mesmoMiddleware(registrado: Middleware, original: Middleware): boolean 
   return (
     chaves.length > 0 &&
     chaves.every((k) => (registrado as any)[k] === (original as any)[k])
+  );
+}
+
+/**
+ * Regra 02, §4.4: cada rota tem instância própria de limiter (as contagens não se
+ * somam). Única exceção: o fluxo público de consentimento divide uma cota só por IP
+ * entre as suas rotas, que são passos de um mesmo fluxo (a força bruta de identidade
+ * já é contida pelo bloqueio por solicitação). A exceção só cobre rotas desse prefixo
+ * declaradas como `publica` com esse limiter: uma rota autenticada criada no mesmo
+ * router herdaria a cota pública pelo `router.use`, e o teste acusa.
+ */
+const LIMITERS_COMPARTILHADOS: Partial<Record<NomeLimiter, RegExp>> = {
+  consentimentoRateLimiter: /^POST \/api\/consentimentos\//,
+};
+
+function dentroDaExcecao(nome: NomeLimiter, chave: ChaveRota): boolean {
+  const prefixo = LIMITERS_COMPARTILHADOS[nome];
+  const declaracao = MATRIZ_ROTAS[chave];
+  return (
+    prefixo !== undefined &&
+    prefixo.test(chave) &&
+    declaracao?.acesso === "publica" &&
+    declaracao.limiter === nome
   );
 }
 
@@ -303,6 +333,21 @@ describe("matriz de autorização de rotas (SAASN-212)", () => {
         expect(middlewares.some((m) => mesmoMiddleware(m, limiter))).toBe(true);
       },
     );
+
+    it("nenhuma instância de limiter é compartilhada entre rotas (exceto a cota única do fluxo de consentimento)", () => {
+      const compartilhados = (Object.keys(limiters) as NomeLimiter[]).flatMap((nome) => {
+        const rotas = rotasRegistradas
+          .filter((rota) => rota.middlewares.some((m) => mesmoMiddleware(m, limiters[nome])))
+          .map((rota) => rota.chave);
+        if (rotas.length <= 1) return [];
+        const foraDaExcecao = rotas.filter((chave) => !dentroDaExcecao(nome, chave));
+        return foraDaExcecao.length > 0 ? [`${nome}: ${rotas.join(", ")}`] : [];
+      });
+      expect(
+        compartilhados,
+        "Cada rota precisa de instância própria em rateLimiter.ts (regra 02, §4.4)",
+      ).toEqual([]);
+    });
 
     it.each(casosPublicos)("%s responde sem token", async (chave) => {
       expectAcessoLiberado(chave, await chamar(chave));
