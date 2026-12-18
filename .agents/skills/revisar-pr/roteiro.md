@@ -96,7 +96,7 @@ Procure também, em todo o `apps/web/src`, comparações literais de perfil: `gr
 
 ### 11. Corrida (checar e depois gravar)
 **Pergunta:** existe checagem (conflito, contagem, cota, perfil, modo) seguida de gravação que duas requisições simultâneas atravessam juntas?
-**Como atacar:** checagem e gravação no mesmo `$transaction`, **depois** do `SELECT ... FOR UPDATE` da linha-pai (para a clínica, dentro do `comTravaDaClinica`, com `FOR NO KEY UPDATE`); leitura pelo `tx`, não pelo `prisma` global; **todos** os caminhos que gravam o mesmo estado disputam a **mesma** trava (inclusive reativação via `UPDATE`). Prove pela ordem das chamadas no mock (`toHaveBeenCalledBefore` / `invocationCallOrder`).
+**Como atacar:** checagem e gravação no mesmo `$transaction`, **depois** do `SELECT ... FOR UPDATE` da linha-pai (para a clínica, dentro do `comTravaDaClinica`, com `FOR NO KEY UPDATE`; ataque gravação fora do `tx` do callback, wrapper dentro de outro `$transaction` e cast do `TransacaoTravada`); leitura pelo `tx`, não pelo `prisma` global; **todos** os caminhos que gravam o mesmo estado disputam a **mesma** trava (inclusive reativação via `UPDATE`). Prove pela ordem das chamadas no mock (`toHaveBeenCalledBefore` / `invocationCallOrder`).
 **Casos reais:** SAASN-185 (conflito de agenda), SAASN-197 e PR #28 (contagem do último ADMIN fora da transação), PR #37 (troca de modo × cadastro/reativação).
 
 ### 12. Rota pública

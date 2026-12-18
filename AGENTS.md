@@ -72,7 +72,7 @@ Cada módulo em `apps/api/src/modules/<modulo>/` deve respeitar estritamente a s
    - Toda rota `POST`/`PUT`/`PATCH` com payload exige `validate(schema)` do Zod. Clínicas inativas (`Clinica.ativa = false`) e vínculos inativos (`ClinicaUsuario.status = INATIVO`) são bloqueados no login, no refresh e em toda requisição autenticada.
    - Em consultórios individuais (`TipoClinica.AUTONOMO`), o acesso é permitido conforme regra do `clinicalGuard`.
 4. **Motor de Planos (*Entitlements*) e Isolamento do `/backoffice`**:
-   - Proibido checar nomes de planos (`if (plano === 'PRO')`); utilize `featureGuard` nas rotas, `assertQuota` em `$transaction` nos services e `useEntitlements()` no frontend (ver `.agents/rules/05-saas-planos-e-backoffice.md`).
+   - Proibido checar nomes de planos (`if (plano === 'PRO')`); utilize `featureGuard` nas rotas, `assertQuota` dentro de `comTravaDaClinica` nos services (gravando pelo mesmo `tx`) e `useEntitlements()` no frontend (ver `.agents/rules/05-saas-planos-e-backoffice.md`).
    - Cotas de assentos contam **vínculos `ClinicaUsuario` ATIVOS da clínica** (nunca usuários globais).
    - O Operador da Plataforma (dono/equipe do SaaS, antigo "Super Admin"; `/api/backoffice/*`) usa tabela `OperadorPlataforma` e JWT dedicados, com `BackofficeAuditLog` e zero exposição de prontuários nominais (LGPD/CFN).
 5. **Datas sem Deslocamento de Fuso Horário**:
