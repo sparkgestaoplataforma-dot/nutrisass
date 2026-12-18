@@ -1,6 +1,14 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import type { CreatePlanoAlimentarInput, UpdatePlanoAlimentarInput } from "@nutricao/shared";
+import { mockDeep, mockReset } from "vitest-mock-extended";
+import {
+  CHAVES_COTA,
+  CODIGOS_ERRO,
+  type CreatePlanoAlimentarInput,
+  type UpdatePlanoAlimentarInput,
+} from "@nutricao/shared";
+import type { PrismaClient } from "../../../../prisma/generated/client";
 import { prismaMock } from "@/shared/providers/__mocks__/prisma";
+import { assertQuota } from "@/modules/assinaturas/infra/assert-quota";
 import {
   criarPlanoAlimentar,
   pegarPlanosAlimentares,
@@ -9,6 +17,10 @@ import {
   excluirPlanoAlimentar,
 } from "./planos-alimentares.service";
 import { AppError } from "@/shared/middlewares/errorHandler.js";
+
+// A trava de cota em si (limites lidos pelo tx, contagem e 402) é testada em
+// assert-quota.spec.ts; aqui importa onde e com o que o service a chama (SAASN-221).
+vi.mock("@/modules/assinaturas/infra/assert-quota", () => ({ assertQuota: vi.fn() }));
 
 const CLINICA = "clinica-1";
 const PACIENTE = "paciente-1";
@@ -101,6 +113,8 @@ describe("planos-alimentares.service", () => {
     vi.clearAllMocks();
     prismaMock.$transaction.mockImplementation((async (fn: (tx: typeof prismaMock) => unknown) =>
       fn(prismaMock)) as never);
+    // Por padrão a cota tem saldo; os testes de limite trocam pela rejeição 402.
+    vi.mocked(assertQuota).mockReset().mockResolvedValue(undefined);
   });
 
   describe("criarPlanoAlimentar", () => {
@@ -229,6 +243,98 @@ describe("planos-alimentares.service", () => {
         criarPlanoAlimentar(CLINICA, "usuario-1", { ...mockPayload, refeicoes: refeicoesCom([itemTaco]) }),
       ).rejects.toMatchObject({ statusCode: 400 });
       expect(prismaMock.planoAlimentar.create).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("cota de modelos de plano (SAASN-221)", () => {
+    /** `tx` próprio, separado do `prisma` global mockado: gravar fora da transação não passa despercebido. */
+    const txMock = mockDeep<PrismaClient>();
+    const payloadModelo: CreatePlanoAlimentarInput = {
+      ...mockPayload,
+      pacienteId: null,
+      isTemplate: true,
+      titulo: "Modelo Cutting 1600 kcal",
+    };
+    const quotaExcedida = () =>
+      new AppError("O plano da clínica permite até 2 modelo(s) de plano alimentar.", 402, CODIGOS_ERRO.QUOTA_EXCEEDED);
+    const ordem = (fn: { mock: { invocationCallOrder: number[] } }) => fn.mock.invocationCallOrder[0];
+
+    beforeEach(() => {
+      mockReset(txMock);
+      prismaMock.$transaction.mockImplementation((async (fn: (tx: typeof txMock) => unknown) => fn(txMock)) as never);
+    });
+
+    it("deve chamar assertQuota(tx, clinicaId, 'max_templates_plano') e criar o modelo pelo tx", async () => {
+      txMock.planoAlimentar.create.mockResolvedValue({ id: "tpl-1" } as never);
+
+      const result = await criarPlanoAlimentar(CLINICA, "usuario-1", payloadModelo);
+
+      expect(prismaMock.$transaction).toHaveBeenCalledOnce();
+      expect(assertQuota).toHaveBeenCalledOnce();
+      expect(assertQuota).toHaveBeenCalledWith(txMock, CLINICA, CHAVES_COTA.MAX_TEMPLATES_PLANO);
+      // Clínica travada como primeira instrução, cota checada antes de gravar.
+      expect(txMock.$queryRaw).toHaveBeenCalledOnce();
+      expect(ordem(txMock.$queryRaw)).toBeLessThan(ordem(vi.mocked(assertQuota)));
+      expect(ordem(vi.mocked(assertQuota))).toBeLessThan(ordem(txMock.planoAlimentar.create));
+      expect(txMock.planoAlimentar.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({ clinicaId: CLINICA, usuarioId: "usuario-1", pacienteId: null, isTemplate: true }),
+        include: expect.any(Object),
+      });
+      expect(prismaMock.planoAlimentar.create).not.toHaveBeenCalled();
+      expect(result).toEqual({ id: "tpl-1" });
+    });
+
+    it("deve retornar 402 ao criar modelo no limite sem criar o plano", async () => {
+      vi.mocked(assertQuota).mockRejectedValue(quotaExcedida());
+
+      await expect(criarPlanoAlimentar(CLINICA, "usuario-1", payloadModelo)).rejects.toMatchObject({
+        statusCode: 402,
+        codigo: "QUOTA_EXCEEDED",
+      });
+      expect(txMock.planoAlimentar.create).not.toHaveBeenCalled();
+      expect(prismaMock.planoAlimentar.create).not.toHaveBeenCalled();
+    });
+
+    it("deve responder 400 para alimento de outra clínica no modelo antes da cota", async () => {
+      prismaMock.alimento.count.mockResolvedValue(0);
+      vi.mocked(assertQuota).mockRejectedValue(quotaExcedida());
+
+      await expect(
+        criarPlanoAlimentar(CLINICA, "usuario-1", { ...payloadModelo, refeicoes: refeicoesCom([itemTaco]) }),
+      ).rejects.toMatchObject({ statusCode: 400 });
+      expect(assertQuota).not.toHaveBeenCalled();
+      expect(txMock.planoAlimentar.create).not.toHaveBeenCalled();
+    });
+
+    it("não deve abrir transação nem chamar assertQuota ao criar plano de paciente", async () => {
+      vinculoPaciente("ATIVO");
+      prismaMock.planoAlimentar.create.mockResolvedValue({ id: "plano-1" } as never);
+
+      await criarPlanoAlimentar(CLINICA, "usuario-1", mockPayload);
+
+      expect(prismaMock.$transaction).not.toHaveBeenCalled();
+      expect(prismaMock.$queryRaw).not.toHaveBeenCalled();
+      expect(assertQuota).not.toHaveBeenCalled();
+      expect(prismaMock.planoAlimentar.create).toHaveBeenCalledOnce();
+    });
+
+    it("não deve chamar assertQuota ao editar ou excluir modelo", async () => {
+      vi.mocked(assertQuota).mockRejectedValue(quotaExcedida());
+      const modelo = { id: "tpl-1", isTemplate: true, usuarioId: "usuario-1", pacienteId: null } as never;
+      prismaMock.planoAlimentar.findFirst.mockResolvedValue(modelo);
+      txMock.planoAlimentar.update.mockResolvedValue({ id: "tpl-1" } as never);
+      prismaMock.planoAlimentar.delete.mockResolvedValue({ id: "tpl-1" } as never);
+
+      await editarPlanoAlimentar("tpl-1", CLINICA, { titulo: "Modelo acima da cota" });
+      await excluirPlanoAlimentar("tpl-1", CLINICA, {
+        usuarioId: "usuario-1",
+        perfil: "NUTRICIONISTA",
+        tipoClinica: "CLINICA",
+      });
+
+      expect(txMock.planoAlimentar.update).toHaveBeenCalledOnce();
+      expect(prismaMock.planoAlimentar.delete).toHaveBeenCalledWith({ where: { id: "tpl-1" } });
+      expect(assertQuota).not.toHaveBeenCalled();
     });
   });
 
