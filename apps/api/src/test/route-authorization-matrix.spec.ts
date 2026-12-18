@@ -211,6 +211,14 @@ async function chamar(chave: ChaveRota, token?: string, corpo?: unknown) {
   return { status: resposta.status, body: json };
 }
 
+/** JSON válido que nenhum schema de corpo (`z.object`) aceita. */
+const CORPO_INVALIDO: unknown = [];
+
+/** Corpo inválido para os métodos que levam corpo; GET vai sem corpo. */
+function corpoInvalido(chave: ChaveRota): unknown {
+  return chave.startsWith("GET ") ? undefined : CORPO_INVALIDO;
+}
+
 const OPERACOES_MODELO = [
   "findUnique", "findUniqueOrThrow", "findFirst", "findFirstOrThrow", "findMany",
   "create", "createMany", "createManyAndReturn", "update", "updateMany", "updateManyAndReturn",
@@ -316,25 +324,38 @@ describe("matriz de autorização de rotas (SAASN-212)", () => {
   });
 
   describe("rotas da clínica", () => {
-    it.each(casosClinica)("%s responde 403 CLINICA_NAO_SELECIONADA sem clínica na sessão", async (chave, declaracao) => {
-      const resposta = await chamar(chave, accessToken(randomUUID(), null), declaracao.corpo);
+    it.each(casosClinica)("%s responde 403 CLINICA_NAO_SELECIONADA sem clínica na sessão", async (chave) => {
+      const resposta = await chamar(chave, accessToken(randomUUID(), null));
       expect(resposta.status).toBe(403);
       expect(resposta.body.codigo).toBe(CODIGOS_ERRO.CLINICA_NAO_SELECIONADA);
     });
 
     const casosPorPerfil = casosClinica.flatMap(([chave, declaracao]) =>
-      PERFIS.map((perfil) => [chave, perfil, declaracao.permitidos.includes(perfil), declaracao.corpo] as const),
+      PERFIS.map((perfil) => [chave, perfil, declaracao.permitidos.includes(perfil)] as const),
     );
 
-    it.each(casosPorPerfil)("%s como %s (permitido: %s)", async (chave, perfil, permitido, corpo) => {
-      const resposta = await chamar(chave, tokenComPerfil(perfil), corpo);
+    it.each(casosPorPerfil)("%s como %s (permitido: %s)", async (chave, perfil, permitido) => {
       if (permitido) {
-        expectAcessoLiberado(chave, resposta);
+        expectAcessoLiberado(chave, await chamar(chave, tokenComPerfil(perfil)));
       } else {
+        // Perfil negado manda um corpo que nenhum schema aceita: se a validação viesse
+        // antes do guard, ele receberia 422 com o formato esperado em vez de 403 (SAASN-217).
+        const resposta = await chamar(chave, tokenComPerfil(perfil), corpoInvalido(chave));
         expect(resposta.status, `${chave} como ${perfil}: ${JSON.stringify(resposta.body)}`).toBe(403);
         expect(resposta.body?.rotaAlcancada).toBeUndefined();
         expect(chamadasAoBanco(), `${chave} como ${perfil} tocou o banco antes de negar`).toEqual([]);
       }
     });
+  });
+
+  describe("validação depois do guard (SAASN-217)", () => {
+    it.each(["POST /api/usuarios", "PUT /api/usuarios/:id"] as const)(
+      "%s como ADMIN com corpo inválido continua respondendo 422",
+      async (chave) => {
+        const resposta = await chamar(chave, tokenComPerfil("ADMIN"), CORPO_INVALIDO);
+        expect(resposta.status, JSON.stringify(resposta.body)).toBe(422);
+        expect(resposta.body?.rotaAlcancada).toBeUndefined();
+      },
+    );
   });
 });
