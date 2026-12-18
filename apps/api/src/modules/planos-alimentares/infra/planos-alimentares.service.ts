@@ -1,7 +1,9 @@
 import { prisma, type Prisma } from "@/shared/providers/prisma";
 import { AppError } from "@/shared/middlewares/errorHandler";
-import { CreatePlanoAlimentarInput, UpdatePlanoAlimentarInput, ehPerfilAdministrador } from "@nutricao/shared";
+import { CHAVES_COTA, CreatePlanoAlimentarInput, UpdatePlanoAlimentarInput, ehPerfilAdministrador } from "@nutricao/shared";
+import { assertQuota } from "@/modules/assinaturas/infra/assert-quota";
 import {
+  comTravaDaClinica,
   escopoLeituraHistorico,
   escopoLeituraRegistro,
   fichaDoPaciente,
@@ -57,6 +59,14 @@ export interface ExcluirPlanoActor {
   tipoClinica?: "AUTONOMO" | "CLINICA";
 }
 
+/**
+ * Cria um plano de paciente ou um modelo da clínica (`isTemplate`).
+ *
+ * Só o modelo ocupa cota (`max_templates_plano`, SAASN-221): ele é gravado dentro do
+ * `comTravaDaClinica`, com a cota checada depois da trava. O plano de paciente segue fora
+ * de transação e sem travar a clínica, para não serializar o atendimento. As validações
+ * (paciente e alimentos) vêm antes, para que um pedido inválido responda 4xx e não 402.
+ */
 export async function criarPlanoAlimentar(
   clinicaId: string,
   usuarioId: string,
@@ -77,7 +87,7 @@ export async function criarPlanoAlimentar(
 
   await garantirAlimentosDaClinica(refeicoes, clinicaId);
 
-  const plano = await prisma.planoAlimentar.create({
+  const args = {
     data: {
       clinicaId,
       usuarioId,
@@ -138,9 +148,14 @@ export async function criarPlanoAlimentar(
         },
       },
     },
-  });
+  } satisfies Prisma.PlanoAlimentarCreateArgs;
 
-  return plano;
+  if (!isTemplate) return prisma.planoAlimentar.create(args);
+
+  return comTravaDaClinica(clinicaId, async (tx) => {
+    await assertQuota(tx, clinicaId, CHAVES_COTA.MAX_TEMPLATES_PLANO);
+    return tx.planoAlimentar.create(args);
+  });
 }
 
 export async function pegarPlanosAlimentares(

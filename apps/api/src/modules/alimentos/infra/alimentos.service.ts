@@ -1,7 +1,9 @@
 import { prisma, type Prisma } from "@/shared/providers/prisma";
 import { AppError } from "@/shared/middlewares/errorHandler";
-import { AlimentoInput } from "@nutricao/shared";
+import { AlimentoInput, CHAVES_COTA } from "@nutricao/shared";
 import { apagarOuOcultar } from "@/shared/utils/apagar-ou-ocultar";
+import { comTravaDaClinica } from "@/modules/vinculos/infra/vinculos.service";
+import { assertQuota } from "@/modules/assinaturas/infra/assert-quota";
 
 export async function pegarAlimentos(
   clinicaId: string,
@@ -54,28 +56,34 @@ export async function pegarAlimentos(
   };
 }
 
+/**
+ * Cria um alimento personalizado da clínica. Ocupa a cota `max_alimentos_custom`
+ * (SAASN-221): a clínica é travada e a cota checada na mesma transação da gravação.
+ * Editar, excluir e usar alimentos que já existem não passam pela cota.
+ */
 export async function criarAlimento(clinicaId: string, data: AlimentoInput) {
   const { medidasCaseiras, ...alimentoData } = data;
 
-  const alimento = await prisma.alimento.create({
-    data: {
-      ...alimentoData,
-      clinicaId, // Sempre vincula à clínica, apenas o seed cria alimentos globais
-      medidasCaseiras: medidasCaseiras
-        ? {
-            create: medidasCaseiras.map((m) => ({
-              nome: m.nome,
-              quantidadeEmGramas: m.quantidadeEmGramas,
-            })),
-          }
-        : undefined,
-    },
-    include: {
-      medidasCaseiras: true,
-    },
+  return comTravaDaClinica(clinicaId, async (tx) => {
+    await assertQuota(tx, clinicaId, CHAVES_COTA.MAX_ALIMENTOS_CUSTOM);
+    return tx.alimento.create({
+      data: {
+        ...alimentoData,
+        clinicaId, // Sempre vincula à clínica, apenas o seed cria alimentos globais
+        medidasCaseiras: medidasCaseiras
+          ? {
+              create: medidasCaseiras.map((m) => ({
+                nome: m.nome,
+                quantidadeEmGramas: m.quantidadeEmGramas,
+              })),
+            }
+          : undefined,
+      },
+      include: {
+        medidasCaseiras: true,
+      },
+    });
   });
-
-  return alimento;
 }
 
 /**
