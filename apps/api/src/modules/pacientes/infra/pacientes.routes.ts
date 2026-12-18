@@ -11,7 +11,11 @@ import {
 import { validate } from "@/shared/middlewares/validate";
 import { authMiddleware, roleGuard } from "@/shared/middlewares/auth";
 import { clinicalGuard } from "@/shared/middlewares/clinicalGuard";
-import { consultaCpfRateLimiter, publicRateLimiter } from "@/shared/middlewares/rateLimiter";
+import {
+  consultaCpfRateLimiter,
+  nomePacienteQuestionarioRateLimiter,
+  respostaQuestionarioRateLimiter,
+} from "@/shared/middlewares/rateLimiter";
 import * as controller from "./pacientes.controller.js";
 
 const router = Router();
@@ -20,14 +24,18 @@ const router = Router();
 // fluxo próprio em `/consentimentos`.
 router.post(
   "/:id/questionarios/:questionarioId/avaliacoes",
-  publicRateLimiter,
+  respostaQuestionarioRateLimiter,
   validate(createPacienteQuestionarioAvaliacaoSchema),
   controller.criarAvaliacao,
 );
 
 // Nome do paciente para a tela pública de questionário, lido da ficha da clínica dona
 // do questionário (só vínculo ATIVO). Rate limit contra varredura de ids (SAASN-190).
-router.get("/:id/questionarios/:questionarioId/nome", publicRateLimiter, controller.buscarNomeNoQuestionario);
+router.get(
+  "/:id/questionarios/:questionarioId/nome",
+  nomePacienteQuestionarioRateLimiter,
+  controller.buscarNomeNoQuestionario,
+);
 
 // Rotas autenticadas
 router.use(authMiddleware);

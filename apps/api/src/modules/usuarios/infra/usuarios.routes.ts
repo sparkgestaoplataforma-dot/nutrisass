@@ -8,14 +8,14 @@ import {
 } from "@nutricao/shared";
 import { validate } from "@/shared/middlewares/validate";
 import { authMiddleware, roleGuard } from "@/shared/middlewares/auth";
-import { publicRateLimiter } from "@/shared/middlewares/rateLimiter";
+import { esqueciSenhaRateLimiter, redefinirSenhaRateLimiter } from "@/shared/middlewares/rateLimiter";
 import * as controller from "./usuarios.controller.js";
 
 const router = Router();
 
 // Recuperação de senha (públicas): link de uso único enviado ao e-mail do usuário.
-router.post("/esqueci-senha", publicRateLimiter, validate(verifyEmailSchema), controller.esqueciSenha);
-router.post("/redefinir-senha", publicRateLimiter, validate(redefinirSenhaSchema), controller.redefinirSenha);
+router.post("/esqueci-senha", esqueciSenhaRateLimiter, validate(verifyEmailSchema), controller.esqueciSenha);
+router.post("/redefinir-senha", redefinirSenhaRateLimiter, validate(redefinirSenhaSchema), controller.redefinirSenha);
 
 router.use(authMiddleware);
 

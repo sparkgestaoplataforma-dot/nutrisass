@@ -94,7 +94,8 @@
    - CPF (`Usuario.cpf` e `Paciente.cpf`) é normalizado (apenas dígitos, `cpf.schema.ts`) e **único globalmente** quando informado; colisão de unicidade (`P2002`) vira `409`.
    - O `errorHandler` global captura `PrismaClientKnownRequestError` (`P2002` → `409`, `P2003` → `400`, `P2025` → `404`) com mensagem genérica, sem expor stack/SQL/`meta` (`respostaErroPrisma` em `shared/utils/prisma-errors.ts`). Mensagens específicas (ex.: CPF já cadastrado) continuam sendo `AppError` lançados no Service.
 4. **Rotas Públicas e Rate Limit**:
-   - Toda rota sem `authMiddleware` (login, refresh, onboarding, recuperação de senha, questionário público, consentimento) **deve** ter um limiter de `shared/middlewares/rateLimiter.ts`, com instância própria por rota (contagens não se somam).
+   - Toda rota sem `authMiddleware` (login, refresh, onboarding, recuperação de senha, questionário público, consentimento) **deve** ter um limiter de `shared/middlewares/rateLimiter.ts`, com instância própria por rota (contagens não se somam): rota nova ganha uma instância nova, nunca reaproveita a de outra rota. O `route-authorization-matrix.spec.ts` falha se uma instância for compartilhada.
+   - **Única exceção**: as rotas de `/consentimentos` dividem o `consentimentoRateLimiter` (uma cota por IP para o fluxo inteiro), porque são passos de um mesmo fluxo e a força bruta de identidade já é contida pelo bloqueio por solicitação (SAASN-218).
    - Login conta só tentativas falhas (`skipSuccessfulRequests`). Os limiters dependem do IP real: em produção atrás de proxy, `app.set('trust proxy', …)` precisa estar configurado conforme a topologia do deploy.
 
 ## 4.1 Exclusão Preserva o Histórico Clínico

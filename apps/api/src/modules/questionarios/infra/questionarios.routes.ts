@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { validate } from "@/shared/middlewares/validate";
 import { authMiddleware, roleGuard } from "@/shared/middlewares/auth";
-import { publicRateLimiter } from "@/shared/middlewares/rateLimiter";
+import { questionarioPublicoRateLimiter } from "@/shared/middlewares/rateLimiter";
 import * as controller from "./questionarios.controller.js";
 import {
   createQuestionarioSchema,
@@ -14,7 +14,7 @@ import {
 
 const router = Router();
 
-router.get("/:id", publicRateLimiter, controller.buscarPorId);
+router.get("/:id", questionarioPublicoRateLimiter, controller.buscarPorId);
 
 router.use(authMiddleware);
 
