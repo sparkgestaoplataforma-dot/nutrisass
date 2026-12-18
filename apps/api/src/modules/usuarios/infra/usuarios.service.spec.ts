@@ -5,8 +5,10 @@ import { AppError } from "@/shared/middlewares/errorHandler";
 import { enviarEmail, type MensagemEmail } from "@/shared/providers/email";
 import { redisSetComValidade } from "@/shared/providers/redis";
 import { hashToken } from "@/shared/utils/token";
-import type { Perfil } from "@nutricao/shared";
+import { CHAVES_COTA, CODIGOS_ERRO, type Perfil } from "@nutricao/shared";
 import { relerPerfilDoAtor } from "@/modules/vinculos/infra/vinculos.service";
+import { assertQuota } from "@/modules/assinaturas/infra/assert-quota";
+import { comoTransacaoTravada } from "@/test/transacao-travada";
 import {
   pegarUsuarios,
   pegarTodosNutricionistas,
@@ -48,6 +50,10 @@ vi.mock("@/modules/vinculos/infra/vinculos.service", async (importOriginal) => (
 }));
 
 vi.mock("@/shared/providers/email", () => ({ enviarEmail: vi.fn().mockResolvedValue(true) }));
+
+// A trava de cota em si (limites lidos pelo tx, contagem e 402) é testada em
+// assert-quota.spec.ts; aqui importa onde e com o que o service a chama (SAASN-220).
+vi.mock("@/modules/assinaturas/infra/assert-quota", () => ({ assertQuota: vi.fn() }));
 
 vi.mock("bcryptjs", () => ({
   default: {
@@ -126,6 +132,8 @@ describe("usuarios.service (contrato atual sobre vínculos ClinicaUsuario)", () 
     prismaMock.$transaction.mockImplementation((async (fn: (tx: typeof prismaMock) => unknown) =>
       fn(prismaMock)) as never);
     perfisPadraoDosAtores();
+    // Por padrão a cota tem saldo; os testes de limite trocam pela rejeição 402.
+    vi.mocked(assertQuota).mockReset().mockResolvedValue(undefined);
     vi.mocked(relerPerfilDoAtor).mockImplementation(async (_tx, _clinicaId, usuarioId) => {
       const perfil = perfilNaClinica.get(usuarioId);
       if (!perfil) throw new AppError("Sem acesso a esta clínica", 403);
@@ -906,6 +914,226 @@ describe("usuarios.service (contrato atual sobre vínculos ClinicaUsuario)", () 
       expect(prismaMock.clinicaUsuario.create).not.toHaveBeenCalled();
       expect(prismaMock.clinicaUsuario.update).not.toHaveBeenCalled();
       expect(prismaMock.usuario.update).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("cota de assentos (SAASN-220)", () => {
+    const TX = comoTransacaoTravada(prismaMock);
+    const cotaEsgotada = () =>
+      vi
+        .mocked(assertQuota)
+        .mockRejectedValue(
+          new AppError("O plano da clínica permite até 1 profissional(is) clínico(s).", 402, CODIGOS_ERRO.QUOTA_EXCEEDED),
+        );
+    const ordem = (fn: { mock: { invocationCallOrder: number[] } }) => fn.mock.invocationCallOrder[0];
+
+    describe("criarUsuario", () => {
+      beforeEach(() => {
+        prismaMock.clinica.findUnique.mockResolvedValue({ tipo: "CLINICA" } as never);
+        prismaMock.usuario.findUnique.mockResolvedValue(null);
+        prismaMock.clinicaUsuario.create.mockResolvedValue(vinculo("NUTRICIONISTA"));
+      });
+
+      it("deve chamar assertQuota(tx, clinicaId, 'max_profissionais_clinicos') ao criar NUTRICIONISTA", async () => {
+        await criarUsuario(CLINICA, novoUsuario, ADMIN);
+
+        expect(assertQuota).toHaveBeenCalledOnce();
+        expect(assertQuota).toHaveBeenCalledWith(TX, CLINICA, CHAVES_COTA.MAX_PROFISSIONAIS_CLINICOS);
+      });
+
+      it("deve chamar assertQuota com 'max_secretarias' ao criar SECRETARIA", async () => {
+        prismaMock.clinicaUsuario.create.mockResolvedValue(vinculo("SECRETARIA"));
+
+        await criarUsuario(CLINICA, { ...novoUsuario, perfil: "SECRETARIA" }, SECRETARIA);
+
+        expect(assertQuota).toHaveBeenCalledWith(TX, CLINICA, CHAVES_COTA.MAX_SECRETARIAS);
+      });
+
+      it("deve retornar 402 QUOTA_EXCEEDED ao criar no limite sem chamar clinicaUsuario.create", async () => {
+        cotaEsgotada();
+
+        await expect(criarUsuario(CLINICA, novoUsuario, ADMIN)).rejects.toMatchObject({
+          statusCode: 402,
+          codigo: "QUOTA_EXCEEDED",
+        });
+        expect(prismaMock.clinicaUsuario.create).not.toHaveBeenCalled();
+        expect(prismaMock.usuario.create).not.toHaveBeenCalled();
+      });
+
+      it("deve chamar assertQuota depois da checagem do CPF e antes do clinicaUsuario.create", async () => {
+        await criarUsuario(CLINICA, novoUsuario, ADMIN);
+
+        const buscaDoCpf = prismaMock.usuario.findUnique.mock.calls.findIndex(
+          ([args]) => (args as { where: { cpf?: string } }).where.cpf !== undefined,
+        );
+        expect(buscaDoCpf).toBeGreaterThanOrEqual(0);
+        expect(prismaMock.usuario.findUnique.mock.invocationCallOrder[buscaDoCpf]).toBeLessThan(ordem(vi.mocked(assertQuota)));
+        expect(ordem(vi.mocked(assertQuota))).toBeLessThan(ordem(prismaMock.clinicaUsuario.create));
+        expect(ordem(prismaMock.$queryRaw)).toBeLessThan(ordem(vi.mocked(assertQuota)));
+      });
+
+      describe("reativação de vínculo INATIVO", () => {
+        beforeEach(() => {
+          prismaMock.usuario.findUnique.mockResolvedValue({ id: USUARIO } as never);
+          // Identidade só desta clínica: a reativação é permitida (sem o 409).
+          prismaMock.clinicaUsuario.count.mockResolvedValue(0);
+          prismaMock.clinicaUsuario.update.mockResolvedValue(vinculo("NUTRICIONISTA"));
+        });
+
+        it.each(["MANUAL", "DOWNGRADE_PLANO"])(
+          "deve retornar 402 ao reativar vínculo INATIVO (MANUAL e DOWNGRADE_PLANO) no limite e manter o vínculo INATIVO (%s)",
+          async (motivoInativacao) => {
+            prismaMock.clinicaUsuario.findUnique.mockResolvedValue({
+              status: "INATIVO",
+              perfil: "NUTRICIONISTA",
+              motivoInativacao,
+            } as never);
+            cotaEsgotada();
+
+            await expect(criarUsuario(CLINICA, novoUsuario, ADMIN)).rejects.toMatchObject({
+              statusCode: 402,
+              codigo: "QUOTA_EXCEEDED",
+            });
+            expect(assertQuota).toHaveBeenCalledWith(TX, CLINICA, CHAVES_COTA.MAX_PROFISSIONAIS_CLINICOS);
+            expect(prismaMock.clinicaUsuario.update).not.toHaveBeenCalled();
+            expect(prismaMock.clinicaUsuario.create).not.toHaveBeenCalled();
+            expect(prismaMock.usuario.update).not.toHaveBeenCalled();
+          },
+        );
+
+        it("deve checar a categoria do perfil novo na reativação (ex-SECRETARIA recadastrada como NUTRICIONISTA)", async () => {
+          prismaMock.clinicaUsuario.findUnique.mockResolvedValue({ status: "INATIVO", perfil: "SECRETARIA" } as never);
+
+          await criarUsuario(CLINICA, { ...novoUsuario, perfil: "NUTRICIONISTA" }, ADMIN);
+
+          expect(assertQuota).toHaveBeenCalledOnce();
+          expect(assertQuota).toHaveBeenCalledWith(TX, CLINICA, CHAVES_COTA.MAX_PROFISSIONAIS_CLINICOS);
+          expect(ordem(vi.mocked(assertQuota))).toBeLessThan(ordem(prismaMock.clinicaUsuario.update));
+        });
+
+        it("deve manter o 409 da identidade compartilhada antes da cota", async () => {
+          prismaMock.clinicaUsuario.findUnique.mockResolvedValue({ status: "INATIVO" } as never);
+          prismaMock.clinicaUsuario.count.mockResolvedValue(1);
+
+          await expect(criarUsuario(CLINICA, novoUsuario, ADMIN)).rejects.toMatchObject({ statusCode: 409 });
+          expect(assertQuota).not.toHaveBeenCalled();
+        });
+      });
+
+      it("deve responder 409 para e-mail em uso sem chamar assertQuota", async () => {
+        prismaMock.usuario.findUnique.mockResolvedValue({ id: "existente" } as never);
+        prismaMock.clinicaUsuario.findUnique.mockResolvedValue({ status: "ATIVO" } as never);
+
+        await expect(criarUsuario(CLINICA, novoUsuario, ADMIN)).rejects.toThrow(
+          new AppError("E-mail já cadastrado", 409),
+        );
+        expect(assertQuota).not.toHaveBeenCalled();
+      });
+
+      it("deve responder 409 para CPF em uso sem chamar assertQuota", async () => {
+        usuariosExistentes({ cpf: { id: "outro-usuario" } });
+
+        await expect(criarUsuario(CLINICA, novoUsuario, ADMIN)).rejects.toMatchObject({ statusCode: 409 });
+        expect(assertQuota).not.toHaveBeenCalled();
+      });
+
+      it("deve responder 403 (permissão) sem chamar assertQuota", async () => {
+        await expect(
+          criarUsuario(CLINICA, { ...novoUsuario, perfil: "ADMIN" }, SECRETARIA),
+        ).rejects.toMatchObject({ statusCode: 403 });
+        expect(assertQuota).not.toHaveBeenCalled();
+      });
+    });
+
+    describe("editarUsuario", () => {
+      const alvoCom = (perfil: Perfil) =>
+        prismaMock.clinicaUsuario.findUnique.mockResolvedValue({ perfil, status: "ATIVO" } as never);
+
+      beforeEach(() => {
+        prismaMock.clinicaUsuario.count.mockResolvedValue(0);
+        prismaMock.clinicaUsuario.update.mockResolvedValue(vinculo("NUTRICIONISTA"));
+        prismaMock.usuario.findUnique.mockResolvedValue(IDENTIDADE_ATUAL as never);
+      });
+
+      it("deve retornar 402 ao trocar SECRETARIA → NUTRICIONISTA no limite sem alterar perfil nem identidade", async () => {
+        alvoCom("SECRETARIA");
+        cotaEsgotada();
+
+        await expect(
+          editarUsuario(USUARIO, CLINICA, { nome: "Ana Paula", senha: "nova-senha", perfil: "NUTRICIONISTA" }, ADMIN),
+        ).rejects.toMatchObject({ statusCode: 402, codigo: "QUOTA_EXCEEDED" });
+        expect(assertQuota).toHaveBeenCalledWith(TX, CLINICA, CHAVES_COTA.MAX_PROFISSIONAIS_CLINICOS);
+        expect(prismaMock.usuario.update).not.toHaveBeenCalled();
+        expect(prismaMock.clinicaUsuario.update).not.toHaveBeenCalled();
+      });
+
+      it("deve retornar 402 ao trocar NUTRICIONISTA → SECRETARIA no limite de secretárias", async () => {
+        alvoCom("NUTRICIONISTA");
+        cotaEsgotada();
+
+        await expect(editarUsuario(USUARIO, CLINICA, { perfil: "SECRETARIA" }, ADMIN)).rejects.toMatchObject({
+          statusCode: 402,
+          codigo: "QUOTA_EXCEEDED",
+        });
+        expect(assertQuota).toHaveBeenCalledWith(TX, CLINICA, CHAVES_COTA.MAX_SECRETARIAS);
+        expect(prismaMock.clinicaUsuario.update).not.toHaveBeenCalled();
+      });
+
+      it.each<[Perfil, "ADMIN" | "NUTRICIONISTA"]>([
+        ["ADMIN", "NUTRICIONISTA"],
+        ["NUTRICIONISTA", "ADMIN"],
+      ])("não deve chamar assertQuota ao trocar ADMIN ↔ NUTRICIONISTA (%s → %s)", async (de, para) => {
+        alvoCom(de);
+
+        await editarUsuario(USUARIO, CLINICA, { perfil: para }, PROPRIETARIO);
+
+        expect(assertQuota).not.toHaveBeenCalled();
+        expect(prismaMock.clinicaUsuario.update).toHaveBeenCalledWith(
+          expect.objectContaining({ where: chave, data: { perfil: para } }),
+        );
+      });
+
+      it.each<[string, Record<string, unknown>]>([
+        ["sem perfil", { nome: "Ana Clara" }],
+        ["com o mesmo perfil", { nome: "Ana Clara", perfil: "NUTRICIONISTA" }],
+      ])("não deve chamar assertQuota na edição sem perfil ou com o mesmo perfil (%s)", async (_caso, body) => {
+        alvoCom("NUTRICIONISTA");
+
+        await editarUsuario(USUARIO, CLINICA, body, ADMIN);
+
+        expect(assertQuota).not.toHaveBeenCalled();
+        expect(prismaMock.usuario.update).toHaveBeenCalledOnce();
+      });
+
+      it("deve chamar assertQuota antes da primeira escrita da transação", async () => {
+        alvoCom("SECRETARIA");
+
+        await editarUsuario(USUARIO, CLINICA, { nome: "Ana Paula", perfil: "NUTRICIONISTA" }, ADMIN);
+
+        expect(assertQuota).toHaveBeenCalledOnce();
+        expect(ordem(prismaMock.$queryRaw)).toBeLessThan(ordem(vi.mocked(assertQuota)));
+        expect(ordem(vi.mocked(assertQuota))).toBeLessThan(ordem(prismaMock.usuario.update));
+        expect(ordem(vi.mocked(assertQuota))).toBeLessThan(ordem(prismaMock.clinicaUsuario.update));
+      });
+
+      it("deve responder 403 (permissão) antes da cota: SECRETARIA não promove SECRETARIA a NUTRICIONISTA", async () => {
+        alvoCom("SECRETARIA");
+
+        await expect(
+          editarUsuario(USUARIO, CLINICA, { perfil: "NUTRICIONISTA" }, SECRETARIA),
+        ).rejects.toMatchObject({ statusCode: 403 });
+        expect(assertQuota).not.toHaveBeenCalled();
+      });
+
+      it("deve responder 403 da identidade compartilhada antes da cota", async () => {
+        alvoCom("SECRETARIA");
+        prismaMock.clinicaUsuario.count.mockResolvedValue(1);
+
+        await expect(
+          editarUsuario(USUARIO, CLINICA, { nome: "Outro nome", perfil: "NUTRICIONISTA" }, ADMIN),
+        ).rejects.toMatchObject({ statusCode: 403 });
+        expect(assertQuota).not.toHaveBeenCalled();
+      });
     });
   });
 

@@ -1,4 +1,4 @@
-import { CHAVES_COTA, PERFIS_CLINICOS, type ChaveCota } from "@nutricao/shared";
+import { CHAVES_COTA, PERFIS_CLINICOS, Perfil, ehPerfilClinico, type ChaveCota } from "@nutricao/shared";
 import type { Prisma } from "@/shared/providers/prisma";
 
 /**
@@ -30,4 +30,16 @@ export async function contarUso(tx: Prisma.TransactionClient, clinicaId: string,
       throw new Error(`Chave de cota sem contador: ${String(desconhecida)}`);
     }
   }
+}
+
+/**
+ * Cota de assento ocupada por um vínculo com este perfil (SAASN-220), pela mesma regra do
+ * `contarUso`: `PERFIS_CLINICOS` (o proprietário incluído) → `max_profissionais_clinicos`;
+ * `SECRETARIA` → `max_secretarias`. Um perfil novo sem cota definida falha aqui, em vez de
+ * ser contado na categoria errada.
+ */
+export function chaveCotaDoPerfil(perfil: Perfil): ChaveCota {
+  if (ehPerfilClinico(perfil)) return CHAVES_COTA.MAX_PROFISSIONAIS_CLINICOS;
+  if (perfil === Perfil.SECRETARIA) return CHAVES_COTA.MAX_SECRETARIAS;
+  throw new Error(`Perfil sem cota de assento: ${String(perfil)}`);
 }

@@ -35,6 +35,10 @@ vi.mock("@/shared/providers/redis", () => ({
   redisSIsMember: vi.fn().mockResolvedValue(0),
 }));
 
+// A cota de assentos (SAASN-220) é testada em assert-quota.spec.ts e usuarios.service.spec.ts;
+// aqui a clínica tem saldo.
+vi.mock("@/modules/assinaturas/infra/assert-quota", () => ({ assertQuota: vi.fn() }));
+
 const CLINICA_A = "11111111-1111-4111-8111-111111111111";
 const CLINICA_B = "22222222-2222-4222-8222-222222222222";
 const USER_ID = "33333333-3333-4333-8333-333333333333";

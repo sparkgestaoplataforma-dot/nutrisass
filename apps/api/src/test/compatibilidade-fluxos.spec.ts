@@ -4,12 +4,13 @@ import express from "express";
 import bcrypt from "bcryptjs";
 import type { Server } from "http";
 import type { AddressInfo } from "net";
-import { errorHandler } from "@/shared/middlewares/errorHandler";
+import { AppError, errorHandler } from "@/shared/middlewares/errorHandler";
 import { prismaMock } from "@/shared/providers/__mocks__/prisma";
 import { authRoutes } from "@/modules/auth/infra/auth.routes";
 import { clinicaRoutes } from "@/modules/clinica/infra/clinica.routes";
 import { usuariosRoutes } from "@/modules/usuarios/infra/usuarios.routes";
 import { CODIGOS_ERRO } from "@nutricao/shared";
+import { assertQuota } from "@/modules/assinaturas/infra/assert-quota";
 import { emitirSessao } from "@/modules/auth/application/sessao";
 
 /**
@@ -32,6 +33,10 @@ vi.mock("@/shared/providers/redis", () => ({
     store.delete(key);
   }),
 }));
+
+// A cota de assentos (SAASN-220) é testada em assert-quota.spec.ts e usuarios.service.spec.ts;
+// aqui a clínica tem saldo, salvo nos testes que simulam o limite.
+vi.mock("@/modules/assinaturas/infra/assert-quota", () => ({ assertQuota: vi.fn() }));
 
 const CLINICA = "11111111-1111-4111-8111-111111111111";
 const ADMIN_ID = "33333333-3333-4333-8333-333333333333";
@@ -347,6 +352,19 @@ describe("gestão de usuários: mesmos payloads e respostas da tela atual", () =
 
     expect(res.status).toBe(409);
     expect(res.body.message).toBe("CPF já cadastrado");
+    expect(prismaMock.clinicaUsuario.create).not.toHaveBeenCalled();
+  });
+
+  it("POST /usuarios no limite do plano responde 402 QUOTA_EXCEEDED sem gravar (SAASN-220)", async () => {
+    prismaMock.clinica.findUnique.mockResolvedValue({ tipo: "CLINICA" } as never);
+    prismaMock.usuario.findUnique.mockResolvedValue(null);
+    const mensagem = "O plano da clínica permite até 1 profissional(is) clínico(s). Mude de plano ou contrate um adicional para continuar.";
+    vi.mocked(assertQuota).mockRejectedValueOnce(new AppError(mensagem, 402, CODIGOS_ERRO.QUOTA_EXCEEDED));
+
+    const res = await call("POST", "/api/usuarios", await sessaoDe(ADMIN_ID, "ADMIN"), formulario);
+
+    expect(res.status).toBe(402);
+    expect(res.body).toMatchObject({ codigo: CODIGOS_ERRO.QUOTA_EXCEEDED, message: mensagem });
     expect(prismaMock.clinicaUsuario.create).not.toHaveBeenCalled();
   });
 

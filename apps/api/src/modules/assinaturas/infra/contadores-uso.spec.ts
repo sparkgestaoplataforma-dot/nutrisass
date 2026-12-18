@@ -1,8 +1,8 @@
 import { describe, it, expect, beforeEach } from "vitest";
-import { CHAVES_COTA } from "@nutricao/shared";
+import { CHAVES_COTA, Perfil } from "@nutricao/shared";
 import { mockDeep, mockReset } from "vitest-mock-extended";
 import type { PrismaClient } from "../../../../prisma/generated/client";
-import { contarUso } from "./contadores-uso";
+import { chaveCotaDoPerfil, contarUso } from "./contadores-uso";
 
 const CLINICA = "clinica-1";
 /** `tx` próprio, separado do `prisma` global mockado: um acesso fora da transação não passa despercebido. */
@@ -64,5 +64,23 @@ describe("contarUso (SAASN-208)", () => {
 
   it("deve recusar uma chave que não seja de cota", async () => {
     await expect(contarUso(tx, CLINICA, "relatorios_completos" as never)).rejects.toThrow(/chave de cota/i);
+  });
+});
+
+describe("chaveCotaDoPerfil (SAASN-220)", () => {
+  it.each([
+    [Perfil.PROPRIETARIO, CHAVES_COTA.MAX_PROFISSIONAIS_CLINICOS],
+    [Perfil.ADMIN, CHAVES_COTA.MAX_PROFISSIONAIS_CLINICOS],
+    [Perfil.NUTRICIONISTA, CHAVES_COTA.MAX_PROFISSIONAIS_CLINICOS],
+    [Perfil.SECRETARIA, CHAVES_COTA.MAX_SECRETARIAS],
+  ])(
+    "chaveCotaDoPerfil deve mapear PROPRIETARIO, ADMIN e NUTRICIONISTA para max_profissionais_clinicos e SECRETARIA para max_secretarias (%s)",
+    (perfil, chave) => {
+      expect(chaveCotaDoPerfil(perfil)).toBe(chave);
+    },
+  );
+
+  it("deve recusar um perfil sem cota de assento, em vez de contá-lo como secretária", () => {
+    expect(() => chaveCotaDoPerfil("PACIENTE" as never)).toThrow(/sem cota de assento/i);
   });
 });
