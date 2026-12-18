@@ -358,6 +358,17 @@ export async function editarUsuario(
       );
     }
 
+    // E-mail de outra identidade → 409 antes da cota (SAASN-220): sem esta checagem o
+    // conflito só aparecia na escrita, depois do 402. A corrida continua coberta pelo
+    // P2002 (`conflitoDeIdentidade`).
+    if (dadosIdentidade.email !== undefined) {
+      const dono = await tx.usuario.findFirst({
+        where: { email: dadosIdentidade.email, id: { not: id } },
+        select: { id: true },
+      });
+      if (dono) throw new AppError("E-mail já cadastrado", 409);
+    }
+
     // Trocar de categoria (clínico ↔ secretária) ocupa um assento da nova (SAASN-220);
     // ADMIN ↔ NUTRICIONISTA fica na mesma categoria e não passa pela cota.
     if (body.perfil !== undefined && chaveCotaDoPerfil(body.perfil) !== chaveCotaDoPerfil(atual.perfil)) {

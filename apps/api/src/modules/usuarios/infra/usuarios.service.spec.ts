@@ -1125,6 +1125,25 @@ describe("usuarios.service (contrato atual sobre vínculos ClinicaUsuario)", () 
         expect(assertQuota).not.toHaveBeenCalled();
       });
 
+      it("deve responder 409 para e-mail em uso na troca de categoria, antes do 402 e sem gravar (revisão do PR #54)", async () => {
+        alvoCom("SECRETARIA");
+        prismaMock.usuario.findFirst.mockResolvedValue({ id: "outro-usuario" } as never);
+        // No banco real o e-mail duplicado também falharia na escrita (P2002).
+        prismaMock.usuario.update.mockRejectedValue(Object.assign(new Error("dup"), { code: "P2002" }));
+        cotaEsgotada();
+
+        await expect(
+          editarUsuario(USUARIO, CLINICA, { nome: "Ana", email: "ocupado@nutri.com", perfil: "NUTRICIONISTA" }, ADMIN),
+        ).rejects.toThrow(new AppError("E-mail já cadastrado", 409));
+        expect(prismaMock.usuario.findFirst).toHaveBeenCalledWith({
+          where: { email: "ocupado@nutri.com", id: { not: USUARIO } },
+          select: { id: true },
+        });
+        expect(assertQuota).not.toHaveBeenCalled();
+        expect(prismaMock.usuario.update).not.toHaveBeenCalled();
+        expect(prismaMock.clinicaUsuario.update).not.toHaveBeenCalled();
+      });
+
       it("deve responder 403 da identidade compartilhada antes da cota", async () => {
         alvoCom("SECRETARIA");
         prismaMock.clinicaUsuario.count.mockResolvedValue(1);
