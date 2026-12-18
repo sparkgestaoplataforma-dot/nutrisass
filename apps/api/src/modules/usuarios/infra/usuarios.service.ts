@@ -267,6 +267,12 @@ export async function criarUsuario(
       });
     }
 
+    // O e-mail foi lido antes da trava: outra requisição pode tê-lo gravado enquanto esta
+    // esperava. Relido aqui, o conflito responde 409 antes da cota (SAASN-220), não 402.
+    if (await tx.usuario.findUnique({ where: { email: data.email }, select: { id: true } })) {
+      throw new AppError("E-mail já cadastrado", 409);
+    }
+
     const cpf = normalizarCpf(data.cpf);
     await garantirCpfDisponivelParaUsuario(cpf, undefined, tx);
     await assertQuota(tx, clinicaId, chaveCotaDoPerfil(data.perfil));

@@ -1030,6 +1030,23 @@ describe("usuarios.service (contrato atual sobre vínculos ClinicaUsuario)", () 
         expect(assertQuota).not.toHaveBeenCalled();
       });
 
+      it("deve responder 409 (não 402) quando o e-mail é cadastrado por outra requisição enquanto esta espera a trava (revisão do PR #54)", async () => {
+        // 1ª leitura (antes da trava): e-mail livre; 2ª (dentro do tx): já gravado pela concorrente.
+        let leiturasDoEmail = 0;
+        prismaMock.usuario.findUnique.mockImplementation(((args: { where: { email?: string } }) =>
+          Promise.resolve(
+            args.where.email !== undefined && ++leiturasDoEmail > 1 ? { id: "concorrente" } : null,
+          )) as never);
+        cotaEsgotada();
+
+        await expect(criarUsuario(CLINICA, novoUsuario, ADMIN)).rejects.toThrow(
+          new AppError("E-mail já cadastrado", 409),
+        );
+        expect(leiturasDoEmail).toBe(2);
+        expect(assertQuota).not.toHaveBeenCalled();
+        expect(prismaMock.clinicaUsuario.create).not.toHaveBeenCalled();
+      });
+
       it("deve responder 409 para CPF em uso sem chamar assertQuota", async () => {
         usuariosExistentes({ cpf: { id: "outro-usuario" } });
 
