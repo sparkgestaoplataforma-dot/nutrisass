@@ -26,7 +26,7 @@ Responda explicitamente para o endpoint:
    - É rota do Operador da Plataforma (`/api/backoffice/*`)? → `operadorMiddleware` + `BackofficeAuditLog` + zero retorno de prontuários nominais (LGPD).
 2. **Chaves Estrangeiras (FKs) do Payload**:
    - Liste todos os IDs recebidos em `req.body` (`pacienteId`, `nutricionistaId`, `convenioId`, `alimentoId`, `medidaCaseiraId`, `perguntaId`, `exameBaseId`) que precisarão de `findFirst` comprovando pertença à `clinicaId` (ou `clinicaId: null` para TACO global).
-3. **Limites do Plano (`.agents/rules/05-saas-planos-e-backoffice.md`)**:
+3. **Limites do Plano (`.agents/rules/05-saas-planos-e-backoffice.md`)**: se a resposta a qualquer item abaixo for sim, siga o passo a passo de `.agents/skills/aplicar-entitlements/SKILL.md` (escolha da trava, transições que consomem cota, chave nova, testes e front).
    - Exige módulo pago? → `featureGuard('chave')` na rota (`402 FEATURE_LOCKED`).
    - Possui limite de quantidade no Gratuito? → `assertQuota(tx, clinicaId, 'chave', incremento)` dentro de `comTravaDaClinica(clinicaId, async (tx) => …)`, antes de gravar (`402 QUOTA_EXCEEDED`); o `assertQuota` só aceita o `tx` desse wrapper (`TransacaoTravada`, SAASN-219); a gravação usa o mesmo `tx` do callback e o wrapper nunca roda dentro de outra transação; `incremento` (padrão 1) é quanto a operação vai ocupar, e o `assertQuota` conta o uso atual sozinho. **Proibido** usar `if (plano === 'PRO')`.
    - Precisa de uma cota, um recurso ou um adicional novo? Nunca crie coluna, `if` por código de adicional nem regra no service. O que cada adicional libera fica declarado em **`Adicional.efeitoJson`**, validado por `efeitoAdicionalSchema`:
