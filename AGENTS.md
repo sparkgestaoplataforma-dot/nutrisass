@@ -72,7 +72,7 @@ Cada módulo em `apps/api/src/modules/<modulo>/` deve respeitar estritamente a s
    - Toda rota `POST`/`PUT`/`PATCH` com payload exige `validate(schema)` do Zod. Clínicas inativas (`Clinica.ativa = false`) e vínculos inativos (`ClinicaUsuario.status = INATIVO`) são bloqueados no login, no refresh e em toda requisição autenticada.
    - Em consultórios individuais (`TipoClinica.AUTONOMO`), o acesso é permitido conforme regra do `clinicalGuard`.
 4. **Motor de Planos (*Entitlements*) e Isolamento do `/backoffice`**:
-   - Proibido checar nomes de planos (`if (plano === 'PRO')`); utilize `featureGuard` nas rotas, `assertQuota` dentro de `comTravaDaClinica` nos services (gravando pelo mesmo `tx`) e `useEntitlements()` no frontend (ver `.agents/rules/05-saas-planos-e-backoffice.md`).
+   - Proibido checar nomes de planos (`if (plano === 'PRO')`); utilize `featureGuard` nas rotas, `assertQuota` dentro de `comTravaDaClinica` nos services (gravando pelo mesmo `tx`) e `useEntitlements()` no frontend (ver `.agents/rules/05-saas-planos-e-backoffice.md` e o passo a passo em `.agents/skills/aplicar-entitlements/SKILL.md`).
    - Cotas de assentos contam **vínculos `ClinicaUsuario` ATIVOS da clínica** (nunca usuários globais).
    - O Operador da Plataforma (dono/equipe do SaaS, antigo "Super Admin"; `/api/backoffice/*`) usa tabela `OperadorPlataforma` e JWT dedicados, com `BackofficeAuditLog` e zero exposição de prontuários nominais (LGPD/CFN).
 5. **Datas sem Deslocamento de Fuso Horário**:
@@ -120,6 +120,7 @@ Todo desenvolvimento de feature ou correção de bug segue o ciclo **Red → Gre
   - `.agents/skills/docknotes-board/SKILL.md` (Leitura, criação e movimentação de cards no DockNotes via MCP `docknotes`)
   - `.agents/skills/executar-task/SKILL.md` (Fluxo ponta a ponta para implementar uma issue `SAASN-XX`)
   - `.agents/skills/criar-modulo-api/SKILL.md`
+  - `.agents/skills/aplicar-entitlements/SKILL.md` (Liga um módulo aos limites do plano: `featureGuard`, `assertQuota` em `comTravaDaClinica`, chave nova no catálogo, `useEntitlements` e `402` no front)
   - `.agents/skills/criar-calculo-nutricional/SKILL.md`
   - `.agents/skills/padronizar-modulo/SKILL.md`
   - `.agents/skills/pre-pr-check/SKILL.md`
