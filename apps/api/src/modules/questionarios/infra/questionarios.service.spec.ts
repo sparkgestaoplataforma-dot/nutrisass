@@ -1,4 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { mockDeep, mockReset, type DeepMockProxy } from "vitest-mock-extended";
+import { CHAVES_COTA, CODIGOS_ERRO } from "@nutricao/shared";
 
 vi.mock("@/shared/providers/prisma", async () => {
   const { mockDeep } = await import("vitest-mock-extended");
@@ -7,73 +9,134 @@ vi.mock("@/shared/providers/prisma", async () => {
   };
 });
 
+// A cota em si (limite, uso, null = ilimitado) é testada em assert-quota.spec.ts; aqui importa
+// onde e com o que o service a chama (SAASN-222).
+vi.mock("@/modules/assinaturas/infra/assert-quota", () => ({ assertQuota: vi.fn() }));
+
 import { prisma } from "@/shared/providers/prisma";
-import type { DeepMockProxy } from "vitest-mock-extended";
+import { AppError } from "@/shared/middlewares/errorHandler";
+import { assertQuota } from "@/modules/assinaturas/infra/assert-quota";
 import type { PrismaClient } from "../../../../prisma/generated/client";
 
 import * as service from "./questionarios.service";
 
 const prismaMockStr = prisma as unknown as DeepMockProxy<PrismaClient>;
+// Transação separada do prisma global: prova que a trava, a cota e a escrita vão pelo `tx` do
+// comTravaDaClinica, e não pelo prisma global.
+const txMock = mockDeep<PrismaClient>();
+
+const erroDeCota = () =>
+  new AppError("O plano da clínica permite até 2 questionário(s) ativo(s).", 402, CODIGOS_ERRO.QUOTA_EXCEEDED);
+
+type ComOrdem = { mock: { invocationCallOrder: number[] } };
+
+/** Cada função foi chamada, e a primeira chamada de cada uma veio depois da anterior. */
+function esperarOrdem(...fns: ComOrdem[]) {
+  const ordens = fns.map((fn) => fn.mock.invocationCallOrder[0]);
+  ordens.forEach((ordem) => expect(ordem).toBeDefined());
+  for (let i = 1; i < ordens.length; i++) {
+    expect(ordens[i - 1]).toBeLessThan(ordens[i]);
+  }
+}
 
 describe("Questionarios Service", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockReset(prismaMockStr);
+    mockReset(txMock);
+    vi.mocked(assertQuota).mockReset();
+    prismaMockStr.$transaction.mockImplementation(async (cb: any) => cb(txMock));
   });
 
   const clinicaId = "clinica-123";
 
   describe("Criação de questionário", () => {
-    it("deve criar um questionário com sucesso quando não existe conflito de nome e versão", async () => {
-      const payload = {
-        nome: "Novo Questionario",
-        descricao: "Teste",
-        versao: 1,
-      };
+    const payload = { nome: "Novo Questionario", versao: 1 };
 
-      prismaMockStr.clinica.findUnique.mockResolvedValueOnce({
-        id: clinicaId,
-      } as any);
-      prismaMockStr.questionario.findFirst.mockResolvedValueOnce(null as any);
-      prismaMockStr.questionario.create.mockResolvedValueOnce({
+    function clinicaSemConflito() {
+      txMock.clinica.findUnique.mockResolvedValueOnce({ id: clinicaId } as any);
+      txMock.questionario.findFirst.mockResolvedValueOnce(null);
+      txMock.questionario.create.mockResolvedValueOnce({
         id: "quest-1",
         clinicaId,
         nome: payload.nome,
-        descricao: payload.descricao,
         versao: 1,
         ativo: true,
       } as any);
+    }
+
+    it("deve criar um questionário com sucesso quando não existe conflito de nome e versão", async () => {
+      clinicaSemConflito();
 
       const result = await service.criarQuestionario(clinicaId, payload);
 
-      expect(prismaMockStr.questionario.findFirst).toHaveBeenCalledWith({
+      expect(txMock.questionario.findFirst).toHaveBeenCalledWith({
         where: { clinicaId, nome: payload.nome, versao: 1 },
       });
       expect(result).toHaveProperty("id", "quest-1");
     });
 
-    it("deve falhar ao tentar criar se a clínica não existir", async () => {
-      const payload = { nome: "Novo Questionario" };
+    it("deve chamar assertQuota(tx, clinicaId, 'max_questionarios') e criar o questionário pelo tx", async () => {
+      clinicaSemConflito();
 
-      prismaMockStr.clinica.findUnique.mockResolvedValueOnce(null as any);
+      await service.criarQuestionario(clinicaId, payload);
 
-      await expect(service.criarQuestionario(clinicaId, payload)).rejects.toThrow(
-        "Clínica não encontrada",
+      expect(prismaMockStr.$transaction).toHaveBeenCalledOnce();
+      expect(assertQuota).toHaveBeenCalledExactlyOnceWith(txMock, clinicaId, CHAVES_COTA.MAX_QUESTIONARIOS);
+      esperarOrdem(
+        txMock.$queryRaw,
+        txMock.questionario.findFirst,
+        vi.mocked(assertQuota),
+        txMock.questionario.create,
       );
+      expect(txMock.questionario.create).toHaveBeenCalledWith({
+        data: { ...payload, versao: 1, clinicaId },
+      });
+      expect(prismaMockStr.questionario.create).not.toHaveBeenCalled();
     });
 
-    it("deve falhar se já existir um questionário com mesmo nome e versão", async () => {
-      const payload = { nome: "Novo Questionario", versao: 1 };
+    it("deve retornar 402 ao criar questionário no limite sem criar", async () => {
+      clinicaSemConflito();
+      vi.mocked(assertQuota).mockRejectedValueOnce(erroDeCota());
 
-      prismaMockStr.clinica.findUnique.mockResolvedValueOnce({
-        id: clinicaId,
-      } as any);
-      prismaMockStr.questionario.findFirst.mockResolvedValueOnce({
-        id: "existente",
-      } as any);
+      await expect(service.criarQuestionario(clinicaId, payload)).rejects.toMatchObject({
+        statusCode: 402,
+        codigo: CODIGOS_ERRO.QUOTA_EXCEEDED,
+      });
+      expect(txMock.questionario.create).not.toHaveBeenCalled();
+      expect(prismaMockStr.questionario.create).not.toHaveBeenCalled();
+    });
 
-      await expect(service.criarQuestionario(clinicaId, payload)).rejects.toThrow(
-        "Esse questionário já existe",
+    it("não deve chamar assertQuota ao criar questionário com ativo: false", async () => {
+      clinicaSemConflito();
+
+      await service.criarQuestionario(clinicaId, { ...payload, ativo: false });
+
+      expect(assertQuota).not.toHaveBeenCalled();
+      expect(txMock.questionario.create).toHaveBeenCalledWith({
+        data: { ...payload, ativo: false, versao: 1, clinicaId },
+      });
+    });
+
+    it("deve falhar ao tentar criar se a clínica não existir", async () => {
+      txMock.clinica.findUnique.mockResolvedValueOnce(null);
+
+      await expect(service.criarQuestionario(clinicaId, { nome: "Novo Questionario" })).rejects.toThrow(
+        "Clínica não encontrada",
       );
+      expect(assertQuota).not.toHaveBeenCalled();
+    });
+
+    it("deve responder 400 de nome e versão duplicados antes de conferir a cota", async () => {
+      txMock.clinica.findUnique.mockResolvedValueOnce({ id: clinicaId } as any);
+      txMock.questionario.findFirst.mockResolvedValueOnce({ id: "existente" } as any);
+
+      await expect(service.criarQuestionario(clinicaId, payload)).rejects.toMatchObject({
+        message: "Esse questionário já existe",
+        statusCode: 400,
+      });
+      expect(assertQuota).not.toHaveBeenCalled();
+      expect(txMock.questionario.create).not.toHaveBeenCalled();
     });
   });
 
@@ -152,9 +215,40 @@ describe("Questionarios Service", () => {
   });
 
   describe("Versionamento automático (Clone)", () => {
-    it("deve identificar a mutação, verificar se há avaliações e não clonar se avaliacoes for 0", async () => {
-      const questionarioId = "quest-123";
+    const questionarioId = "quest-123";
 
+    /**
+     * Questionário com avaliações (força o clone). `desativados` é o retorno do updateMany:
+     * 1 quando havia versão ativa com o mesmo nome (saldo zero), 0 quando o original foi
+     * excluído e nenhuma versão está ativa (o clone ocupa +1).
+     */
+    function prepararClone(desativados: number) {
+      prismaMockStr.questionario.findFirst
+        .mockResolvedValueOnce({
+          id: questionarioId,
+          nome: "Questionario Base",
+          _count: { avaliacoes: 5 },
+        } as any)
+        .mockResolvedValueOnce({
+          id: questionarioId,
+          nome: "Questionario Base",
+          versao: 1,
+          ativo: desativados > 0,
+          labelEscolha: [{ label: "A", nota: 1 }],
+          modulos: [{ nome: "M1", ordem: 1, perguntas: [] }],
+          regras: [{ pontuacaoMin: 0, pontuacaoMax: 10, classificacao: "B" }],
+        } as any);
+      prismaMockStr.questionario.aggregate.mockResolvedValueOnce({
+        _max: { versao: 1 },
+      } as any);
+      txMock.questionario.updateMany.mockResolvedValueOnce({ count: desativados });
+      txMock.questionario.create.mockResolvedValueOnce({
+        id: "novo-quest-456",
+        versao: 2,
+      } as any);
+    }
+
+    it("deve identificar a mutação, verificar se há avaliações e não clonar se avaliacoes for 0", async () => {
       prismaMockStr.questionario.findFirst.mockResolvedValueOnce({
         id: questionarioId,
         _count: { avaliacoes: 0 },
@@ -167,49 +261,11 @@ describe("Questionarios Service", () => {
 
       expect(result).toEqual({ questionarioId, versionado: false });
       expect(prismaMockStr.$transaction).not.toHaveBeenCalled();
+      expect(assertQuota).not.toHaveBeenCalled();
     });
 
-    it("deve realizar um clone (versionamento) ao fazer mutações caso possua avaliacões", async () => {
-      const questionarioId = "quest-123";
-
-      // setup para resolverQuestionarioParaMutacaoEstrutural
-      prismaMockStr.questionario.findFirst.mockResolvedValueOnce({
-        id: questionarioId,
-        nome: "Questionario Base",
-        _count: { avaliacoes: 5 },
-      } as any);
-
-      // setup para clonarQuestionarioParaNovaVersao (findFirst original)
-      prismaMockStr.questionario.findFirst.mockResolvedValueOnce({
-        id: questionarioId,
-        nome: "Questionario Base",
-        versao: 1,
-        labelEscolha: [{ label: "A", nota: 1 }],
-        modulos: [{ nome: "M1", ordem: 1, perguntas: [] }],
-        regras: [{ pontuacaoMin: 0, pontuacaoMax: 10, classificacao: "B" }],
-      } as any);
-
-      // max aggregation query support
-      prismaMockStr.questionario.aggregate.mockResolvedValueOnce({
-        _max: { versao: 1 },
-      } as any);
-
-      // transação do PrismaMock (precisamos fazer proxy da callback)
-      prismaMockStr.$transaction.mockImplementationOnce(async (cb: any) => {
-        // Mock of transaction arg ctx
-        return await cb(prismaMockStr as any);
-      });
-
-      // inside transaction updatemany
-      prismaMockStr.questionario.updateMany.mockResolvedValueOnce({
-        count: 1,
-      } as any);
-
-      // inside transaction create novoQuestionario
-      prismaMockStr.questionario.create.mockResolvedValueOnce({
-        id: "novo-quest-456",
-        versao: 2,
-      } as any);
+    it("não deve chamar assertQuota ao clonar quando o updateMany desativou ao menos uma versão", async () => {
+      prepararClone(1);
 
       const result = await service.resolverQuestionarioParaMutacaoEstrutural(
         clinicaId,
@@ -220,7 +276,9 @@ describe("Questionarios Service", () => {
         questionarioId: "novo-quest-456",
         versionado: true,
       });
-      expect(prismaMockStr.questionario.create).toHaveBeenCalledWith(
+      expect(assertQuota).not.toHaveBeenCalled();
+      esperarOrdem(txMock.$queryRaw, txMock.questionario.updateMany, txMock.questionario.create);
+      expect(txMock.questionario.create).toHaveBeenCalledWith(
         expect.objectContaining({
           data: expect.objectContaining({
             versao: 2,
@@ -230,6 +288,55 @@ describe("Questionarios Service", () => {
           }),
         }),
       );
+    });
+
+    it("deve retornar 402 ao clonar questionário excluído sem versão ativa no limite, sem criar o clone", async () => {
+      prepararClone(0);
+      vi.mocked(assertQuota).mockRejectedValueOnce(erroDeCota());
+
+      await expect(
+        service.resolverQuestionarioParaMutacaoEstrutural(clinicaId, questionarioId),
+      ).rejects.toMatchObject({ statusCode: 402, codigo: CODIGOS_ERRO.QUOTA_EXCEEDED });
+      expect(txMock.questionario.create).not.toHaveBeenCalled();
+      expect(prismaMockStr.questionario.create).not.toHaveBeenCalled();
+    });
+
+    it("deve criar o clone ativo de questionário excluído abaixo do limite", async () => {
+      prepararClone(0);
+
+      const result = await service.resolverQuestionarioParaMutacaoEstrutural(
+        clinicaId,
+        questionarioId,
+      );
+
+      expect(result).toEqual({ questionarioId: "novo-quest-456", versionado: true });
+      expect(prismaMockStr.$transaction).toHaveBeenCalledOnce();
+      expect(assertQuota).toHaveBeenCalledExactlyOnceWith(txMock, clinicaId, CHAVES_COTA.MAX_QUESTIONARIOS);
+      esperarOrdem(
+        txMock.$queryRaw,
+        txMock.questionario.updateMany,
+        vi.mocked(assertQuota),
+        txMock.questionario.create,
+      );
+      expect(txMock.questionario.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ clinicaId, ativo: true, versao: 2 }),
+        }),
+      );
+    });
+
+    it("não deve gravar a regra quando o clone do questionário excluído responder 402", async () => {
+      prepararClone(0);
+      vi.mocked(assertQuota).mockRejectedValueOnce(erroDeCota());
+
+      await expect(
+        service.adicionarRegra(clinicaId, questionarioId, {
+          pontuacaoMin: 0,
+          pontuacaoMax: 10,
+          classificacao: "Leve",
+        }),
+      ).rejects.toMatchObject({ statusCode: 402 });
+      expect(prismaMockStr.regraInterpretacao.create).not.toHaveBeenCalled();
     });
   });
 });

@@ -1,5 +1,6 @@
 import bcrypt from "bcryptjs";
 import { prisma } from "../src/shared/providers/prisma";
+import { redis } from "../src/shared/providers/redis";
 import { criarQuestionarioPadraoParaClinica } from "../src/modules/questionarios/seed/default-questionario";
 import * as fs from "fs";
 import * as path from "path";
@@ -1864,4 +1865,7 @@ main()
   })
   .finally(async () => {
     await prisma.$disconnect();
+    // O padrão do questionário passa pela cota (SAASN-222), que importa o provider do Redis;
+    // a conexão aberta no import seguraria o processo depois do seed.
+    redis?.disconnect();
   });

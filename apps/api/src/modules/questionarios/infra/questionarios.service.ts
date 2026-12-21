@@ -1,12 +1,15 @@
 import { prisma } from "@/shared/providers/prisma";
 import { AppError } from "@/shared/middlewares/errorHandler";
 import {
+  CHAVES_COTA,
   CreateQuestionarioInput,
   CreateQuestionarioModuloInput,
   CreateQuestionarioRegrasInterpretacaoInput,
   LabelEscolhaItemInput,
   UpdateQuestionarioInput,
 } from "@nutricao/shared";
+import { comTravaDaClinica } from "@/modules/vinculos/infra/vinculos.service";
+import { assertQuota } from "@/modules/assinaturas/infra/assert-quota";
 import { criarQuestionarioPadraoParaClinica } from "../seed/default-questionario.js";
 
 type VersionamentoEstruturalResultado = {
@@ -82,8 +85,8 @@ async function clonarQuestionarioParaNovaVersao(
 
   const novaVersao = (versaoMaisRecente._max.versao ?? original.versao) + 1;
 
-  const novoQuestionario = await prisma.$transaction(async (tx) => {
-    await tx.questionario.updateMany({
+  const novoQuestionario = await comTravaDaClinica(clinicaId, async (tx) => {
+    const desativados = await tx.questionario.updateMany({
       where: {
         clinicaId,
         nome: original.nome,
@@ -91,6 +94,13 @@ async function clonarQuestionarioParaNovaVersao(
       },
       data: { ativo: false },
     });
+
+    // Saldo de `max_questionarios` (SAASN-222): o clone nasce ativo. Se uma versão ativa com
+    // o mesmo nome foi desativada acima, a troca é 1 por 1 e não consome cota. Se nenhuma foi
+    // (o original foi excluído e não há versão ativa), o clone soma +1 e passa pela cota.
+    if (desativados.count === 0) {
+      await assertQuota(tx, clinicaId, CHAVES_COTA.MAX_QUESTIONARIOS);
+    }
 
     return tx.questionario.create({
       data: {
@@ -162,31 +172,37 @@ export async function criarQuestionario(
   clinicaId: string,
   data: CreateQuestionarioInput,
 ) {
-  const clinica = await prisma.clinica.findUnique({
-    where: { id: clinicaId },
+  return comTravaDaClinica(clinicaId, async (tx) => {
+    const clinica = await tx.clinica.findUnique({
+      where: { id: clinicaId },
+    });
+
+    if (!clinica) {
+      throw new AppError("Clínica não encontrada", 404);
+    }
+
+    // O 400 de nome + versão duplicados vem antes do 402 da cota.
+    const questionarioExistente = await tx.questionario.findFirst({
+      where: { clinicaId, nome: data.nome, versao: data.versao ?? 1 },
+    });
+
+    if (questionarioExistente) {
+      throw new AppError("Esse questionário já existe", 400);
+    }
+
+    // Só o questionário ativo ocupa `max_questionarios` (SAASN-222); `ativo` omitido vale true.
+    if (data.ativo !== false) {
+      await assertQuota(tx, clinicaId, CHAVES_COTA.MAX_QUESTIONARIOS);
+    }
+
+    return tx.questionario.create({
+      data: {
+        ...data,
+        versao: data.versao ?? 1,
+        clinicaId,
+      },
+    });
   });
-
-  if (!clinica) {
-    throw new AppError("Clínica não encontrada", 404);
-  }
-
-  const questionarioExistente = await prisma.questionario.findFirst({
-    where: { clinicaId, nome: data.nome, versao: data.versao ?? 1 },
-  });
-
-  if (questionarioExistente) {
-    throw new AppError("Esse questionário já existe", 400);
-  }
-
-  const questionario = await prisma.questionario.create({
-    data: {
-      ...data,
-      versao: data.versao ?? 1,
-      clinicaId,
-    },
-  });
-
-  return questionario;
 }
 
 export async function pegarQuestionarios(
