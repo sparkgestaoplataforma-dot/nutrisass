@@ -89,6 +89,9 @@ export const createQuestionarioRegrasInterpretacaoSchema = z.object({
   classificacao: z
     .string()
     .min(3, "Classificação deve conter pelo menos 3 caracteres"),
+}).refine((regra) => regra.pontuacaoMin <= regra.pontuacaoMax, {
+  message: "pontuacaoMin deve ser menor ou igual à pontuacaoMax",
+  path: ["pontuacaoMax"],
 });
 
 export type CreateQuestionarioRegrasInterpretacaoInput = z.infer<

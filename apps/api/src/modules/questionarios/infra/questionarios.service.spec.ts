@@ -172,45 +172,156 @@ describe("Questionarios Service", () => {
   });
 
   describe("Validação de overlap de regras de interpretação", () => {
+    const questionarioId = "quest-ref";
+
+    /** 1ª leitura: buscarQuestionarioDaClinica (404 de outra clínica vem antes de tudo). */
+    function questionarioDaClinica() {
+      prismaMockStr.questionario.findFirst.mockResolvedValueOnce({ id: questionarioId } as any);
+    }
+
     it("deve falhar se regra inserida sobrepor outra existente", async () => {
-      const questionarioId = "quest-ref";
-      const payload = {
-        pontuacaoMin: 10,
-        pontuacaoMax: 20,
-        classificacao: "Moderada",
-      };
-
-      // Mock the resolver Questionario
-      prismaMockStr.questionario.findFirst.mockResolvedValueOnce({
-        id: questionarioId,
-        _count: { avaliacoes: 0 },
-      } as any);
-
+      questionarioDaClinica();
       prismaMockStr.regraInterpretacao.findFirst.mockResolvedValueOnce({
         id: "sobreposta",
       } as any);
 
       await expect(
-        service.adicionarRegra(clinicaId, questionarioId, payload),
+        service.adicionarRegra(clinicaId, questionarioId, {
+          pontuacaoMin: 10,
+          pontuacaoMax: 20,
+          classificacao: "Moderada",
+        }),
       ).rejects.toThrow("Faixa de pontuação sobreposta com regra existente");
     });
 
     it("deve falhar se pontuacaoMin > pontuacaoMax", async () => {
-      const questionarioId = "quest-ref";
-      const payload = {
-        pontuacaoMin: 20,
-        pontuacaoMax: 10,
-        classificacao: "Inválida",
-      };
-
-      prismaMockStr.questionario.findFirst.mockResolvedValueOnce({
-        id: questionarioId,
-        _count: { avaliacoes: 0 },
-      } as any);
+      questionarioDaClinica();
 
       await expect(
-        service.adicionarRegra(clinicaId, questionarioId, payload),
+        service.adicionarRegra(clinicaId, questionarioId, {
+          pontuacaoMin: 20,
+          pontuacaoMax: 10,
+          classificacao: "Inválida",
+        }),
       ).rejects.toThrow("pontuacaoMin deve ser menor ou igual à pontuacaoMax");
+    });
+  });
+
+  // SAASN-228: um pedido que responde 400 não grava nada — nem clone, nem troca da versão ativa.
+  describe("Validação da regra antes de clonar (SAASN-228)", () => {
+    const questionarioId = "quest-com-avaliacoes";
+
+    /** buscarQuestionarioDaClinica encontra o questionário (que tem avaliações, então clonaria). */
+    function questionarioComAvaliacoes() {
+      prismaMockStr.questionario.findFirst.mockResolvedValueOnce({ id: questionarioId } as any);
+    }
+
+    function esperarQueNadaFoiGravado() {
+      expect(prismaMockStr.$transaction).not.toHaveBeenCalled();
+      expect(txMock.questionario.updateMany).not.toHaveBeenCalled();
+      expect(txMock.questionario.create).not.toHaveBeenCalled();
+      expect(prismaMockStr.questionario.create).not.toHaveBeenCalled();
+      expect(prismaMockStr.regraInterpretacao.create).not.toHaveBeenCalled();
+      expect(assertQuota).not.toHaveBeenCalled();
+    }
+
+    it("não deve clonar quando pontuacaoMin > pontuacaoMax", async () => {
+      questionarioComAvaliacoes();
+
+      await expect(
+        service.adicionarRegra(clinicaId, questionarioId, {
+          pontuacaoMin: 20,
+          pontuacaoMax: 10,
+          classificacao: "Inválida",
+        }),
+      ).rejects.toMatchObject({ statusCode: 400 });
+      expect(prismaMockStr.questionario.findFirst).toHaveBeenCalledOnce();
+      expect(prismaMockStr.regraInterpretacao.findFirst).not.toHaveBeenCalled();
+      esperarQueNadaFoiGravado();
+    });
+
+    it("não deve clonar quando a faixa sobrepõe regra existente do questionário original", async () => {
+      questionarioComAvaliacoes();
+      prismaMockStr.regraInterpretacao.findFirst.mockResolvedValueOnce({ id: "sobreposta" } as any);
+
+      await expect(
+        service.adicionarRegra(clinicaId, questionarioId, {
+          pontuacaoMin: 5,
+          pontuacaoMax: 15,
+          classificacao: "Moderada",
+        }),
+      ).rejects.toMatchObject({ statusCode: 400 });
+      expect(prismaMockStr.regraInterpretacao.findFirst).toHaveBeenCalledWith({
+        where: {
+          questionarioId,
+          NOT: [{ pontuacaoMax: { lt: 5 } }, { pontuacaoMin: { gt: 15 } }],
+        },
+        select: { id: true },
+      });
+      expect(prismaMockStr.questionario.findFirst).toHaveBeenCalledOnce();
+      esperarQueNadaFoiGravado();
+    });
+
+    it("deve responder 404 para questionário de outra clínica antes de validar a faixa", async () => {
+      prismaMockStr.questionario.findFirst.mockResolvedValueOnce(null);
+
+      await expect(
+        service.adicionarRegra(clinicaId, "quest-de-outra-clinica", {
+          pontuacaoMin: 20,
+          pontuacaoMax: 10,
+          classificacao: "Inválida",
+        }),
+      ).rejects.toMatchObject({ statusCode: 404 });
+      expect(prismaMockStr.questionario.findFirst).toHaveBeenCalledWith({
+        where: { id: "quest-de-outra-clinica", clinicaId },
+        select: { id: true },
+      });
+      expect(prismaMockStr.regraInterpretacao.findFirst).not.toHaveBeenCalled();
+      esperarQueNadaFoiGravado();
+    });
+
+    it("deve clonar e criar a regra na nova versão quando a faixa é válida e há avaliações", async () => {
+      questionarioComAvaliacoes();
+      prismaMockStr.regraInterpretacao.findFirst.mockResolvedValueOnce(null);
+      prismaMockStr.questionario.findFirst
+        .mockResolvedValueOnce({ id: questionarioId, _count: { avaliacoes: 3 } } as any)
+        .mockResolvedValueOnce({
+          id: questionarioId,
+          nome: "Questionario Base",
+          versao: 1,
+          ativo: true,
+          labelEscolha: [],
+          modulos: [],
+          regras: [{ pontuacaoMin: 0, pontuacaoMax: 10, classificacao: "Leve" }],
+        } as any);
+      prismaMockStr.questionario.aggregate.mockResolvedValueOnce({ _max: { versao: 1 } } as any);
+      txMock.questionario.updateMany.mockResolvedValueOnce({ count: 1 });
+      txMock.questionario.create.mockResolvedValueOnce({ id: "novo-quest", versao: 2 } as any);
+      prismaMockStr.regraInterpretacao.create.mockResolvedValueOnce({ id: "regra-nova" } as any);
+
+      const regra = await service.adicionarRegra(clinicaId, questionarioId, {
+        pontuacaoMin: 11,
+        pontuacaoMax: 20,
+        classificacao: "Moderada",
+      });
+
+      expect(regra).toEqual({ id: "regra-nova" });
+      expect(prismaMockStr.regraInterpretacao.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({ where: expect.objectContaining({ questionarioId }) }),
+      );
+      esperarOrdem(
+        prismaMockStr.regraInterpretacao.findFirst,
+        txMock.questionario.create,
+        prismaMockStr.regraInterpretacao.create,
+      );
+      expect(prismaMockStr.regraInterpretacao.create).toHaveBeenCalledWith({
+        data: {
+          questionarioId: "novo-quest",
+          pontuacaoMin: 11,
+          pontuacaoMax: 20,
+          classificacao: "Moderada",
+        },
+      });
     });
   });
 
@@ -326,6 +437,8 @@ describe("Questionarios Service", () => {
     });
 
     it("não deve gravar a regra quando o clone do questionário excluído responder 402", async () => {
+      // buscarQuestionarioDaClinica vem antes das validações (SAASN-228); depois, o clone.
+      prismaMockStr.questionario.findFirst.mockResolvedValueOnce({ id: questionarioId } as any);
       prepararClone(0);
       vi.mocked(assertQuota).mockRejectedValueOnce(erroDeCota());
 
