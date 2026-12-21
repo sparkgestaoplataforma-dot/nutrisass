@@ -22,7 +22,7 @@ Responda explicitamente para o endpoint:
 1. **Guard de Acesso (`.agents/rules/02-regras-negocio-seguranca.md`)**:
    - Manipula dados clínicos? → `clinicalGuard` (`ADMIN` e `NUTRICIONISTA`; `SECRETARIA` recebe `403`).
    - Manipula gestão administrativa? Dados e modo da `clinica` e parte financeira de `assinaturas` → `roleGuard('PROPRIETARIO')`; `usuarios` e escrita em `convenios` → `roleGuard('ADMIN')` (o proprietário sempre passa; a restrição por perfil do alvo fica no service, ver regra 02 seção 3).
-   - Manipula catálogos clínicos (`alimentos`, `exames`, `questionarios`/`modulos` escrita)? → `roleGuard('ADMIN', 'NUTRICIONISTA')`.
+   - Manipula catálogos clínicos (`alimentos`, `exames`, `questionarios`/`modulos` escrita)? → `roleGuard('ADMIN', 'NUTRICIONISTA')`. Exceção: excluir exame base (`DELETE /exames/base/:id`) é só `roleGuard('ADMIN')` (SAASN-216).
    - É rota do Operador da Plataforma (`/api/backoffice/*`)? → `operadorMiddleware` + `BackofficeAuditLog` + zero retorno de prontuários nominais (LGPD).
 2. **Chaves Estrangeiras (FKs) do Payload**:
    - Liste todos os IDs recebidos em `req.body` (`pacienteId`, `nutricionistaId`, `convenioId`, `alimentoId`, `medidaCaseiraId`, `perguntaId`, `exameBaseId`) que precisarão de `findFirst` comprovando pertença à `clinicaId` (ou `clinicaId: null` para TACO global).

@@ -19,6 +19,8 @@ import { useDebounce } from '@/hooks/useDebounce';
 import type { CreateExameBaseInput } from '@nutricao/shared';
 import styles from './ExamesPage.module.scss';
 import { Skeleton } from '@/components/Loading/Skeleton';
+import { useAuthStore } from '@/stores/authStore';
+import { podeExcluirExameBase } from '@/pages/Configuracoes/ExamesBase/permissoesExamesBase';
 
 function normalizeText(str: string): string {
   return (str || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
@@ -73,6 +75,8 @@ export function ExamesPage() {
       fecharForm();
     },
   });
+
+  const podeExcluir = podeExcluirExameBase(useAuthStore((st) => st.user?.perfil));
 
   const excluirMutation = useMutation({
     mutationFn: (id: string) => excluirExameBase(id),
@@ -309,13 +313,15 @@ export function ExamesPage() {
                         <button className={styles.actionBtn} onClick={() => editar(ex)} title="Editar">
                           <HugeiconsIcon icon={PencilEdit01Icon} size={16} strokeWidth={2} />
                         </button>
-                        <button
-                          className={`${styles.actionBtn} ${styles.danger}`}
-                          onClick={() => { if (confirm('Excluir exame?')) excluirMutation.mutate(ex.id); }}
-                          title="Excluir"
-                        >
-                          <HugeiconsIcon icon={Delete02Icon} size={16} strokeWidth={2} />
-                        </button>
+                        {podeExcluir && (
+                          <button
+                            className={`${styles.actionBtn} ${styles.danger}`}
+                            onClick={() => { if (confirm('Excluir exame?')) excluirMutation.mutate(ex.id); }}
+                            title="Excluir"
+                          >
+                            <HugeiconsIcon icon={Delete02Icon} size={16} strokeWidth={2} />
+                          </button>
+                        )}
                       </div>
                     </td>
                   )}
