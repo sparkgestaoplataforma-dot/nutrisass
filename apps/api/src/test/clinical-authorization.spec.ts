@@ -19,6 +19,8 @@ import { dashboardRoutes } from "@/modules/dashboard/infra/dashboard.routes";
 import { alimentosRoutes } from "@/modules/alimentos/infra/alimentos.routes";
 import { usuariosRoutes } from "@/modules/usuarios/infra/usuarios.routes";
 import { clinicaRoutes } from "@/modules/clinica/infra/clinica.routes";
+import { assertQuota } from "@/modules/assinaturas/infra/assert-quota";
+import { CHAVES_COTA } from "@nutricao/shared";
 
 // Evita conexão real com o Redis. `sessoes` simula o refresh token VIGENTE de cada
 // sessão: o authMiddleware só aceita access tokens do contexto (`ctx`) registrado.
@@ -35,8 +37,8 @@ vi.mock("@/shared/providers/redis", () => ({
   redisSIsMember: vi.fn().mockResolvedValue(0),
 }));
 
-// A cota de assentos (SAASN-220) é testada em assert-quota.spec.ts e usuarios.service.spec.ts;
-// aqui a clínica tem saldo.
+// As cotas (assentos, SAASN-220; modelos de plano e alimentos, SAASN-221) são testadas em
+// assert-quota.spec.ts e nas specs dos services; aqui a clínica tem saldo.
 vi.mock("@/modules/assinaturas/infra/assert-quota", () => ({ assertQuota: vi.fn() }));
 
 const CLINICA_A = "11111111-1111-4111-8111-111111111111";
@@ -581,6 +583,8 @@ const alimentosEndpoints: ClinicalEndpoint[] = [
     body: { nome: "Tapioca" },
     expectedStatus: 201,
     arrange: () => {
+      // A criação trava a clínica e checa a cota na mesma transação (SAASN-221).
+      db.$transaction.mockImplementation(async (callback: any) => callback(prismaMock));
       mockValue(db.alimento.create, { id: RECURSO_ID });
     },
     effect: () => db.alimento.create,
@@ -1644,6 +1648,8 @@ describe("autorização clínica (HTTP)", () => {
       const token = tokenFor("NUTRICIONISTA", "CLINICA", CLINICA_A);
 
       vi.clearAllMocks();
+      // O modelo é gravado com a clínica travada e a cota checada (SAASN-221).
+      db.$transaction.mockImplementation(async (callback: any) => callback(prismaMock));
       mockValue(db.planoAlimentar.create, { id: RECURSO_ID, isTemplate: true, pacienteId: null });
       const okTemplate = await call("POST", "/api/planos-alimentares", token, {
         isTemplate: true,
@@ -1653,6 +1659,10 @@ describe("autorização clínica (HTTP)", () => {
       });
       expect(okTemplate.status).toBe(201);
       expect(db.clinicaPaciente.findUnique).not.toHaveBeenCalled();
+      expect(assertQuota).toHaveBeenCalledWith(prismaMock, CLINICA_A, CHAVES_COTA.MAX_TEMPLATES_PLANO);
+      expect(db.planoAlimentar.create).toHaveBeenCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ clinicaId: CLINICA_A, isTemplate: true }) }),
+      );
 
       vi.clearAllMocks();
       const modeloComPaciente = await call("POST", "/api/planos-alimentares", token, {
