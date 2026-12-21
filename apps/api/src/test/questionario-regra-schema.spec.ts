@@ -3,7 +3,9 @@ import { createQuestionarioRegrasInterpretacaoSchema } from "@nutricao/shared";
 
 /**
  * Contrato de `POST /questionarios/:id/regras`: a faixa invertida para no `validate` da rota,
- * antes do service (que pode clonar o questionário) — SAASN-228.
+ * antes do service (que pode clonar o questionário) — SAASN-228. Como toda falha de Zod, o
+ * `errorHandler` responde 422 com a mensagem em `errors.pontuacaoMax`; o 400 do service fica
+ * como segunda barreira para quem chamar `adicionarRegra` sem passar pela rota.
  */
 describe("createQuestionarioRegrasInterpretacaoSchema", () => {
   it("deve aceitar pontuacaoMin igual à pontuacaoMax", () => {
