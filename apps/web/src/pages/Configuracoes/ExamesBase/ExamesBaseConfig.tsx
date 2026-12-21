@@ -20,6 +20,8 @@ import { useDebounce } from '@/hooks/useDebounce';
 import type { CreateExameBaseInput } from '@nutricao/shared';
 import styles from '../ConfigPage.module.scss';
 import { Skeleton } from '@/components/Loading/Skeleton';
+import { useAuthStore } from '@/stores/authStore';
+import { podeExcluirExameBase } from './permissoesExamesBase';
 
 interface ExameBaseItem {
   id: string;
@@ -81,6 +83,8 @@ export function ExamesBaseConfig() {
       fecharForm();
     },
   });
+
+  const podeExcluir = podeExcluirExameBase(useAuthStore((st) => st.user?.perfil));
 
   const excluirMutation = useMutation({
     mutationFn: (id: string) => excluirExameBase(id),
@@ -222,13 +226,15 @@ export function ExamesBaseConfig() {
                         <button className={styles.actionBtn} onClick={() => editar(ex)} title="Editar">
                           <HugeiconsIcon icon={PencilEdit01Icon} size={16} strokeWidth={2} />
                         </button>
-                        <button
-                          className={`${styles.actionBtn} ${styles.danger}`}
-                          onClick={() => { if (confirm('Excluir exame?')) excluirMutation.mutate(ex.id); }}
-                          title="Excluir"
-                        >
-                          <HugeiconsIcon icon={Delete02Icon} size={16} strokeWidth={2} />
-                        </button>
+                        {podeExcluir && (
+                          <button
+                            className={`${styles.actionBtn} ${styles.danger}`}
+                            onClick={() => { if (confirm('Excluir exame?')) excluirMutation.mutate(ex.id); }}
+                            title="Excluir"
+                          >
+                            <HugeiconsIcon icon={Delete02Icon} size={16} strokeWidth={2} />
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>
