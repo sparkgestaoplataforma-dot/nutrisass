@@ -90,7 +90,13 @@ describe("comTravaDaClinica em transações reais", () => {
   });
 });
 
-describe("padrão proibido: gravar pelo prisma global dentro do callback", () => {
+/**
+ * Documentação do padrão proibido (regra 03 §4): estes testes não chamam código de
+ * produção e não caem quando a trava muda. Mostram, num banco real, o que acontece quando
+ * um service escreve pelo `prisma` global ou conta fora da trava, para quem for revisar
+ * ou escrever um service com `comTravaDaClinica`/`assertQuota`.
+ */
+describe("documentação do padrão proibido: gravar pelo prisma global ou contar fora da trava", () => {
   it("a gravação fora do tx sobrevive ao erro do callback; a do tx é desfeita", async () => {
     const { clinicaId } = await criarClinicaGratuita();
 
