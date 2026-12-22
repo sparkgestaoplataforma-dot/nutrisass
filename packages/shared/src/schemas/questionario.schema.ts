@@ -80,11 +80,14 @@ export type UpdateModuloPerguntaInput = z.infer<
 
 export const createQuestionarioRegrasInterpretacaoSchema = z.object({
   //   questionarioId: z.string().uuid(),
+  // Inteiras: as colunas de RegraInterpretacao são Int (SAASN-230).
   pontuacaoMin: z
     .number({ message: "A Pontuação Mínima deve ser um número" })
+    .int({ message: "A Pontuação Mínima deve ser um número inteiro" })
     .nonnegative({ message: "A Pontuação Mínima deve ser um número positivo" }),
   pontuacaoMax: z
     .number({ message: "A Pontuação Máxima deve ser um número" })
+    .int({ message: "A Pontuação Máxima deve ser um número inteiro" })
     .nonnegative({ message: "A Pontuação Máxima deve ser um número positivo" }),
   classificacao: z
     .string()

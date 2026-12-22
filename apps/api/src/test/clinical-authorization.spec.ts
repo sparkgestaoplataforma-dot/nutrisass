@@ -19,6 +19,7 @@ import { dashboardRoutes } from "@/modules/dashboard/infra/dashboard.routes";
 import { alimentosRoutes } from "@/modules/alimentos/infra/alimentos.routes";
 import { usuariosRoutes } from "@/modules/usuarios/infra/usuarios.routes";
 import { clinicaRoutes } from "@/modules/clinica/infra/clinica.routes";
+import { questionariosRoutes } from "@/modules/questionarios/infra/questionarios.routes";
 import { assertQuota } from "@/modules/assinaturas/infra/assert-quota";
 import { CHAVES_COTA } from "@nutricao/shared";
 
@@ -74,6 +75,7 @@ beforeAll(async () => {
   app.use("/api/alimentos", alimentosRoutes);
   app.use("/api/usuarios", usuariosRoutes);
   app.use("/api/clinica", clinicaRoutes);
+  app.use("/api/questionarios", questionariosRoutes);
   app.use(errorHandler);
 
   await new Promise<void>((resolve) => {
@@ -2175,5 +2177,26 @@ describe("transferência de propriedade pelo proprietário (SAASN-202)", () => {
       where: { clinicaId_usuarioId: { clinicaId: CLINICA_A, usuarioId: DESTINO_ID } },
       data: { perfil: "PROPRIETARIO" },
     });
+  });
+});
+
+/**
+ * Regras de interpretação (SAASN-230): as colunas são `Int`. Pontuação decimal para no
+ * `validate` da rota com 422 e mensagem por campo, sem chegar ao service (que pode clonar o
+ * questionário) nem ao Prisma.
+ */
+describe("POST /questionarios/:id/regras com pontuação decimal", () => {
+  const URL = "/api/questionarios/questionario-1/regras";
+
+  it.each([
+    ["pontuacaoMin", { pontuacaoMin: 10.5, pontuacaoMax: 20, classificacao: "Moderada" }],
+    ["pontuacaoMax", { pontuacaoMin: 10, pontuacaoMax: 20.5, classificacao: "Moderada" }],
+  ])("deve responder 422 em %s sem chamar o service", async (campo, payload) => {
+    const res = await call("POST", URL, tokenFor("NUTRICIONISTA", "CLINICA"), payload);
+
+    expect(res.status).toBe(422);
+    expect(JSON.stringify(res.body)).toContain(campo);
+    expect(db.questionario.findFirst).not.toHaveBeenCalled();
+    expect(db.regraInterpretacao.create).not.toHaveBeenCalled();
   });
 });
