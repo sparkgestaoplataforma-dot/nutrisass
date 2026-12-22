@@ -111,18 +111,21 @@ const selectPlano = { codigo: true, cotasJson: true, recursosJson: true } as con
 type ClienteBanco = Prisma.TransactionClient;
 
 async function calcularDoBanco(db: ClienteBanco, clinicaId: string, agora: Date) {
-  // Uma leitura por vez, nunca Promise.all: dentro da trava da clínica `db` é o `tx`, que usa uma
-  // única conexão, e o pg recusa query concorrente no mesmo client a partir da 9.0 (SAASN-231).
+  // Uma query por vez: dentro da trava da clínica `db` é o `tx`, uma única conexão, e o pg
+  // recusa query concorrente no mesmo client a partir da 9.0 (SAASN-231). Nada de Promise.all
+  // e nada de duas relações no mesmo nível de um select: sem o preview `relationJoins`, o
+  // Prisma busca relações irmãs em paralelo. Por isso os adicionais têm leitura própria.
   const assinatura = await db.assinaturaClinica.findUnique({
     where: { clinicaId },
-    select: {
-      status: true,
-      toleranciaAte: true,
-      plano: { select: selectPlano },
-      // Todos os adicionais contratados valem, inclusive os que saem no fim do ciclo.
-      adicionais: { select: { quantidade: true, adicional: { select: { multiplicavel: true, efeitoJson: true } } } },
-    },
+    select: { id: true, status: true, toleranciaAte: true, plano: { select: selectPlano } },
   });
+  // Todos os adicionais contratados valem, inclusive os que saem no fim do ciclo.
+  const adicionais = assinatura
+    ? await db.assinaturaAdicional.findMany({
+        where: { assinaturaId: assinatura.id },
+        select: { quantidade: true, adicional: { select: { multiplicavel: true, efeitoJson: true } } },
+      })
+    : [];
   const planoGratuito = await db.plano.findUnique({ where: { codigo: CODIGO_PLANO_GRATUITO }, select: selectPlano });
   const cortesias = await db.cortesiaClinica.findMany({
     where: { clinicaId, OR: [{ validoAte: null }, { validoAte: { gt: agora } }] },
@@ -153,7 +156,7 @@ async function calcularDoBanco(db: ClienteBanco, clinicaId: string, agora: Date)
     planoGratuito: planoGratuito ? paraPlano(planoGratuito, clinicaId) : null,
     status: assinatura?.status ?? "GRATUITO",
     toleranciaAte: assinatura?.toleranciaAte ?? null,
-    adicionais: (assinatura?.adicionais ?? []).map((a) => ({
+    adicionais: adicionais.map((a) => ({
       efeito: validarJson(efeitoAdicionalSchema, a.adicional.efeitoJson, "Adicional.efeitoJson", clinicaId),
       quantidade: a.quantidade,
       multiplicavel: a.adicional.multiplicavel,

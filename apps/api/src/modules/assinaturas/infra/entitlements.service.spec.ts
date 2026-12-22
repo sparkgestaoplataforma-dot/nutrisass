@@ -31,6 +31,7 @@ const PLANO_GRATUITO_DB = {
 
 function assinaturaDb(parcial: Record<string, unknown> = {}) {
   return {
+    id: "assinatura-1",
     status: "ATIVA",
     toleranciaAte: null,
     plano: { codigo: "PLUS", cotasJson: COTAS_PLUS, recursosJson: { relatorios_completos: true } },
@@ -47,9 +48,15 @@ function assinaturaDb(parcial: Record<string, unknown> = {}) {
   };
 }
 
+/** Adicionais da assinatura simulada: o service os lê à parte (`assinaturaAdicional`, SAASN-231). */
+function adicionaisDe(assinatura: unknown) {
+  return ((assinatura as { adicionais?: unknown[] } | null)?.adicionais ?? []) as never;
+}
+
 /** Banco simulado: assinatura da clínica, plano GRATUITO do catálogo e cortesias vigentes. */
 function banco(assinatura: unknown, cortesias: unknown[] = []) {
   prismaMock.assinaturaClinica.findUnique.mockResolvedValue(assinatura as never);
+  prismaMock.assinaturaAdicional.findMany.mockResolvedValue(adicionaisDe(assinatura));
   prismaMock.plano.findUnique.mockResolvedValue(PLANO_GRATUITO_DB as never);
   prismaMock.cortesiaClinica.findMany.mockResolvedValue(cortesias as never);
 }
@@ -276,6 +283,7 @@ describe("entitlements.service (SAASN-207)", () => {
     it("deve calcular pela transação recebida, sem ler nem gravar o cache", async () => {
       const tx = mockDeep<PrismaClient>();
       tx.assinaturaClinica.findUnique.mockResolvedValue(assinaturaDb() as never);
+      tx.assinaturaAdicional.findMany.mockResolvedValue(adicionaisDe(assinaturaDb()));
       tx.plano.findUnique.mockResolvedValue(PLANO_GRATUITO_DB as never);
       tx.cortesiaClinica.findMany.mockResolvedValue([] as never);
       vi.mocked(redisGet).mockResolvedValue(JSON.stringify({ ...LIMITES_PLUS, planoCodigo: "PRO" }));
@@ -306,12 +314,16 @@ describe("entitlements.service (SAASN-207)", () => {
         return valor;
       };
       tx.assinaturaClinica.findUnique.mockImplementation(leitura(assinaturaDb()) as never);
+      tx.assinaturaAdicional.findMany.mockImplementation(leitura(adicionaisDe(assinaturaDb())) as never);
       tx.plano.findUnique.mockImplementation(leitura(PLANO_GRATUITO_DB) as never);
       tx.cortesiaClinica.findMany.mockImplementation(leitura([]) as never);
 
       await expect(lerEntitlementsNaTransacao(tx as never, CLINICA)).resolves.toEqual(LIMITES_PLUS);
 
       expect(tx.assinaturaClinica.findUnique).toHaveBeenCalledTimes(1);
+      expect(tx.assinaturaAdicional.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { assinaturaId: "assinatura-1" } }),
+      );
       expect(tx.plano.findUnique).toHaveBeenCalledTimes(1);
       expect(tx.cortesiaClinica.findMany).toHaveBeenCalledTimes(1);
       expect(maximoSimultaneo).toBe(1);
