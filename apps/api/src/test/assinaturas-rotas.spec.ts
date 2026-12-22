@@ -13,8 +13,10 @@ import { obterEntitlements } from "@/modules/assinaturas/infra/entitlements.serv
 import { assinaturasRoutes } from "@/modules/assinaturas/infra/assinaturas.routes";
 
 /**
- * `GET /api/assinaturas/meus-limites` por HTTP (SAASN-209): exige sessão com clínica,
+ * Rotas de `/api/assinaturas` por HTTP. `meus-limites` (SAASN-209): exige sessão com clínica,
  * vale para todos os perfis e responde só com os dados da clínica da sessão.
+ * `catalogo` (SAASN-236): vitrine para todos os perfis. `minha-assinatura` (SAASN-236):
+ * preços contratados, só para o PROPRIETARIO ou no modo AUTONOMO.
  */
 const { sessoes } = vi.hoisted(() => ({ sessoes: new Map<string, string>() }));
 vi.mock("@/shared/providers/redis", () => ({
@@ -181,4 +183,151 @@ describe("GET /api/assinaturas/meus-limites (SAASN-209)", () => {
     expect(res.status).toBe(200);
     expect(res.texto).not.toMatch(/preco|price|gateway|centavos|plano-gratuito/i);
   });
+});
+
+function tokenAutonomo(perfil: Perfil) {
+  prismaMock.clinicaUsuario.findUnique.mockResolvedValue({
+    perfil,
+    status: "ATIVO",
+    usuario: { email: "u@nutri.com" },
+    clinica: { tipo: "AUTONOMO", ativa: true },
+  } as never);
+  const sid = randomUUID();
+  const ctx = randomUUID();
+  sessoes.set(`refresh:${USER_ID}:${sid}`, jwt.sign({ typ: "refresh", userId: USER_ID, clinicaId: CLINICA, sid, ctx }, env.JWT_SECRET));
+  return jwt.sign({ typ: "access", userId: USER_ID, clinicaId: CLINICA, sid, ctx }, env.JWT_SECRET);
+}
+
+describe("GET /api/assinaturas/catalogo (SAASN-236)", () => {
+  beforeEach(() => {
+    prismaMock.plano.findMany.mockResolvedValue([
+      {
+        codigo: "PLUS",
+        nome: "Plus",
+        descricao: "Para clínicas",
+        precoCentavos: 9900,
+        ordemExibicao: 1,
+        destaqueAncora: true,
+        cotasJson: LIMITES_GRATUITO.cotas,
+        recursosJson: { relatorios_completos: true },
+      },
+    ] as never);
+    prismaMock.adicional.findMany.mockResolvedValue([
+      {
+        codigo: "PACOTE_SECRETARIAS",
+        nome: "Pacote de secretárias",
+        descricao: "+5 secretárias por pacote.",
+        precoCentavos: 0,
+        multiplicavel: true,
+        efeitoJson: { tipo: "PACOTE_COTA", cota: "max_secretarias", incremento: 5 },
+        ativo: false,
+      },
+    ] as never);
+  });
+
+  it("deve exigir autenticação (401)", async () => {
+    const res = await get("/api/assinaturas/catalogo");
+
+    expect(res.status).toBe(401);
+    expect(prismaMock.plano.findMany).not.toHaveBeenCalled();
+  });
+
+  it.each<Perfil>(["PROPRIETARIO", "ADMIN", "NUTRICIONISTA", "SECRETARIA"])(
+    "deve devolver os planos e os adicionais da vitrine para %s (200)",
+    async (perfil) => {
+      const res = await get("/api/assinaturas/catalogo", tokenDaClinica(perfil));
+
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual({
+        success: true,
+        data: {
+          planos: [
+            {
+              codigo: "PLUS",
+              nome: "Plus",
+              descricao: "Para clínicas",
+              precoCentavos: 9900,
+              ordemExibicao: 1,
+              destaqueAncora: true,
+              cotas: LIMITES_GRATUITO.cotas,
+              recursos: { relatorios_completos: true },
+            },
+          ],
+          adicionais: [
+            {
+              codigo: "PACOTE_SECRETARIAS",
+              nome: "Pacote de secretárias",
+              descricao: "+5 secretárias por pacote.",
+              multiplicavel: true,
+              efeito: { tipo: "PACOTE_COTA", cota: "max_secretarias", incremento: 5 },
+              disponivel: false,
+              precoCentavos: null,
+            },
+          ],
+        },
+      });
+    },
+  );
+});
+
+describe("GET /api/assinaturas/minha-assinatura (SAASN-236)", () => {
+  beforeEach(() => {
+    prismaMock.assinaturaClinica.findUnique.mockResolvedValue({
+      status: "ATIVA",
+      precoContratadoCentavos: 7900,
+      diaVencimento: 10,
+      fimCicloAtual: new Date("2027-01-10T03:00:00.000Z"),
+      toleranciaAte: null,
+      plano: { codigo: "PLUS", nome: "Plus" },
+      adicionais: [],
+    } as never);
+  });
+
+  it("deve exigir autenticação (401)", async () => {
+    const res = await get("/api/assinaturas/minha-assinatura");
+
+    expect(res.status).toBe(401);
+    expect(prismaMock.assinaturaClinica.findUnique).not.toHaveBeenCalled();
+  });
+
+  it("deve devolver a assinatura da clínica da sessão ao PROPRIETARIO (200), ignorando clinicaId na query", async () => {
+    const res = await get(`/api/assinaturas/minha-assinatura?clinicaId=${OUTRA_CLINICA}`, tokenDaClinica("PROPRIETARIO"));
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({
+      success: true,
+      data: {
+        status: "ATIVA",
+        plano: { codigo: "PLUS", nome: "Plus", precoContratadoCentavos: 7900 },
+        adicionais: [],
+        totalMensalCentavos: 7900,
+        diaVencimento: 10,
+        proximoVencimento: "2027-01-10T03:00:00.000Z",
+        toleranciaAte: null,
+      },
+    });
+    expect(prismaMock.assinaturaClinica.findUnique).toHaveBeenCalledTimes(1);
+    expect(prismaMock.assinaturaClinica.findUnique.mock.calls[0]![0].where).toEqual({ clinicaId: CLINICA });
+  });
+
+  it.each<Perfil>(["PROPRIETARIO", "ADMIN", "NUTRICIONISTA", "SECRETARIA"])(
+    "deve devolver a assinatura a %s no modo AUTONOMO (200)",
+    async (perfil) => {
+      const res = await get("/api/assinaturas/minha-assinatura", tokenAutonomo(perfil));
+
+      expect(res.status).toBe(200);
+      expect(res.body.data).toMatchObject({ totalMensalCentavos: 7900 });
+    },
+  );
+
+  it.each<Perfil>(["ADMIN", "NUTRICIONISTA", "SECRETARIA"])(
+    "deve recusar %s em clínica (403), sem ler a assinatura",
+    async (perfil) => {
+      const res = await get("/api/assinaturas/minha-assinatura", tokenDaClinica(perfil));
+
+      expect(res.status).toBe(403);
+      expect(prismaMock.assinaturaClinica.findUnique).not.toHaveBeenCalled();
+      expect(res.texto).not.toMatch(/7900|PLUS/);
+    },
+  );
 });
