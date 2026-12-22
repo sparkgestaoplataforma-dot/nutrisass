@@ -2048,7 +2048,7 @@ describe("perfil do ator relido depois da trava da clínica (SAASN-214)", () => 
   function vinculoDoAtorMudaNaTrava(perfil: Perfil, status: StatusVinculo = "ATIVO") {
     db.$queryRaw.mockImplementation(async () => {
       registrarVinculo(USER_ID, CLINICA_A, perfil, "CLINICA", status);
-      return [];
+      return [{ id: CLINICA_A }]; // a trava acha a linha da clínica (SAASN-225)
     });
   }
 

@@ -75,6 +75,17 @@ describe("comTravaDaClinica em transações reais", () => {
     expect(terminou).toBe(true);
   });
 
+  it("clínica inexistente responde 404 e o callback não roda: sem linha não há trava (SAASN-225)", async () => {
+    let rodou = false;
+
+    await expect(
+      comTravaDaClinica("00000000-0000-4000-8000-000000000000", async () => {
+        rodou = true;
+      }),
+    ).rejects.toMatchObject({ statusCode: 404 });
+    expect(rodou).toBe(false);
+  });
+
   it("UPDATE na linha da clínica em outra sessão espera a trava", async () => {
     // Contraprova do teste acima: a trava existe e bloqueia quem altera a própria clínica.
     const { clinicaId } = await criarClinicaGratuita();

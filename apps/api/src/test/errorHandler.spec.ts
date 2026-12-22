@@ -36,6 +36,15 @@ describe("errorHandler — erros conhecidos do Prisma", () => {
     expect(body).toEqual({ success: false, message: "Registro não encontrado" });
   });
 
+  it("P2028 (transação passou do prazo, ex.: fila na trava da clínica) responde 503 'tente novamente' (SAASN-225)", () => {
+    const { status, body } = executar(erroPrisma("P2028"));
+    expect(status).toBe(503);
+    expect(body).toEqual({
+      success: false,
+      message: "A operação demorou mais que o esperado. Tente novamente em instantes.",
+    });
+  });
+
   it("outros códigos do Prisma continuam como 500", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const { status } = executar(erroPrisma("P1001"));

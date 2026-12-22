@@ -10,6 +10,7 @@ import {
   type LimitesClinica,
 } from "@nutricao/shared";
 import { prisma, type Prisma } from "@/shared/providers/prisma";
+import type { TransacaoTravada } from "@/modules/vinculos/infra/vinculos.service";
 import { redisDel, redisGet, redisSetComValidade } from "@/shared/providers/redis";
 import {
   CODIGO_PLANO_GRATUITO,
@@ -198,7 +199,7 @@ export async function obterEntitlements(clinicaId: string): Promise<LimitesClini
  * trava de cota (`assertQuota`), que chama depois de `comTravaDaClinica`: o valor reflete o
  * banco no momento da trava, nunca um cálculo antigo guardado no Redis.
  */
-export async function lerEntitlementsNaTransacao(tx: Prisma.TransactionClient, clinicaId: string): Promise<LimitesClinica> {
+export async function lerEntitlementsNaTransacao(tx: TransacaoTravada, clinicaId: string): Promise<LimitesClinica> {
   const { limites } = await calcularDoBanco(tx, clinicaId, new Date());
   return limites;
 }

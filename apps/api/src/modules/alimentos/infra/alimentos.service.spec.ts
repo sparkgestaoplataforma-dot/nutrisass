@@ -25,6 +25,7 @@ describe("alimentos.service", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockReset(txMock);
+    txMock.$queryRaw.mockResolvedValue([{ id: "clinica-travada" }] as never); // a trava acha a clínica (SAASN-225)
     prismaMock.$transaction.mockImplementation((async (fn: (tx: typeof txMock) => unknown) => fn(txMock)) as never);
     // Por padrão a cota tem saldo; os testes de limite trocam pela rejeição 402.
     vi.mocked(assertQuota).mockReset().mockResolvedValue(undefined);

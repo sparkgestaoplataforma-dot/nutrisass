@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { CHAVES_COTA, COTAS_GRATUITAS, type LimitesClinica } from "@nutricao/shared";
 import { mockDeep } from "vitest-mock-extended";
 import type { PrismaClient } from "../../../../prisma/generated/client";
+import type { Prisma } from "@/shared/providers/prisma";
 import { prismaMock } from "@/shared/providers/__mocks__/prisma";
 import { redisDel, redisGet, redisSetComValidade } from "@/shared/providers/redis";
 import { invalidarEntitlements, lerEntitlementsNaTransacao, obterEntitlements } from "./entitlements.service";
@@ -327,6 +328,15 @@ describe("entitlements.service (SAASN-207)", () => {
       expect(tx.plano.findUnique).toHaveBeenCalledTimes(1);
       expect(tx.cortesiaClinica.findMany).toHaveBeenCalledTimes(1);
       expect(maximoSimultaneo).toBe(1);
+    });
+  });
+
+  describe("lerEntitlementsNaTransacao: tipo (SAASN-225)", () => {
+    it("não deve compilar com o tx de um $transaction comum, sem a trava da clínica", () => {
+      const txComum = mockDeep<PrismaClient>() as unknown as Prisma.TransactionClient;
+      // @ts-expect-error -- só a TransacaoTravada do comTravaDaClinica é aceita
+      const chamar = () => lerEntitlementsNaTransacao(txComum, CLINICA);
+      expect(chamar).toBeTypeOf("function");
     });
   });
 

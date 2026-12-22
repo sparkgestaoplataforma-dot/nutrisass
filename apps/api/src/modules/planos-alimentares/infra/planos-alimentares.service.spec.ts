@@ -261,6 +261,7 @@ describe("planos-alimentares.service", () => {
 
     beforeEach(() => {
       mockReset(txMock);
+      txMock.$queryRaw.mockResolvedValue([{ id: "clinica-travada" }] as never); // a trava acha a clínica (SAASN-225)
       prismaMock.$transaction.mockImplementation((async (fn: (tx: typeof txMock) => unknown) => fn(txMock)) as never);
     });
 

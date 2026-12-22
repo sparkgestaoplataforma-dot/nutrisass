@@ -12,6 +12,8 @@ import {
   pacienteNaClinica,
   comTravaDaClinica,
   relerPerfilDoAtor,
+  garantirClinicaTravada,
+  PRAZO_TRANSACAO_TRAVADA,
 } from "./vinculos.service";
 
 const CLINICA_A = "clinica-a";
@@ -159,6 +161,46 @@ describe("vinculos.service", () => {
         }),
       ).rejects.toBe(erro);
       expect(rejeitouDentroDaTransacao).toBe(true);
+    });
+
+    it("deve falhar com 404 sem executar o callback quando a clínica não existe (SAASN-225)", async () => {
+      transacaoPeloMock();
+      prismaMock.$queryRaw.mockResolvedValue([] as never);
+      const callback = vi.fn(async () => undefined);
+
+      await expect(comTravaDaClinica("clinica-inexistente", callback)).rejects.toMatchObject({
+        statusCode: 404,
+        message: "Clínica não encontrada",
+      });
+      expect(callback).not.toHaveBeenCalled();
+    });
+
+    it("deve abrir a transação com maxWait e timeout explícitos (SAASN-225)", async () => {
+      transacaoPeloMock();
+
+      await comTravaDaClinica(CLINICA_A, async () => undefined);
+
+      expect(prismaMock.$transaction).toHaveBeenCalledWith(expect.any(Function), PRAZO_TRANSACAO_TRAVADA);
+      expect(PRAZO_TRANSACAO_TRAVADA.timeout).toBeGreaterThan(5_000); // acima do padrão do Prisma
+    });
+
+    it("deve propagar o P2028 do $transaction, que o errorHandler responde com 503 (SAASN-225)", async () => {
+      const p2028 = Object.assign(new Error("Transaction already closed"), {
+        name: "PrismaClientKnownRequestError",
+        code: "P2028",
+      });
+      prismaMock.$transaction.mockRejectedValue(p2028);
+
+      await expect(comTravaDaClinica(CLINICA_A, async () => undefined)).rejects.toBe(p2028);
+    });
+
+    it("deve registrar no tx a clínica travada, conferida por garantirClinicaTravada (SAASN-225)", async () => {
+      transacaoPeloMock();
+
+      await comTravaDaClinica(CLINICA_A, async (tx) => {
+        expect(() => garantirClinicaTravada(tx, CLINICA_A)).not.toThrow();
+        expect(() => garantirClinicaTravada(tx, "outra-clinica")).toThrow(/travou clinica-a/);
+      });
     });
 
     it("não deve executar o callback se a trava falhar", async () => {

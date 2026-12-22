@@ -918,7 +918,7 @@ describe("usuarios.service (contrato atual sobre vínculos ClinicaUsuario)", () 
   });
 
   describe("cota de assentos (SAASN-220)", () => {
-    const TX = comoTransacaoTravada(prismaMock);
+    const TX = comoTransacaoTravada(prismaMock, CLINICA);
     const cotaEsgotada = () =>
       vi
         .mocked(assertQuota)
