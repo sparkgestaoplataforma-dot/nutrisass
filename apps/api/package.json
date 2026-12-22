@@ -13,7 +13,8 @@
     "db:seed": "tsx prisma/seed.ts",
     "db:taco": "tsx prisma/tabela_taco/import_taco.ts",
     "db:studio": "prisma studio",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:integration": "vitest run --config vitest.integration.config.ts"
   },
   "dependencies": {
     "@nutricao/shared": "*",

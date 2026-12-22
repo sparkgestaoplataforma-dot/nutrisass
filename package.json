@@ -10,6 +10,7 @@
     "build": "turbo run build",
     "lint": "turbo run lint",
     "test": "turbo run test",
+    "test:integration": "npm run test:integration --workspace=@nutricao/api",
     "dev:api": "turbo run dev --filter=@nutricao/api",
     "dev:web": "turbo run dev --filter=@nutricao/web",
     "db:migrate": "turbo run db:migrate --filter=@nutricao/api",

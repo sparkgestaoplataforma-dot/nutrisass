@@ -21,3 +21,15 @@ Toda nova funcionalidade, cálculo ou correção de bug deve começar pelo teste
 - Nenhum teste unitário pode depender de conexões reais com PostgreSQL ou Redis.
 - O provider `redis.ts` desativa conexões TCP automaticamente quando `NODE_ENV === 'test'` ou `VITEST` está ativo.
 
+## 4. Suíte de Integração (Postgres real, SAASN-226)
+Exceção controlada à seção 3: o que depende do comportamento real do Postgres (travas de linha, concorrência entre transações, atomicidade) não se prova com `prismaMock`. Para isso existe uma suíte separada:
+- **Onde**: `apps/api/src/test/integracao/*.int.spec.ts`, com `apps/api/vitest.integration.config.ts` (sem o `setup.ts` do mock). O `npm test` unitário ignora `*.int.spec.ts`.
+- **Como rodar**: `npm run test:integration` (raiz) com `DATABASE_URL` apontando para um banco **descartável cujo nome termine em `_test`** e as migrations aplicadas (`npx prisma migrate deploy` em `apps/api`). O `global-setup.ts` recusa qualquer outro banco, inclusive o do `apps/api/.env`. Redis não é usado (desligado em `NODE_ENV=test`). Local:
+  ```bash
+  docker run -d --rm --name nutrisaas-int-pg -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=nutrisass_test -p 55432:5432 postgres:16
+  export DATABASE_URL="postgresql://postgres:postgres@localhost:55432/nutrisass_test?schema=public" NODE_ENV=test
+  (cd apps/api && npx prisma migrate deploy) && npm run test:integration
+  ```
+- **CI**: job `integration-tests` do `.github/workflows/ci.yml`, com Postgres 16 como service container.
+- **Quando escrever um teste de integração**: mudança em `comTravaDaClinica`/`travarClinica`, no `assertQuota` ou nos contadores de uso, ou um service novo que dependa de concorrência real (cota, unicidade sob corrida). O teste unitário continua obrigatório; o de integração prova o efeito no banco.
+- **Padrões**: cada teste cria a própria clínica (`fixtures.ts`), sem depender de limpeza nem de outro teste; espera de trava é medida com sessões paradas por `sinal()` e prazo (`terminaEm`), nunca com `sleep` solto. Todo teste novo precisa falhar ao quebrar a regra que ele prova (ex.: trocar `FOR NO KEY UPDATE` por `FOR UPDATE`, ou tirar a trava).
