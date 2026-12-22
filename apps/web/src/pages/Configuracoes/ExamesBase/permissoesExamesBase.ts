@@ -22,8 +22,10 @@ export function podeEscreverExameBase(perfilAtor: Perfil | undefined): boolean {
 }
 
 /**
- * Editar um exame da lista: exame do catálogo (`isBase`) não é editado nem excluído por ninguém
- * ("Exames base não podem ser editados/excluídos", 403 na API); o da clínica segue o perfil.
+ * Editar um exame da lista: exame do catálogo (`isBase`) não é editado por ninguém
+ * ("Exames base não podem ser editados", 403 na API); o da clínica segue o perfil.
+ * Só cobre editar: o botão Excluir usa `!exame.isBase && podeExcluirExameBase(perfil)`,
+ * porque o NUTRICIONISTA edita exame da clínica, mas não exclui.
  */
 export function podeAlterarExame(exame: { isBase: boolean }, perfilAtor: Perfil | undefined): boolean {
   return !exame.isBase && podeEscreverExameBase(perfilAtor);

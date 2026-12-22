@@ -81,7 +81,7 @@ A vitrine tem **3 planos** e o **Pro é a âncora de preço** (o antigo VIP saiu
 | Criar/editar SECRETARIA | ✅ | ✅ | ❌ | ✅ |
 | Excluir SECRETARIA | ✅ | ✅ | ❌ | ❌ |
 | Convênios: criar, editar, excluir | ✅ | ✅ | ❌ | ❌ (só leitura) |
-| Catálogos clínicos (alimentos, exames base, questionários) | ✅ | ✅ | ✅ | ❌ |
+| Catálogos clínicos (alimentos, exames base, questionários) | ✅ | ✅ | ✅ | ❌ (exames base: só leitura) |
 | Excluir exame base (exceção, SAASN-216) | ✅ | ✅ | ❌ | ❌ |
 | Dados clínicos (`clinicalGuard`) | ✅ | ✅ | ✅ | ❌ |
 | Pacientes: cadastrar e editar a ficha | ✅ | ✅ | ✅ | ✅ |
