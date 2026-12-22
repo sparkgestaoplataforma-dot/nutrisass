@@ -131,7 +131,7 @@ export interface CatalogoAssinaturas {
 }
 
 /** Adicional contratado pela clínica, com o preço da contratação (SAASN-236). */
-export interface AdicionalContratado {
+export interface AdicionalDaAssinatura {
   codigo: string;
   nome: string;
   quantidade: number;
@@ -148,7 +148,7 @@ export interface AdicionalContratado {
 export interface MinhaAssinatura {
   status: StatusAssinatura;
   plano: { codigo: string; nome: string; precoContratadoCentavos: number };
-  adicionais: AdicionalContratado[];
+  adicionais: AdicionalDaAssinatura[];
   /** Plano contratado + Σ quantidade × preço unitário contratado dos adicionais. */
   totalMensalCentavos: number;
   /** Dia do mês da cobrança (1 a 28); `null` no Gratuito. */

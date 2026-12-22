@@ -51,8 +51,9 @@
 | :--- | :---: | :---: | :---: | :---: |
 | Editar dados da clínica (`PUT /clinica`) | ✅ | ❌ | ❌ | ❌ |
 | Trocar o modo CLINICA/AUTONOMO (`PUT /clinica/tipo`) | ✅ | ❌ | ❌ | ❌ |
-| Plano, add-ons e faturas (`/assinaturas`, parte financeira) | ✅ | ❌ | ❌ | ❌ |
+| Plano, add-ons e faturas contratados (`GET /assinaturas/minha-assinatura` e o resto da parte financeira de `/assinaturas`) | ✅ | ❌ | ❌ | ❌ |
 | Ver limites e uso (`GET /assinaturas/meus-limites`) | ✅ | ✅ | ✅ | ✅ |
+| Ver a vitrine de planos e add-ons, com o preço de tabela (`GET /assinaturas/catalogo`) | ✅ | ✅ | ✅ | ✅ |
 | Transferir a propriedade | ✅ | ❌ | ❌ | ❌ |
 | Conceder/retirar o perfil `ADMIN`; editar ou excluir um `ADMIN` | ✅ | ❌ | ❌ | ❌ |
 | Criar/editar/excluir `NUTRICIONISTA` | ✅ | ✅ | ❌ | ❌ |

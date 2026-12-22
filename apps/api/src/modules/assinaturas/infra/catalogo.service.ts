@@ -21,6 +21,14 @@ import { CODIGO_PLANO_GRATUITO } from '@/modules/assinaturas/domain/calcular-ent
  */
 
 /**
+ * Schemas da F1.1 sem o `.strict()`: chave desconhecida, gravada por uma migration mais nova
+ * que este código (janela de deploy, rollback só do app), é ignorada, como no motor (regra 05).
+ * Valor inválido ou ausente numa chave conhecida continua tirando o plano da vitrine.
+ */
+const cotasDaVitrineSchema = cotasJsonSchema.strip();
+const recursosDaVitrineSchema = recursosJsonSchema.strip();
+
+/**
  * Vitrine de planos e adicionais (`GET /api/assinaturas/catalogo`), lida por todos os
  * perfis: só preço de tabela, nada da clínica.
  *
@@ -60,8 +68,8 @@ export async function obterCatalogo(): Promise<CatalogoAssinaturas> {
   ]);
 
   const planosValidos = planos.flatMap((plano): PlanoCatalogo[] => {
-    const cotas = cotasJsonSchema.safeParse(plano.cotasJson);
-    const recursos = recursosJsonSchema.safeParse(plano.recursosJson);
+    const cotas = cotasDaVitrineSchema.safeParse(plano.cotasJson);
+    const recursos = recursosDaVitrineSchema.safeParse(plano.recursosJson);
     if (!cotas.success || !recursos.success) {
       console.error(`[Catálogo] Plano ${plano.codigo} com cotasJson ou recursosJson inválido; fora da vitrine.`);
       return [];

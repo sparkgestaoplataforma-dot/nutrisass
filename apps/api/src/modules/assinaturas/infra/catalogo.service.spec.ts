@@ -125,7 +125,8 @@ describe('Catálogo Service — obterCatalogo (SAASN-236)', () => {
     prismaMock.plano.findMany.mockResolvedValue([
       plano('GRATUITO', 0),
       plano('PLUS', 1, { cotasJson: { ...COTAS_PLUS, max_secretarias: -1 } }),
-      plano('PRO', 2, { recursosJson: { recurso_que_nao_existe: true } }),
+      plano('PRO', 2, { recursosJson: { relatorios_completos: 'sim' } }),
+      plano('PREMIUM', 3, { cotasJson: { max_secretarias: 2 } }),
     ] as never);
     prismaMock.adicional.findMany.mockResolvedValue([
       adicional('PACOTE_SECRETARIAS', false),
@@ -136,8 +137,26 @@ describe('Catálogo Service — obterCatalogo (SAASN-236)', () => {
 
     expect(catalogo.planos.map((p) => p.codigo)).toEqual(['GRATUITO']);
     expect(catalogo.adicionais.map((a) => a.codigo)).toEqual(['PACOTE_SECRETARIAS']);
-    expect(consoleError).toHaveBeenCalledTimes(3);
-    expect(consoleError.mock.calls.map((chamada: unknown[]) => String(chamada[0])).join('\n')).toMatch(/PLUS[\s\S]*PRO[\s\S]*QUEBRADO/);
+    expect(consoleError).toHaveBeenCalledTimes(4);
+    expect(consoleError.mock.calls.map((chamada: unknown[]) => String(chamada[0])).join('\n')).toMatch(
+      /PLUS[\s\S]*PRO[\s\S]*PREMIUM[\s\S]*QUEBRADO/,
+    );
+  });
+
+  it('deve ignorar chave desconhecida (migration mais nova que o código) sem tirar o plano da vitrine', async () => {
+    prismaMock.plano.findMany.mockResolvedValue([
+      plano('PLUS', 1, {
+        cotasJson: { ...COTAS_PLUS, max_cota_de_amanha: 5 },
+        recursosJson: { relatorios_completos: true, recurso_de_amanha: true },
+      }),
+    ] as never);
+
+    const catalogo = await obterCatalogo();
+
+    expect(catalogo.planos).toHaveLength(1);
+    expect(catalogo.planos[0]!.cotas).toEqual(COTAS_PLUS);
+    expect(catalogo.planos[0]!.recursos).toEqual({ relatorios_completos: true });
+    expect(consoleError).not.toHaveBeenCalled();
   });
 
   it('não deve ler os ids nem o preço interno além dos campos da vitrine', async () => {
