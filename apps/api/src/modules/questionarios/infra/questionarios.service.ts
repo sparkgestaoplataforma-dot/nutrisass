@@ -498,10 +498,10 @@ export async function adicionarRegra(
   questionarioId: string,
   data: CreateQuestionarioRegrasInterpretacaoInput,
 ) {
-  const alvo = await resolverQuestionarioParaMutacaoEstrutural(
-    clinicaId,
-    questionarioId,
-  );
+  // Valida tudo antes de resolver a versão: o clone é gravado na hora, então um 400 depois dele
+  // deixaria um clone ativo (ocupando cota) ou trocaria a versão ativa sem mudança (SAASN-228).
+  // O 404 vem primeiro, para não revelar regras de questionário de outra clínica.
+  await buscarQuestionarioDaClinica(clinicaId, questionarioId);
 
   if (data.pontuacaoMin > data.pontuacaoMax) {
     throw new AppError(
@@ -510,9 +510,10 @@ export async function adicionarRegra(
     );
   }
 
+  // Conferir no original equivale a conferir no clone: o clone copia as regras do original.
   const faixaSobreposta = await prisma.regraInterpretacao.findFirst({
     where: {
-      questionarioId: alvo.questionarioId,
+      questionarioId,
       NOT: [
         { pontuacaoMax: { lt: data.pontuacaoMin } },
         { pontuacaoMin: { gt: data.pontuacaoMax } },
@@ -527,6 +528,11 @@ export async function adicionarRegra(
       400,
     );
   }
+
+  const alvo = await resolverQuestionarioParaMutacaoEstrutural(
+    clinicaId,
+    questionarioId,
+  );
 
   const regra = await prisma.regraInterpretacao.create({
     data: {
