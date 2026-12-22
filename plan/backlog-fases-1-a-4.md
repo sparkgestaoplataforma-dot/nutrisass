@@ -2,14 +2,14 @@
 
 Complemento da `plan/ordem-de-guerra-nutrisaas.md` (seção 5). Cada task abaixo é **1 PR** saindo da `develop`, no formato da skill `especificar-task`. A **Fase 0.3** e a **Fase 1** estão no contrato completo, prontas para virar card; as Fases 2 a 4 estão no contrato resumido e serão refinadas (`especificar-task`) quando a fase anterior estiver mergeada.
 
-> **Última sincronização: 2026-12-09.** Decisões do interrogatório de 2026-12-07: perfil `PROPRIETARIO`, ADMIN como gestor operacional, planos Gratuito/Plus/Pro, Operador da Plataforma, renome `AceiteTermo`, período de adaptação de 60 dias. Em 2026-12-09, depois da revisão dos PRs #33 (SAASN-188) e #35 (SAASN-195): linha de pacientes na matriz (0.3a.2) e ajustes de front na 0.3a.1.
+> **Última sincronização: 2026-12-21.** Status conferido com os PRs mergeados até o #59 e com o board: Fase 0.3 (exceto a 0.3c) e Fase 1 entregues, F2.1 e F2.2 entregues, cards da Fase 2 e débitos técnicos na seção 0.4; F2.3 sem `featureGuard` (decisão de 2026-12-17). Antes: decisões do interrogatório de 2026-12-07: perfil `PROPRIETARIO`, ADMIN como gestor operacional, planos Gratuito/Plus/Pro, Operador da Plataforma, renome `AceiteTermo`, período de adaptação de 60 dias. Em 2026-12-09, depois da revisão dos PRs #33 (SAASN-188) e #35 (SAASN-195): linha de pacientes na matriz (0.3a.2) e ajustes de front na 0.3a.1.
 
 Convenções que valem para todas as tasks:
 - Erro de validação Zod responde **`422`** (é o que o `errorHandler` faz hoje), não `400`.
 - Código de erro estável vai no campo **`codigo`** da resposta (`AppError(message, status, codigo)` + `CODIGOS_ERRO` em `packages/shared/src/constants/erros.ts`), não `code`.
 - Migrations: gerar com `npx prisma migrate diff --from-schema <schema da develop> --to-schema prisma/schema.prisma --script -o <arquivo>` (o `--from-schema-datamodel` não existe mais no Prisma 7) e conferir o SQL à mão. Dados (catálogo, *backfill*) vão **dentro da migration**, nunca no `prisma/seed.ts` (o seed só roda em dev).
 - **Não há clínicas em produção**: *backfills* existem só para não quebrar o dev e o seed (a `stage` não está em uso por enquanto).
-- Contagens e checagens sujeitas a corrida rodam dentro de `$transaction` **depois** de travar a linha da clínica (`SELECT ... FOR UPDATE`). Hoje esse bloqueio está inline em `garantirOutroAdminAtivo` (`usuarios.service.ts`); a 0.3a.1 o extrai para o helper `travarClinica(tx, clinicaId)` em `apps/api/src/modules/vinculos/infra/vinculos.service.ts`, reaproveitado depois por `assertQuota`.
+- Contagens e checagens sujeitas a corrida rodam dentro de `comTravaDaClinica(clinicaId, async (tx) => ...)` (`apps/api/src/modules/vinculos/infra/vinculos.service.ts`, SAASN-219), que abre a transação e trava a linha da clínica com `FOR NO KEY UPDATE` antes do callback; o `assertQuota` só aceita o `TransacaoTravada` que ele entrega. Toda gravação do callback vai pelo mesmo `tx`, e o wrapper nunca roda dentro de outra transação. Os contratos das tasks já entregues abaixo citam `travarClinica`/`FOR UPDATE`, o nome da época.
 
 ---
 
@@ -40,21 +40,45 @@ Convenções que valem para todas as tasks:
 ### 0.3. Decisões em Aberto
 Ver a seção 6 do plano (A1 a A6).
 
-### 0.4. Cards no DockNotes (criados em 2026-12-09)
+### 0.4. Cards no DockNotes (Fase 0.3 e Fase 1 criados em 2026-12-09; Fase 2 em 2026-12-17)
 
-| Task | Card | Responsável sugerido |
+| Task | Card | Responsável / status (2026-12-21) |
 | :--- | :--- | :--- |
-| 0.3a.1 | SAASN-200 | Jeffson |
-| 0.3a.2 | SAASN-201 | Jeffson |
-| 0.3a.3 | SAASN-202 | Jeffson |
+| 0.3a.1 | SAASN-200 | Jeffson — ✅ PR #37 |
+| 0.3a.2 | SAASN-201 | Jeffson — ✅ PRs #38/#40 |
+| 0.3a.3 | SAASN-202 | Jeffson — ✅ PR #41 |
 | 0.3b | SAASN-203 | Kevin — ✅ feito no PR #43, junto da F1.1 (SAASN-205) |
-| 0.3c | SAASN-204 | Kevin |
-| F1.1 | SAASN-205 | Jeffson |
-| F1.2 | SAASN-206 | Kevin |
-| F1.3 | SAASN-207 | Jeffson |
-| F1.4 | SAASN-208 | Jeffson |
-| F1.5 | SAASN-209 | Jeffson |
-| F1.6 | SAASN-210 | Kevin |
+| 0.3c | SAASN-204 | Kevin — pendente |
+| F1.1 | SAASN-205 | Kevin — ✅ PR #43 |
+| F1.2 | SAASN-206 | Kevin — ✅ PR #45 |
+| F1.3 | SAASN-207 | Jeffson — ✅ PR #48 |
+| F1.4 | SAASN-208 | Jeffson — ✅ PR #49 (na develop pelo #52) |
+| F1.5 | SAASN-209 | Jeffson — ✅ PR #51 (na develop pelo #52) |
+| F1.6 | SAASN-210 | Kevin — ✅ PR #55 |
+| F2.1 | SAASN-220 | Jeffson — ✅ PR #54 |
+| F2.2a (planos e alimentos) | SAASN-221 | Jeffson — ✅ PR #56 |
+| F2.2b (questionários) | SAASN-222 | Jeffson — ✅ PR #59 |
+| F2.3 | SAASN-223 | Kevin — pendente (depois do 224) |
+| F2.4 | SAASN-224 | Kevin — pendente; pré-requisito para `develop` → `main` |
+
+Correções e débitos técnicos que nasceram das revisões:
+
+| Card | Assunto | Status (2026-12-21) |
+| :--- | :--- | :--- |
+| SAASN-212 | CI falha com rota fora da matriz de autorização | ✅ PR #46 |
+| SAASN-213 | Editar a própria linha / perfil com identidade compartilhada | ✅ PR #44 |
+| SAASN-214 | Reler o perfil do ator dentro da trava | ✅ PR #47 |
+| SAASN-215 | Aba Usuários para quem não gerencia usuários | ✅ PR #42 |
+| SAASN-216 | NUTRICIONISTA não exclui exame base | PR #60 aberto |
+| SAASN-217 | `roleGuard` antes do `validate` em `/usuarios` | ✅ PR #58 |
+| SAASN-218 | Limiter próprio por rota pública | ✅ PR #57 |
+| SAASN-219 | `comTravaDaClinica` + `FOR NO KEY UPDATE` | ✅ PR #53 |
+| SAASN-225 | Endurecer a trava (clínica inexistente, `clinicaId` da contagem, limites fora da trava, P2028 → 500) | Backlog |
+| SAASN-226 | Postgres na CI + suíte de integração de concorrência | Backlog |
+| SAASN-227 | Não referenciar alimento excluído em plano ou modelo | Backlog |
+| SAASN-228 | Validar a regra de interpretação antes de clonar | PR #61 aberto |
+| SAASN-229 | Web oferece ações de exame base que a API recusa | Backlog |
+| SAASN-230 | Pontuação inteira nas regras de interpretação | Backlog |
 
 ---
 
@@ -581,14 +605,14 @@ A Fase 2 aplica `assertQuota`/`featureGuard` em 4 módulos. Esta skill transform
 
 ## Fase 2 — Travas nos Módulos e Vitrine (SAASN-87)
 
-Contrato resumido; refinar com `especificar-task` quando a Fase 1 estiver mergeada.
+Contrato resumido. F2.1 a F2.4 já viraram cards (SAASN-220 a 224) com o contrato completo na descrição; o card prevalece sobre a linha abaixo. F2.5 e F2.6 ainda sem card.
 
 | Task | Entrega | Pontos de atenção | Depende de |
 | :--- | :--- | :--- | :--- |
-| **F2.1** [Usuarios] Aplicar cota de assentos | `assertQuota` em `criarUsuario` (criação e reativação `INATIVO → ATIVO`) e em `editarUsuario` quando o perfil muda de categoria (`SECRETARIA ↔ ADMIN/NUTRICIONISTA`). `ADMIN ↔ NUTRICIONISTA` não consome assento novo. | Testes de `402` em cada transição; troca na mesma categoria sem `402` | F1.4 |
-| **F2.2** [Planos/Questionarios/Alimentos] Aplicar cotas de criação | `assertQuota` em `criarPlanoAlimentar` só quando `isTemplate`, em `criarQuestionario` e `criarQuestionarioDefault` (nova versão por clonagem **não** consome cota) e em `criarAlimento`. O questionário padrão do onboarding ocupa a cota (Gratuito = 2, decisão do PR #49). Atenção: a mutação estrutural de um questionário **excluído** com avaliações cria um clone ativo sem desativar nada (`resolverQuestionarioParaMutacaoEstrutural` não filtra `ativo`); bloquear ou passar por `assertQuota`. | Itens já existentes acima da cota continuam utilizáveis | F1.4 |
-| **F2.3** [Relatorios] Histórico de 30 dias sem `relatorios_completos` | `dataInicio` limitada a hoje − 30 dias (sem erro, com `periodoLimitado: true`); impressão/exportação atrás de `featureGuard("relatorios_completos")`. | Não usar `featureGuard` na listagem simples | F1.4 |
-| **F2.4** [Web] Modal global de upgrade no `402` | Interceptor do `services/api.ts` abre o modal (store dedicada) em `QUOTA_EXCEEDED`/`FEATURE_LOCKED`; botões de criação usam `podeCriar`. | Não engolir o erro: a tela de origem recebe a rejeição | F1.5 |
+| **F2.1** [Usuarios] Aplicar cota de assentos — ✅ SAASN-220, PR #54 | `assertQuota` em `criarUsuario` (criação e reativação `INATIVO → ATIVO`) e em `editarUsuario` quando o perfil muda de categoria (`SECRETARIA ↔ ADMIN/NUTRICIONISTA`). `ADMIN ↔ NUTRICIONISTA` não consome assento novo. | Testes de `402` em cada transição; troca na mesma categoria sem `402` | F1.4 |
+| **F2.2** [Planos/Questionarios/Alimentos] Aplicar cotas de criação — ✅ SAASN-221 (PR #56) e SAASN-222 (PR #59) | `assertQuota` em `criarPlanoAlimentar` só quando `isTemplate`, em `criarQuestionario` e `criarQuestionarioDefault` (nova versão por clonagem **não** consome cota) e em `criarAlimento`. O questionário padrão do onboarding ocupa a cota (Gratuito = 2, decisão do PR #49). A mutação estrutural de um questionário **excluído** com avaliações cria um clone ativo sem desativar nada: passa por `assertQuota` (SAASN-222). | Itens já existentes acima da cota continuam utilizáveis | F1.4 |
+| **F2.3** [Relatorios] Histórico de 30 dias sem `relatorios_completos` — SAASN-223 | `dataInicio` limitada a hoje − 30 dias (sem erro, com `periodoLimitado: true` e `dataInicioEfetiva`), lendo `obterEntitlements`. **Sem `featureGuard`** (decisão de 2026-12-17): a impressão é `window.print()` no web e não há rota de exportação; o botão Imprimir é travado pela F2.4. | A rota nunca responde `402` | F1.4 |
+| **F2.4** [Web] Modal global de upgrade no `402` — SAASN-224 | Interceptor do `services/api.ts` abre o modal (store dedicada) em `QUOTA_EXCEEDED`/`FEATURE_LOCKED`; botões de criação usam `podeCriar`. | Não engolir o erro: a tela de origem recebe a rejeição | F1.5 |
 | **F2.5** [Assinaturas] Catálogo e "Minha Assinatura" na API | `GET /api/assinaturas/catalogo` (planos e add-ons ativos, todos os perfis) e `GET /api/assinaturas/minha-assinatura` (plano, add-ons, preços contratados, próximo vencimento; `roleGuard("PROPRIETARIO")`). | Preços contratados vêm da assinatura (*grandfathering*) | F1.5 |
 | **F2.6** [Web] Aba "Meu Plano & Assinatura" | Aba em `ConfigPage.tsx` só para o proprietário: plano atual, uso das cotas, comparação Gratuito/Plus/Pro, construtor de add-ons (desativados exibidos como "em breve"), *Teto Inteligente*; "Contratar" abre o WhatsApp comercial. | Cálculo do *Teto Inteligente* como função pura testada | F2.5 |
 

@@ -3,7 +3,7 @@
 Este documento consolida as decisões estratégicas, de produto, segurança e arquitetura para transformar o **NutriSaaS** em um SaaS modular escalável, com uma linha de produção de tarefas determinística para agentes de IA (**Antigravity** e **Claude Code**) integrada ao **DockNotes**.
 
 > [!NOTE]
-> **Última sincronização: 2026-12-09** — interrogatório de atualização do plano em 2026-12-07 (perfil `PROPRIETARIO`, planos Gratuito/Plus/Pro, Operador da Plataforma, renome `AceiteTermo` e período de adaptação) e, em 2026-12-09, a linha de pacientes da matriz de permissões. As tasks atômicas (1 PR cada) estão em **`plan/backlog-fases-1-a-4.md`**. Para conferir se este plano ficou para trás em relação às regras, aos PRs e ao board, use a skill `sincronizar-plano`.
+> **Última sincronização: 2026-12-21** — status da Fase 0 à Fase 2 conferido com os PRs mergeados até o #59 e com o board (Fase 0.3 quase toda e Fase 1 entregues; F2.1 e F2.2 entregues; decisão do F2.3 sem `featureGuard`). Antes: interrogatório de atualização do plano em 2026-12-07 (perfil `PROPRIETARIO`, planos Gratuito/Plus/Pro, Operador da Plataforma, renome `AceiteTermo` e período de adaptação) e, em 2026-12-09, a linha de pacientes da matriz de permissões. As tasks atômicas (1 PR cada) estão em **`plan/backlog-fases-1-a-4.md`**. Para conferir se este plano ficou para trás em relação às regras, aos PRs e ao board, use a skill `sincronizar-plano`.
 
 ---
 
@@ -212,39 +212,41 @@ flowchart TD
 ## 5. Ordem de Guerra (Sequência de Fases)
 
 > [!IMPORTANT]
-> No DockNotes existem o épico **`SAASN-84`** (*[F6] Planos de Assinatura + Pagamentos*) com `SAASN-85`, `SAASN-86` e `SAASN-87`, a fila de auditoria **`SAASN-170` a `SAASN-197`** e o spike **`SAASN-198`** (gateway). Reaproveite e refine esses cards em vez de duplicá-los. Os cards da Fase 0.3 e da Fase 1 são criados depois do merge do PR de documentação deste plano; os das Fases 2 a 4, quando a fase anterior terminar.
+> No DockNotes existem o épico **`SAASN-84`** (*[F6] Planos de Assinatura + Pagamentos*) com `SAASN-85`, `SAASN-86` e `SAASN-87`, a fila de auditoria **`SAASN-170` a `SAASN-197`** e o spike **`SAASN-198`** (gateway). Reaproveite e refine esses cards em vez de duplicá-los. Os cards da Fase 0.3 e da Fase 1 são o `SAASN-200` a `SAASN-210`; os da Fase 2, o `SAASN-220` a `SAASN-224` (F2.1 a F2.4). Os das Fases 3 e 4 são criados quando a fase anterior terminar. O mapa task → card → PR está na seção 0.4 do backlog.
 
-### Fase 0 — Blindagem de IA e Brechas de Segurança *(status em 2026-12-07)*
+### Fase 0 — Blindagem de IA e Brechas de Segurança *(status em 2026-12-21)*
 1. **Passo 0.1** ✅: rules, `AGENTS.md`, `CLAUDE.md`, `criar-modulo-api`, `pre-pr-check` e as skills `especificar-task`, `docknotes-board` e `executar-task` (PR #25).
 2. **Passo 0.2** — cards `SAASN-170` a `SAASN-197`:
    - Mergeados: 183, 185, 186, 187 (PRs #20 a #23), 184 (#24), 196 (#26), 190 (#27) e 175 (#28). Resolvidos na develop pela triagem: 170–174, 176–182 e 189. Todos aguardam o humano mover para Concluído.
-   - Pendentes: 188 (parcial — `UsuariosConfig` com `zodResolver` e erros da API) e 195 (anonimização da ficha do vínculo a pedido do titular; em andamento).
+   - 188 (#33) e 195 (#35) mergeados e em Concluído.
    - **SAASN-197**: substituído pela Fase 0.3a (a regra do "último ADMIN" deixa de existir).
    - Infra antes de a develop ir para a `main`: `APP_WEB_URL`, `RESEND_API_KEY` e `EMAIL_REMETENTE` no back-prod; `TRUST_PROXY_HOPS=1` no back-stage.
 
 ### Fase 0.3 — Proprietário da Clínica e Renome `AceiteTermo`
-1. **0.3a.1** Perfil `PROPRIETARIO` no schema (enum, índice único parcial, *backfill*), guards (`roleGuard` sempre deixa o proprietário passar; `clinicalGuard`; perfis de atendimento) e onboarding/troca de modo gravando o proprietário.
-2. **0.3a.2** Nova matriz de permissões: ADMIN rebaixado a gestor operacional, proprietário intocável, fim da regra do último ADMIN (API + web) + regra 02 e `AGENTS.md`.
-3. **0.3a.3** Transferência de propriedade pelo próprio proprietário (API + tela).
+1. ✅ **0.3a.1** (PR #37) Perfil `PROPRIETARIO` no schema (enum, índice único parcial, *backfill*), guards (`roleGuard` sempre deixa o proprietário passar; `clinicalGuard`; perfis de atendimento) e onboarding/troca de modo gravando o proprietário.
+2. ✅ **0.3a.2** (PRs #38/#40) Nova matriz de permissões: ADMIN rebaixado a gestor operacional, proprietário intocável, fim da regra do último ADMIN (API + web) + regra 02 e `AGENTS.md`.
+3. ✅ **0.3a.3** (PR #41) Transferência de propriedade pelo próprio proprietário (API + tela). Ajustes depois: SAASN-213 (#44) e SAASN-214 (#47).
 4. ✅ **0.3b** (PR #43) Renome `AssinaturaTermo` → `AceiteTermo` (model, tabela, enum, relações, services, regras).
-5. **0.3c** "Criar nova clínica" para quem já tem conta (tela de seleção de clínica).
+5. **0.3c** "Criar nova clínica" para quem já tem conta (tela de seleção de clínica). **Pendente**: SAASN-204 (Kevin).
 
 ### Fase 1 — Fundação do Motor de *Entitlements* (`SAASN-85` expandido)
 **Pré-requisitos**: 0.3a.1 e 0.3b mergeados (a migration da F1.1 parte do schema com `PROPRIETARIO` e sem a palavra "assinatura" nos termos).
-1. **F1.1** Schema (`Plano`, `Adicional`, `AssinaturaClinica`, `AssinaturaAdicional`, `CortesiaClinica`, `Fatura`, `FaturaItem`, `ClinicaUsuario.motivoInativacao`/`inativadoEm`) + catálogo inicial (Gratuito, Plus, Pro e add-ons desativados) inserido **pela migration** + chaves de cota/feature em `@nutricao/shared`.
-2. **F1.2** *Backfill* da assinatura `GRATUITO` (só para o dev e o seed) + onboarding e "criar nova clínica" gravando a assinatura na mesma transação.
-3. **F1.3** Motor puro `calcularEntitlements` (plano + add-ons + cortesias) + `obterEntitlements` com cache Redis e invalidação.
-4. **F1.4** `featureGuard`, `assertQuota` e contadores de uso únicos.
-5. **F1.5** `GET /api/assinaturas/meus-limites` (limite + uso, todos os perfis, sem dado financeiro) + hook `useEntitlements()`.
-6. **F1.6** Skill `aplicar-entitlements` (espelhada em `.agents` e `.claude`).
+1. ✅ **F1.1** (PR #43) Schema (`Plano`, `Adicional`, `AssinaturaClinica`, `AssinaturaAdicional`, `CortesiaClinica`, `Fatura`, `FaturaItem`, `ClinicaUsuario.motivoInativacao`/`inativadoEm`) + catálogo inicial (Gratuito, Plus, Pro e add-ons desativados) inserido **pela migration** + chaves de cota/feature em `@nutricao/shared`.
+2. ✅ **F1.2** (PR #45) *Backfill* da assinatura `GRATUITO` (só para o dev e o seed) + onboarding e "criar nova clínica" gravando a assinatura na mesma transação.
+3. ✅ **F1.3** (PR #48) Motor puro `calcularEntitlements` (plano + add-ons + cortesias) + `obterEntitlements` com cache Redis e invalidação.
+4. ✅ **F1.4** (PR #49, levado à develop pelo #52) `featureGuard`, `assertQuota` e contadores de uso únicos.
+5. ✅ **F1.5** (PR #51, levado à develop pelo #52) `GET /api/assinaturas/meus-limites` (limite + uso, todos os perfis, sem dado financeiro) + hook `useEntitlements()`.
+6. ✅ **F1.6** (PR #55) Skill `aplicar-entitlements` (espelhada em `.agents` e `.claude`).
+
+> Depois da Fase 1, o SAASN-219 (PR #53) trocou a trava inline pelo wrapper `comTravaDaClinica` (tipo `TransacaoTravada`, `FOR NO KEY UPDATE`): toda checagem de cota roda dentro dele.
 
 > A máquina de estados da cobrança (`EM_TOLERANCIA`, downgrade suave por cancelamento/inadimplência e reativação) fica na Fase 4 (F4.3). Na Fase 1 o motor só **lê** o status.
 
 ### Fase 2 — Travas nos Módulos e Vitrine (`SAASN-87`)
-1. **F2.1** Cota de assentos em `usuarios` (criação, reativação e troca de categoria de perfil).
-2. **F2.2** Cotas de criação em `planos-alimentares` (templates), `questionarios` (nova versão não consome cota) e `alimentos`.
-3. **F2.3** Relatórios limitados a 30 dias sem `relatorios_completos` + `featureGuard('relatorios_completos')` na impressão/exportação.
-4. **F2.4** Modal global de upgrade ao receber `402`.
+1. ✅ **F2.1** (SAASN-220, PR #54) Cota de assentos em `usuarios` (criação, reativação e troca de categoria de perfil).
+2. ✅ **F2.2** Cotas de criação em `planos-alimentares` (templates) e `alimentos` (SAASN-221, PR #56) e em `questionarios` (SAASN-222, PR #59; nova versão não consome cota, mas o clone de questionário excluído consome).
+3. **F2.3** (SAASN-223, Kevin) Relatórios limitados a 30 dias sem `relatorios_completos`, cortando o `dataInicio` na API com `periodoLimitado: true`. Decisão de 2026-12-17: **sem `featureGuard`** nesta fase, porque a impressão é `window.print()` no navegador e não há rota de exportação; o botão Imprimir é travado no web pela F2.4.
+4. **F2.4** (SAASN-224, Kevin) Modal global de upgrade ao receber `402` e travas de criação e impressão no web. **A `develop` só vai para a `main` depois da F2.4**: até lá, telas como as de alimentos recebem o `402` sem aviso.
 5. **F2.5** API de catálogo (todos os perfis) e de "Minha Assinatura" (só `PROPRIETARIO`).
 6. **F2.6** Aba **Meu Plano & Assinatura** (só `PROPRIETARIO`): plano atual, uso das cotas, construtor de add-ons, *Teto Inteligente*; "Contratar" abre o WhatsApp comercial até a Fase 4.
 
