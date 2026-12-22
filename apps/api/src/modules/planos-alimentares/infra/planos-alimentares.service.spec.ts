@@ -367,6 +367,8 @@ describe("planos-alimentares.service", () => {
 
     beforeEach(() => {
       mockReset(txMock);
+      // O SAASN-225 (#69) faz a trava da clínica recusar quando o SELECT não devolve linha.
+      txMock.$queryRaw.mockResolvedValue([{ id: "clinica-travada" }] as never);
       prismaMock.alimento.findMany.mockResolvedValue([
         { id: "alimento-1", ativo: true },
         { id: OCULTO, ativo: false },
