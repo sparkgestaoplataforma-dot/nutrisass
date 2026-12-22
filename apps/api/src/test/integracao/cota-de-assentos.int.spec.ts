@@ -34,10 +34,21 @@ async function sessoesEsperandoTrava(): Promise<number> {
   return Number(total);
 }
 
+/**
+ * Prazo abaixo dos 5 s da transação interativa do Prisma: a sessão que segura a trava não
+ * expira antes, e a falha aponta a causa provável em vez de um P2028 confuso.
+ */
+const PRAZO_FILA_MS = 4_000;
+
 async function aguardarSessoesNaFila(quantidade: number): Promise<void> {
-  const limite = Date.now() + 10_000;
+  const limite = Date.now() + PRAZO_FILA_MS;
   while ((await sessoesEsperandoTrava()) < quantidade) {
-    if (Date.now() > limite) throw new Error(`Esperava ${quantidade} sessões na fila da trava.`);
+    if (Date.now() > limite) {
+      throw new Error(
+        `Em ${PRAZO_FILA_MS} ms, menos de ${quantidade} criações ficaram esperando a trava da clínica: ` +
+          "o criarUsuario não está passando pelo comTravaDaClinica (ou a trava não bloqueia).",
+      );
+    }
     await new Promise((r) => setTimeout(r, 25));
   }
 }

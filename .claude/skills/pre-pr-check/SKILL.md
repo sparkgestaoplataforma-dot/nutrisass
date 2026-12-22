@@ -60,7 +60,7 @@ npm test
 *(Todas as suítes do Vitest na API e no Web devem passar sem erros)*.
 
 ### 3.1 Suíte de Integração (Postgres real) — quando o diff pedir
-Rode também `npm run test:integration` (regra 03, §4) se o diff tocar em `comTravaDaClinica`/`travarClinica` (`vinculos.service.ts`), `assert-quota.ts`, `contadores-uso.ts`, `entitlements.service.ts`, migrations em `apps/api/prisma/migrations/`, ou em `apps/api/src/test/integracao/`. Precisa de um Postgres descartável com banco `*_test` e as migrations aplicadas (comandos na regra 03, §4); o `global-setup` recusa outro banco. A CI roda essa suíte em todo PR (job `integration-tests`), então pular localmente não esconde falha, só a adia.
+Rode também `npm run test:integration` (regra 03, §4) se o diff tocar em `comTravaDaClinica`/`travarClinica` (`vinculos.service.ts`), `assert-quota.ts`, `contadores-uso.ts`, `entitlements.service.ts`, em qualquer service que chame `comTravaDaClinica` ou `assertQuota` (hoje: usuários, clínica, assinaturas, planos alimentares, alimentos e questionários; `grep -rln "comTravaDaClinica\|assertQuota" apps/api/src/modules`), migrations em `apps/api/prisma/migrations/`, ou em `apps/api/src/test/integracao/`. Precisa de um Postgres descartável com banco `*_test` e as migrations aplicadas (comandos na regra 03, §4); o `global-setup` recusa outro banco. A CI roda essa suíte em todo PR (job `integration-tests`), então pular localmente não esconde falha, só a adia.
 
 ## 4. Build de Produção
 Execute na raiz do monorepo:
