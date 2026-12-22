@@ -124,9 +124,8 @@ export const MATRIZ_ROTAS: Record<ChaveRota, DeclaracaoRota> = {
   "GET /api/exames/base": TODOS,
   "POST /api/exames/base": CLINICOS,
   "PUT /api/exames/base/:id": CLINICOS,
-  // Mais restrita que a linha "Catálogos clínicos" da regra 02, §3 (que libera o
-  // NUTRICIONISTA): o código usa roleGuard('ADMIN'). A matriz registra o comportamento
-  // atual; a decisão sobre a divergência fica na SAASN-216.
+  // Exceção à linha "Catálogos clínicos" da regra 02, §3 (SAASN-216): o NUTRICIONISTA
+  // cria e edita exame base, mas excluir é só da gestão (roleGuard('ADMIN')).
   "DELETE /api/exames/base/:id": GESTAO,
   "GET /api/exames/paciente/:pacienteId": CLINICOS,
   "POST /api/exames/paciente/:pacienteId": CLINICOS,
