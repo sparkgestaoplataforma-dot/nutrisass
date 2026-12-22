@@ -78,4 +78,27 @@ describe("createQuestionarioRegrasInterpretacaoSchema", () => {
       }),
     );
   });
+
+  // Trazido da revisão adversarial do PR #67: inteiro acima do `int4` passava no `.int()` e o
+  // Postgres recusava com P2020 no filtro de sobreposição (500 genérico).
+  it.each([
+    ["pontuacaoMin", { pontuacaoMin: 2_147_483_648, pontuacaoMax: 2_147_483_648, classificacao: "Grave" }],
+    ["pontuacaoMax", { pontuacaoMin: 0, pontuacaoMax: 2_147_483_648, classificacao: "Grave" }],
+    ["pontuacaoMax", { pontuacaoMin: 0, pontuacaoMax: 1e20, classificacao: "Grave" }],
+  ])("deve recusar %s que não cabe na coluna Int", (campo, payload) => {
+    const resultado = createQuestionarioRegrasInterpretacaoSchema.safeParse(payload);
+
+    expect(resultado.success).toBe(false);
+    expect(resultado.error?.issues.map((issue) => issue.path[0])).toContain(campo);
+  });
+
+  it("deve aceitar o maior inteiro da coluna Int", () => {
+    const resultado = createQuestionarioRegrasInterpretacaoSchema.safeParse({
+      pontuacaoMin: 0,
+      pontuacaoMax: 2_147_483_647,
+      classificacao: "Grave",
+    });
+
+    expect(resultado.success).toBe(true);
+  });
 });

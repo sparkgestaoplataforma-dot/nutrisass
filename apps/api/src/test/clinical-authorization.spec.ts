@@ -2185,12 +2185,14 @@ describe("transferência de propriedade pelo proprietário (SAASN-202)", () => {
  * `validate` da rota com 422 e mensagem por campo, sem chegar ao service (que pode clonar o
  * questionário) nem ao Prisma.
  */
-describe("POST /questionarios/:id/regras com pontuação decimal", () => {
+describe("POST /questionarios/:id/regras com pontuação decimal ou fora da coluna Int", () => {
   const URL = "/api/questionarios/questionario-1/regras";
 
   it.each([
     ["pontuacaoMin", { pontuacaoMin: 10.5, pontuacaoMax: 20, classificacao: "Moderada" }],
     ["pontuacaoMax", { pontuacaoMin: 10, pontuacaoMax: 20.5, classificacao: "Moderada" }],
+    // Acima do int4 (revisão do PR #67): passava no `.int()` e virava P2020 → 500.
+    ["pontuacaoMax", { pontuacaoMin: 0, pontuacaoMax: 2_147_483_648, classificacao: "Grave" }],
   ])("deve responder 422 em %s sem chamar o service", async (campo, payload) => {
     const res = await call("POST", URL, tokenFor("NUTRICIONISTA", "CLINICA"), payload);
 
