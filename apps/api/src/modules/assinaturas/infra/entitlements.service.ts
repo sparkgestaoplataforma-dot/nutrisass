@@ -111,24 +111,24 @@ const selectPlano = { codigo: true, cotasJson: true, recursosJson: true } as con
 type ClienteBanco = Prisma.TransactionClient;
 
 async function calcularDoBanco(db: ClienteBanco, clinicaId: string, agora: Date) {
-  const [assinatura, planoGratuito, cortesias] = await Promise.all([
-    db.assinaturaClinica.findUnique({
-      where: { clinicaId },
-      select: {
-        status: true,
-        toleranciaAte: true,
-        plano: { select: selectPlano },
-        // Todos os adicionais contratados valem, inclusive os que saem no fim do ciclo.
-        adicionais: { select: { quantidade: true, adicional: { select: { multiplicavel: true, efeitoJson: true } } } },
-      },
-    }),
-    db.plano.findUnique({ where: { codigo: CODIGO_PLANO_GRATUITO }, select: selectPlano }),
-    db.cortesiaClinica.findMany({
-      where: { clinicaId, OR: [{ validoAte: null }, { validoAte: { gt: agora } }] },
-      select: { id: true, cotasJson: true, recursosJson: true, validoAte: true, criadoEm: true },
-      orderBy: [{ criadoEm: "asc" }, { id: "asc" }],
-    }),
-  ]);
+  // Uma leitura por vez, nunca Promise.all: dentro da trava da clínica `db` é o `tx`, que usa uma
+  // única conexão, e o pg recusa query concorrente no mesmo client a partir da 9.0 (SAASN-231).
+  const assinatura = await db.assinaturaClinica.findUnique({
+    where: { clinicaId },
+    select: {
+      status: true,
+      toleranciaAte: true,
+      plano: { select: selectPlano },
+      // Todos os adicionais contratados valem, inclusive os que saem no fim do ciclo.
+      adicionais: { select: { quantidade: true, adicional: { select: { multiplicavel: true, efeitoJson: true } } } },
+    },
+  });
+  const planoGratuito = await db.plano.findUnique({ where: { codigo: CODIGO_PLANO_GRATUITO }, select: selectPlano });
+  const cortesias = await db.cortesiaClinica.findMany({
+    where: { clinicaId, OR: [{ validoAte: null }, { validoAte: { gt: agora } }] },
+    select: { id: true, cotasJson: true, recursosJson: true, validoAte: true, criadoEm: true },
+    orderBy: [{ criadoEm: "asc" }, { id: "asc" }],
+  });
 
   if (!assinatura) {
     console.warn(`[Limites] Clínica ${clinicaId} sem assinatura; respondendo como Gratuito.`);

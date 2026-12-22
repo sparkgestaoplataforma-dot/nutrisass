@@ -292,6 +292,30 @@ describe("entitlements.service (SAASN-207)", () => {
       expect(redisGet).not.toHaveBeenCalled();
       expect(redisSetComValidade).not.toHaveBeenCalled();
     });
+
+    it("deve fazer uma leitura por vez na transação, que usa uma única conexão (SAASN-231)", async () => {
+      const tx = mockDeep<PrismaClient>();
+      let emAndamento = 0;
+      let maximoSimultaneo = 0;
+      /** Leitura que só termina num tick seguinte, como uma query de verdade na conexão. */
+      const leitura = <T>(valor: T) => async () => {
+        emAndamento += 1;
+        maximoSimultaneo = Math.max(maximoSimultaneo, emAndamento);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        emAndamento -= 1;
+        return valor;
+      };
+      tx.assinaturaClinica.findUnique.mockImplementation(leitura(assinaturaDb()) as never);
+      tx.plano.findUnique.mockImplementation(leitura(PLANO_GRATUITO_DB) as never);
+      tx.cortesiaClinica.findMany.mockImplementation(leitura([]) as never);
+
+      await expect(lerEntitlementsNaTransacao(tx as never, CLINICA)).resolves.toEqual(LIMITES_PLUS);
+
+      expect(tx.assinaturaClinica.findUnique).toHaveBeenCalledTimes(1);
+      expect(tx.plano.findUnique).toHaveBeenCalledTimes(1);
+      expect(tx.cortesiaClinica.findMany).toHaveBeenCalledTimes(1);
+      expect(maximoSimultaneo).toBe(1);
+    });
   });
 
   describe("invalidarEntitlements", () => {
