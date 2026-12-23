@@ -102,7 +102,48 @@ export type TransacaoTravada = Prisma.TransactionClient & { readonly [marcaTrava
  * as leituras depois da trava veriam o snapshot de antes da transação concorrente.
  */
 async function travarClinica(tx: Prisma.TransactionClient, clinicaId: string): Promise<void> {
-  await tx.$queryRaw`SELECT "id" FROM "clinicas" WHERE "id" = ${clinicaId} FOR NO KEY UPDATE`;
+  const linhas = await tx.$queryRaw<{ id: string }[]>`SELECT "id" FROM "clinicas" WHERE "id" = ${clinicaId} FOR NO KEY UPDATE`;
+  // Sem linha não há trava nenhuma: o callback rodaria sem serializar nada (SAASN-225).
+  if (linhas.length === 0) {
+    throw new AppError("Clínica não encontrada", 404);
+  }
+}
+
+/**
+ * Prazo da transação travada (SAASN-225). A espera pela trava conta no `timeout`: com duas
+ * gravações demoradas na mesma clínica, a segunda espera a primeira inteira. O padrão do
+ * Prisma (5 s) estourava cedo demais; o P2028 de quem ainda assim passar do prazo vira 503
+ * "tente novamente" no `errorHandler` (`prisma-errors.ts`).
+ */
+export const PRAZO_TRANSACAO_TRAVADA = { maxWait: 5_000, timeout: 15_000 } as const;
+
+/**
+ * Clínica que cada transação travou (SAASN-225). A marca de `TransacaoTravada` é só de tipo;
+ * este registro permite conferir em runtime que quem conta (ex.: `assertQuota`) usa a mesma
+ * clínica que foi travada. `WeakMap`: a entrada some junto com o `tx`.
+ */
+const clinicaTravadaPorTransacao = new WeakMap<object, string>();
+
+/**
+ * Marca o `tx` como travado na clínica. Uso restrito: só o `comTravaDaClinica`, que já travou
+ * a linha, e o helper de specs `comoTransacaoTravada`. Chamar em outro lugar fura a trava.
+ */
+export function registrarClinicaTravada(tx: Prisma.TransactionClient, clinicaId: string): TransacaoTravada {
+  clinicaTravadaPorTransacao.set(tx, clinicaId);
+  return tx as TransacaoTravada;
+}
+
+/**
+ * Garante que `clinicaId` é a clínica travada por este `tx` (SAASN-225): travar a clínica A
+ * e contar a B não serializa nada. Erro interno (500): é bug de quem chamou, nunca do usuário.
+ */
+export function garantirClinicaTravada(tx: TransacaoTravada, clinicaId: string): void {
+  const travada = clinicaTravadaPorTransacao.get(tx);
+  if (travada !== clinicaId) {
+    throw new Error(
+      `Trava da clínica: a operação é na clínica ${clinicaId}, mas a transação travou ${travada ?? "nenhuma clínica"}.`,
+    );
+  }
 }
 
 /**
@@ -118,8 +159,8 @@ export function comTravaDaClinica<T>(
 ): Promise<T> {
   return prisma.$transaction(async (tx) => {
     await travarClinica(tx, clinicaId);
-    return fn(tx as TransacaoTravada);
-  });
+    return fn(registrarClinicaTravada(tx, clinicaId));
+  }, PRAZO_TRANSACAO_TRAVADA);
 }
 
 /**

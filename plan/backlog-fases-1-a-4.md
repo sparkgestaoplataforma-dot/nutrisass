@@ -79,7 +79,7 @@ Correções e débitos técnicos que nasceram das revisões:
 | SAASN-217 | `roleGuard` antes do `validate` em `/usuarios` | ✅ PR #58 |
 | SAASN-218 | Limiter próprio por rota pública | ✅ PR #57 |
 | SAASN-219 | `comTravaDaClinica` + `FOR NO KEY UPDATE` | ✅ PR #53 |
-| SAASN-225 | Endurecer a trava (clínica inexistente, `clinicaId` da contagem, limites fora da trava, P2028 → 500) | Backlog |
+| SAASN-225 | Endurecer a trava (clínica inexistente → 404, `clinicaId` da contagem conferido, limites só pela `TransacaoTravada`, P2028 → 503) | PR #69 (empilhado no #65) |
 | SAASN-226 | Postgres na CI + suíte de integração de concorrência | Backlog |
 | SAASN-227 | Não referenciar alimento excluído em plano ou modelo | Backlog |
 | SAASN-228 | Validar a regra de interpretação antes de clonar | PR #61 aberto |

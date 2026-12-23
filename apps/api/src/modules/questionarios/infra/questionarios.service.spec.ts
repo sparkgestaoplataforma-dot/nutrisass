@@ -44,6 +44,7 @@ describe("Questionarios Service", () => {
     vi.clearAllMocks();
     mockReset(prismaMockStr);
     mockReset(txMock);
+    txMock.$queryRaw.mockResolvedValue([{ id: "clinica-travada" }] as never); // a trava acha a clínica (SAASN-225)
     vi.mocked(assertQuota).mockReset();
     prismaMockStr.$transaction.mockImplementation(async (cb: any) => cb(txMock));
   });

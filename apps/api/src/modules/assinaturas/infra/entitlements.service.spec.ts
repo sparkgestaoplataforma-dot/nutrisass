@@ -2,7 +2,9 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { CHAVES_COTA, COTAS_GRATUITAS, type LimitesClinica } from "@nutricao/shared";
 import { mockDeep } from "vitest-mock-extended";
 import type { PrismaClient } from "../../../../prisma/generated/client";
+import type { Prisma } from "@/shared/providers/prisma";
 import { prismaMock } from "@/shared/providers/__mocks__/prisma";
+import { comoTransacaoTravada } from "@/test/transacao-travada";
 import { redisDel, redisGet, redisSetComValidade } from "@/shared/providers/redis";
 import { invalidarEntitlements, lerEntitlementsNaTransacao, obterEntitlements } from "./entitlements.service";
 
@@ -288,7 +290,7 @@ describe("entitlements.service (SAASN-207)", () => {
       tx.cortesiaClinica.findMany.mockResolvedValue([] as never);
       vi.mocked(redisGet).mockResolvedValue(JSON.stringify({ ...LIMITES_PLUS, planoCodigo: "PRO" }));
 
-      await expect(lerEntitlementsNaTransacao(tx as never, CLINICA)).resolves.toEqual(LIMITES_PLUS);
+      await expect(lerEntitlementsNaTransacao(comoTransacaoTravada(tx, CLINICA), CLINICA)).resolves.toEqual(LIMITES_PLUS);
 
       expect(tx.assinaturaClinica.findUnique).toHaveBeenCalledWith(
         expect.objectContaining({ where: { clinicaId: CLINICA } }),
@@ -318,7 +320,7 @@ describe("entitlements.service (SAASN-207)", () => {
       tx.plano.findUnique.mockImplementation(leitura(PLANO_GRATUITO_DB) as never);
       tx.cortesiaClinica.findMany.mockImplementation(leitura([]) as never);
 
-      await expect(lerEntitlementsNaTransacao(tx as never, CLINICA)).resolves.toEqual(LIMITES_PLUS);
+      await expect(lerEntitlementsNaTransacao(comoTransacaoTravada(tx, CLINICA), CLINICA)).resolves.toEqual(LIMITES_PLUS);
 
       expect(tx.assinaturaClinica.findUnique).toHaveBeenCalledTimes(1);
       expect(tx.assinaturaAdicional.findMany).toHaveBeenCalledWith(
@@ -327,6 +329,26 @@ describe("entitlements.service (SAASN-207)", () => {
       expect(tx.plano.findUnique).toHaveBeenCalledTimes(1);
       expect(tx.cortesiaClinica.findMany).toHaveBeenCalledTimes(1);
       expect(maximoSimultaneo).toBe(1);
+    });
+  });
+
+  describe("lerEntitlementsNaTransacao: clínica da trava (SAASN-225)", () => {
+    it("deve recusar ler os limites de outra clínica num tx que travou outra, sem consultar o banco", async () => {
+      const tx = mockDeep<PrismaClient>();
+
+      await expect(lerEntitlementsNaTransacao(comoTransacaoTravada(tx, "clinica-a"), "clinica-b")).rejects.toThrow(
+        /operação é na clínica clinica-b, mas a transação travou clinica-a/,
+      );
+      expect(tx.assinaturaClinica.findUnique).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("lerEntitlementsNaTransacao: tipo (SAASN-225)", () => {
+    it("não deve compilar com o tx de um $transaction comum, sem a trava da clínica", () => {
+      const txComum = mockDeep<PrismaClient>() as unknown as Prisma.TransactionClient;
+      // @ts-expect-error -- só a TransacaoTravada do comTravaDaClinica é aceita
+      const chamar = () => lerEntitlementsNaTransacao(txComum, CLINICA);
+      expect(chamar).toBeTypeOf("function");
     });
   });
 
