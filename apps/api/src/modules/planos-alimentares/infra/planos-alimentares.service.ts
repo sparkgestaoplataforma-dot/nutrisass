@@ -18,20 +18,49 @@ type RefeicoesPlano = CreatePlanoAlimentarInput["refeicoes"];
  * Garante que os alimentos referenciados são da tabela global (TACO) ou da própria
  * clínica, e que cada medida caseira pertence ao alimento do item. Impede que um plano
  * referencie alimentos personalizados de outra clínica.
+ *
+ * Devolve as refeições normalizadas (SAASN-227): item que aponta para alimento excluído
+ * (oculto, `ativo = false`) e que não estava em `alimentosJaNoPlano` vira item livre, sem
+ * `alimentoId` e `medidaCaseiraId`, com o nome, a quantidade e os macros do payload. Recusar
+ * com 400 quebraria "Duplicar", "aplicar modelo" e "salvar como modelo", que reenviam os ids
+ * do plano de origem; e o alimento oculto não ocupa mais vaga da cota, então não pode ganhar
+ * uso novo. Na edição, o item que já referenciava o alimento naquele plano mantém o vínculo.
  */
-async function garantirAlimentosDaClinica(refeicoes: RefeicoesPlano, clinicaId: string) {
-  const itens = refeicoes.flatMap((r) => r.opcoes.flatMap((o) => o.alimentos));
-
-  const alimentoIds = [...new Set(itens.flatMap((i) => (i.alimentoId ? [i.alimentoId] : [])))];
+async function garantirAlimentosDaClinica(
+  refeicoes: RefeicoesPlano,
+  clinicaId: string,
+  alimentosJaNoPlano: ReadonlySet<string> = new Set(),
+): Promise<RefeicoesPlano> {
+  const alimentoIds = [
+    ...new Set(refeicoes.flatMap((r) => r.opcoes.flatMap((o) => o.alimentos.flatMap((i) => (i.alimentoId ? [i.alimentoId] : []))))),
+  ];
+  let normalizadas = refeicoes;
   if (alimentoIds.length > 0) {
-    const permitidos = await prisma.alimento.count({
+    const encontrados = await prisma.alimento.findMany({
       where: { id: { in: alimentoIds }, OR: [{ clinicaId: null }, { clinicaId }] },
+      select: { id: true, ativo: true },
     });
-    if (permitidos !== alimentoIds.length) {
+    const idsEncontrados = new Set(encontrados.map((a) => a.id));
+    if (!alimentoIds.every((alimentoId) => idsEncontrados.has(alimentoId))) {
       throw new AppError("Alimento não encontrado", 400);
+    }
+    const viramLivres = new Set(encontrados.filter((a) => !a.ativo && !alimentosJaNoPlano.has(a.id)).map((a) => a.id));
+    if (viramLivres.size > 0) {
+      normalizadas = refeicoes.map((refeicao) => ({
+        ...refeicao,
+        opcoes: refeicao.opcoes.map((opcao) => ({
+          ...opcao,
+          alimentos: opcao.alimentos.map((item) =>
+            item.alimentoId && viramLivres.has(item.alimentoId)
+              ? { ...item, alimentoId: null, medidaCaseiraId: null }
+              : item,
+          ),
+        })),
+      }));
     }
   }
 
+  const itens = normalizadas.flatMap((r) => r.opcoes.flatMap((o) => o.alimentos));
   const medidaIds = [...new Set(itens.flatMap((i) => (i.medidaCaseiraId ? [i.medidaCaseiraId] : [])))];
   if (medidaIds.length > 0) {
     const medidas = await prisma.medidaCaseira.findMany({
@@ -46,6 +75,17 @@ async function garantirAlimentosDaClinica(refeicoes: RefeicoesPlano, clinicaId: 
       throw new AppError("Medida caseira não pertence ao alimento informado", 400);
     }
   }
+
+  return normalizadas;
+}
+
+/** Alimentos que o plano já referencia: na edição, esses itens mantêm o vínculo mesmo ocultos. */
+async function alimentosReferenciadosPeloPlano(planoAlimentarId: string): Promise<Set<string>> {
+  const itens = await prisma.planoAlimento.findMany({
+    where: { opcaoRefeicao: { planoRefeicao: { planoAlimentarId } }, alimentoId: { not: null } },
+    select: { alimentoId: true },
+  });
+  return new Set(itens.flatMap((i) => (i.alimentoId ? [i.alimentoId] : [])));
 }
 
 /** Planos de paciente só são alterados enquanto o vínculo do paciente estiver ATIVO. */
@@ -85,7 +125,7 @@ export async function criarPlanoAlimentar(
     await garantirPacienteVinculado(pacienteId, clinicaId);
   }
 
-  await garantirAlimentosDaClinica(refeicoes, clinicaId);
+  const refeicoesNormalizadas = await garantirAlimentosDaClinica(refeicoes, clinicaId);
 
   const args = {
     data: {
@@ -102,7 +142,7 @@ export async function criarPlanoAlimentar(
       recomendacaoAguaMl,
       observacoes,
       refeicoes: {
-        create: refeicoes.map((refeicao) => ({
+        create: refeicoesNormalizadas.map((refeicao) => ({
           nome: refeicao.nome,
           horario: refeicao.horario,
           ordem: refeicao.ordem,
@@ -276,7 +316,9 @@ export async function editarPlanoAlimentar(
   } = data;
 
   await garantirPlanoEditavel(existente, clinicaId);
-  if (refeicoes) await garantirAlimentosDaClinica(refeicoes, clinicaId);
+  const refeicoesNormalizadas = refeicoes
+    ? await garantirAlimentosDaClinica(refeicoes, clinicaId, await alimentosReferenciadosPeloPlano(id))
+    : undefined;
 
   const updateData: Prisma.PlanoAlimentarUpdateInput = {
     titulo,
@@ -290,14 +332,14 @@ export async function editarPlanoAlimentar(
   };
 
   return await prisma.$transaction(async (tx) => {
-    if (refeicoes) {
+    if (refeicoesNormalizadas) {
       // Exclui as refeicoes existentes (em cascata as opcoes e alimentos)
       await tx.planoRefeicao.deleteMany({
         where: { planoAlimentarId: id },
       });
 
       updateData.refeicoes = {
-        create: refeicoes.map((refeicao) => ({
+        create: refeicoesNormalizadas.map((refeicao) => ({
           nome: refeicao.nome,
           horario: refeicao.horario,
           ordem: refeicao.ordem,
