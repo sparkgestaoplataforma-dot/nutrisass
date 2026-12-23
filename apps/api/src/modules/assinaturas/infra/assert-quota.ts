@@ -1,6 +1,6 @@
 import { CHAVES_COTA, CODIGOS_ERRO, type ChaveCota } from "@nutricao/shared";
 import { AppError } from "@/shared/middlewares/errorHandler";
-import type { TransacaoTravada } from "@/modules/vinculos/infra/vinculos.service";
+import { garantirClinicaTravada, type TransacaoTravada } from "@/modules/vinculos/infra/vinculos.service";
 import { lerEntitlementsNaTransacao } from "@/modules/assinaturas/infra/entitlements.service";
 import { contarUso } from "@/modules/assinaturas/infra/contadores-uso";
 
@@ -25,8 +25,8 @@ const ROTULO_COTA: Record<ChaveCota, string> = {
  * 3. `null` = ilimitado; senão, `uso + incremento > limite` → `402 QUOTA_EXCEEDED`.
  *
  * Itens que já existem acima da cota (depois de um downgrade) continuam utilizáveis: a
- * trava só barra o que é novo. `clinicaId` vem sempre da sessão, nunca do payload, e deve
- * ser o mesmo passado ao `comTravaDaClinica`.
+ * trava só barra o que é novo. `clinicaId` vem sempre da sessão, nunca do payload, e tem de
+ * ser o mesmo passado ao `comTravaDaClinica`: outro id é recusado com erro interno (SAASN-225).
  */
 export async function assertQuota(
   tx: TransacaoTravada,
@@ -37,6 +37,7 @@ export async function assertQuota(
   if (!Number.isInteger(incremento) || incremento < 1) {
     throw new Error(`assertQuota: incremento inválido (${incremento}); use um inteiro >= 1.`);
   }
+  garantirClinicaTravada(tx, clinicaId);
 
   const { cotas } = await lerEntitlementsNaTransacao(tx, clinicaId);
   const limite = cotas[chave];

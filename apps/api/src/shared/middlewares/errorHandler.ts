@@ -39,6 +39,9 @@ export function errorHandler(
 
   const prisma = respostaErroPrisma(err);
   if (prisma) {
+    // 5xx mapeado (P2028) continua no log: o mesmo código cobre tx usado depois do commit,
+    // que é bug e não fila na trava (SAASN-225).
+    if (prisma.status >= 500) console.error('Prisma error:', err);
     return res.status(prisma.status).json({ success: false, message: prisma.message });
   }
 
