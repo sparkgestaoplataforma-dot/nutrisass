@@ -18,11 +18,13 @@ export const CHAVE_MEUS_LIMITES = ['assinaturas', 'meus-limites'] as const;
 
 const VALIDADE_MS = 60_000;
 
-export function opcoesMeusLimites(clinicaId: string | undefined) {
+/** `sempreAtual`: busca de novo a cada abertura da tela, sem esperar a validade do cache. */
+export function opcoesMeusLimites(clinicaId: string | undefined, sempreAtual = false) {
   return {
     queryKey: CHAVE_MEUS_LIMITES,
     queryFn: buscarMeusLimites,
     staleTime: VALIDADE_MS,
+    refetchOnMount: sempreAtual ? ('always' as const) : true,
     // Sem clínica selecionada a API responde 403 e o interceptor volta para a seleção.
     enabled: Boolean(clinicaId),
   };
@@ -51,14 +53,16 @@ export function temFeature(dados: MeusLimites | undefined, chave: ChaveRecurso):
   return dados.features[chave] === true;
 }
 
-export function useEntitlements() {
+export function useEntitlements({ sempreAtual = false }: { sempreAtual?: boolean } = {}) {
   const clinicaId = useAuthStore((s) => s.user?.clinicaId);
-  const consulta = useQuery(opcoesMeusLimites(clinicaId));
+  const consulta = useQuery(opcoesMeusLimites(clinicaId, sempreAtual));
   const dados = consulta.data;
 
   return {
     dados,
     carregando: consulta.isLoading,
+    erro: consulta.isError,
+    recarregar: consulta.refetch,
     podeCriar: (chave: ChaveCota) => podeCriar(dados, chave),
     temFeature: (chave: ChaveRecurso) => temFeature(dados, chave),
     limite: (chave: ChaveCota) => limiteDe(dados, chave),

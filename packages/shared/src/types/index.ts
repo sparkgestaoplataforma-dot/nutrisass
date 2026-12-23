@@ -85,7 +85,7 @@ export interface UsoCota {
  */
 export interface MeusLimites {
   /**
-   * Status da assinatura. Para quem não é PROPRIETARIO (fora do modo AUTONOMO),
+   * Status da assinatura. Para quem não é PROPRIETARIO (também no modo AUTONOMO),
    * `EM_TOLERANCIA` e `CANCELAMENTO_AGENDADO` chegam como `ATIVA`.
    */
   status: StatusAssinatura;
@@ -143,7 +143,7 @@ export interface AdicionalDaAssinatura {
 /**
  * Resposta de `GET /api/assinaturas/minha-assinatura` (SAASN-236): a assinatura da clínica
  * da sessão com os preços contratados (*grandfathering*), nunca os do catálogo. Dado
- * financeiro: só o PROPRIETARIO (ou o modo AUTONOMO) lê.
+ * financeiro: só o PROPRIETARIO lê, também no modo AUTONOMO.
  */
 export interface MinhaAssinatura {
   status: StatusAssinatura;

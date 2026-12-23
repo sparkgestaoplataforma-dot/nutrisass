@@ -61,7 +61,7 @@ Ver a seção 6 do plano (A1 a A6).
 | F2.3 | SAASN-223 | Kevin — pendente (depois do 224) |
 | F2.4 | SAASN-224 | Kevin — pendente; pré-requisito para `develop` → `main` |
 | F2.5 | SAASN-236 | Jeffson — PR #70 aberto (2026-12-22) |
-| F2.6 | SAASN-237 | Jeffson — pendente; empilhada na branch da F2.5 |
+| F2.6 | SAASN-237 | Jeffson — em andamento; empilhada na branch da F2.5 |
 | F3.1 | SAASN-238 | Jeffson — pendente |
 | F3.2 | SAASN-239 | Jeffson — pendente |
 
