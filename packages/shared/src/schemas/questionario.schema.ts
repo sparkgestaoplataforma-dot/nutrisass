@@ -78,14 +78,22 @@ export type UpdateModuloPerguntaInput = z.infer<
   typeof updateModuloPerguntaSchema
 >;
 
+/** Maior valor de uma coluna `Int` (int4) do Postgres. */
+const MAIOR_INT_DO_BANCO = 2_147_483_647;
+
 export const createQuestionarioRegrasInterpretacaoSchema = z.object({
   //   questionarioId: z.string().uuid(),
+  // Inteiras e dentro do int4: as colunas de RegraInterpretacao são Int (SAASN-230).
   pontuacaoMin: z
     .number({ message: "A Pontuação Mínima deve ser um número" })
-    .nonnegative({ message: "A Pontuação Mínima deve ser um número positivo" }),
+    .int({ message: "A Pontuação Mínima deve ser um número inteiro" })
+    .nonnegative({ message: "A Pontuação Mínima deve ser um número positivo" })
+    .max(MAIOR_INT_DO_BANCO, { message: "A Pontuação Mínima deve ser no máximo 2.147.483.647" }),
   pontuacaoMax: z
     .number({ message: "A Pontuação Máxima deve ser um número" })
-    .nonnegative({ message: "A Pontuação Máxima deve ser um número positivo" }),
+    .int({ message: "A Pontuação Máxima deve ser um número inteiro" })
+    .nonnegative({ message: "A Pontuação Máxima deve ser um número positivo" })
+    .max(MAIOR_INT_DO_BANCO, { message: "A Pontuação Máxima deve ser no máximo 2.147.483.647" }),
   classificacao: z
     .string()
     .min(3, "Classificação deve conter pelo menos 3 caracteres"),
