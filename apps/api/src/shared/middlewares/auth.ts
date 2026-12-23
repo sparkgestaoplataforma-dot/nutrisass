@@ -136,3 +136,20 @@ export function roleGuard(...roles: Perfil[]) {
     next();
   };
 }
+
+/**
+ * Só o PROPRIETARIO, em qualquer modo da clínica (SAASN-236). Para dado financeiro
+ * (preço contratado, faturas): ao contrário do `roleGuard('PROPRIETARIO')`, não libera os
+ * demais perfis no modo AUTONOMO. Usar sempre após `authMiddleware`.
+ */
+export function proprietarioGuard(req: Request, _res: Response, next: NextFunction) {
+  if (!req.user) {
+    throw new AppError('Não autenticado', 401);
+  }
+
+  if (req.user.perfil !== 'PROPRIETARIO') {
+    throw new AppError('Sem permissão para acessar este recurso', 403);
+  }
+
+  next();
+}
