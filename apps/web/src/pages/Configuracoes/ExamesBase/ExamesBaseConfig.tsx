@@ -21,7 +21,7 @@ import type { CreateExameBaseInput } from '@nutricao/shared';
 import styles from '../ConfigPage.module.scss';
 import { Skeleton } from '@/components/Loading/Skeleton';
 import { useAuthStore } from '@/stores/authStore';
-import { podeExcluirExameBase } from './permissoesExamesBase';
+import { podeAlterarExame, podeEscreverExameBase, podeExcluirExameBase } from './permissoesExamesBase';
 
 interface ExameBaseItem {
   id: string;
@@ -84,7 +84,12 @@ export function ExamesBaseConfig() {
     },
   });
 
-  const podeExcluir = podeExcluirExameBase(useAuthStore((st) => st.user?.perfil));
+  const perfil = useAuthStore((st) => st.user?.perfil);
+  // A tela só oferece o que a API aceita (SAASN-216 e SAASN-229): a SECRETARIA só consulta,
+  // e exame do catálogo (isBase) não é editado nem excluído por ninguém.
+  const podeExcluir = podeExcluirExameBase(perfil);
+  const podeEscrever = podeEscreverExameBase(perfil);
+  const exibirAcoes = podeEscrever || podeExcluir;
 
   const excluirMutation = useMutation({
     mutationFn: (id: string) => excluirExameBase(id),
@@ -128,9 +133,11 @@ export function ExamesBaseConfig() {
               onChange={(e) => setBusca(e.target.value)}
             />
           </div>
-          <button className={styles.addBtn} onClick={() => { fecharForm(); setFormAberto(true); }}>
-            <HugeiconsIcon icon={PlusSignIcon} size={16} strokeWidth={2} /> Novo Exame
-          </button>
+          {podeEscrever && (
+            <button className={styles.addBtn} onClick={() => { fecharForm(); setFormAberto(true); }}>
+              <HugeiconsIcon icon={PlusSignIcon} size={16} strokeWidth={2} /> Novo Exame
+            </button>
+          )}
         </div>
       </div>
 
@@ -173,7 +180,7 @@ export function ExamesBaseConfig() {
         {isSearching ? (
           <table className={styles.table}>
             <thead>
-              <tr><th>Código</th><th>Nome</th><th>Min</th><th>Máx</th><th>Unidade</th><th>Ações</th></tr>
+              <tr><th>Código</th><th>Nome</th><th>Min</th><th>Máx</th><th>Unidade</th>{exibirAcoes && <th>Ações</th>}</tr>
             </thead>
             <tbody>
               {Array.from({ length: 5 }).map((_, i) => (
@@ -193,12 +200,14 @@ export function ExamesBaseConfig() {
                   <td data-label="Unidade">
                     <Skeleton width={45} height={16} borderRadius={4} />
                   </td>
-                  <td data-label="Ações">
-                    <div className={styles.actions}>
-                      <Skeleton width={28} height={28} borderRadius={6} />
-                      <Skeleton width={28} height={28} borderRadius={6} />
-                    </div>
-                  </td>
+                  {exibirAcoes && (
+                    <td data-label="Ações">
+                      <div className={styles.actions}>
+                        <Skeleton width={28} height={28} borderRadius={6} />
+                        <Skeleton width={28} height={28} borderRadius={6} />
+                      </div>
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>
@@ -211,7 +220,7 @@ export function ExamesBaseConfig() {
           <>
             <table className={styles.table}>
               <thead>
-                <tr><th>Código</th><th>Nome</th><th>Min</th><th>Máx</th><th>Unidade</th><th>Ações</th></tr>
+                <tr><th>Código</th><th>Nome</th><th>Min</th><th>Máx</th><th>Unidade</th>{exibirAcoes && <th>Ações</th>}</tr>
               </thead>
               <tbody>
                 {exames.map((ex) => (
@@ -221,22 +230,26 @@ export function ExamesBaseConfig() {
                     <td data-label="Min">{ex.valorMinimo ?? '-'}</td>
                     <td data-label="Máx">{ex.valorMaximo ?? '-'}</td>
                     <td data-label="Unidade">{ex.unidade || '-'}</td>
-                    <td data-label="Ações">
-                      <div className={styles.actions}>
-                        <button className={styles.actionBtn} onClick={() => editar(ex)} title="Editar">
-                          <HugeiconsIcon icon={PencilEdit01Icon} size={16} strokeWidth={2} />
-                        </button>
-                        {podeExcluir && (
-                          <button
-                            className={`${styles.actionBtn} ${styles.danger}`}
-                            onClick={() => { if (confirm('Excluir exame?')) excluirMutation.mutate(ex.id); }}
-                            title="Excluir"
-                          >
-                            <HugeiconsIcon icon={Delete02Icon} size={16} strokeWidth={2} />
-                          </button>
-                        )}
-                      </div>
-                    </td>
+                    {exibirAcoes && (
+                      <td data-label="Ações">
+                        <div className={styles.actions}>
+                          {podeAlterarExame(ex, perfil) && (
+                            <button className={styles.actionBtn} onClick={() => editar(ex)} title="Editar">
+                              <HugeiconsIcon icon={PencilEdit01Icon} size={16} strokeWidth={2} />
+                            </button>
+                          )}
+                          {!ex.isBase && podeExcluir && (
+                            <button
+                              className={`${styles.actionBtn} ${styles.danger}`}
+                              onClick={() => { if (confirm('Excluir exame?')) excluirMutation.mutate(ex.id); }}
+                              title="Excluir"
+                            >
+                              <HugeiconsIcon icon={Delete02Icon} size={16} strokeWidth={2} />
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>

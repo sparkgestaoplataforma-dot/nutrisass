@@ -20,7 +20,7 @@ import type { CreateExameBaseInput } from '@nutricao/shared';
 import styles from './ExamesPage.module.scss';
 import { Skeleton } from '@/components/Loading/Skeleton';
 import { useAuthStore } from '@/stores/authStore';
-import { podeExcluirExameBase } from '@/pages/Configuracoes/ExamesBase/permissoesExamesBase';
+import { podeEscreverExameBase, podeExcluirExameBase } from '@/pages/Configuracoes/ExamesBase/permissoesExamesBase';
 
 function normalizeText(str: string): string {
   return (str || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
@@ -76,7 +76,11 @@ export function ExamesPage() {
     },
   });
 
-  const podeExcluir = podeExcluirExameBase(useAuthStore((st) => st.user?.perfil));
+  const perfil = useAuthStore((st) => st.user?.perfil);
+  // A aba "Meus exames" só oferece o que a API aceita (SAASN-216 e SAASN-229): a SECRETARIA
+  // só consulta; criar e editar são do PROPRIETARIO, ADMIN e NUTRICIONISTA; excluir, da gestão.
+  const podeExcluir = podeExcluirExameBase(perfil);
+  const podeEscrever = podeEscreverExameBase(perfil);
 
   const excluirMutation = useMutation({
     mutationFn: (id: string) => excluirExameBase(id),
@@ -120,6 +124,7 @@ export function ExamesPage() {
   }
 
   const isMeus = tab === 'meus';
+  const exibirAcoes = isMeus && (podeEscrever || podeExcluir);
 
   return (
     <div className={styles.page}>
@@ -158,7 +163,7 @@ export function ExamesPage() {
           />
         </div>
 
-        {isMeus && (
+        {isMeus && podeEscrever && (
           <button className={styles.addBtn} onClick={() => { fecharForm(); setFormAberto(true); }}>
             <HugeiconsIcon icon={PlusSignIcon} size={16} strokeWidth={2} />
             Novo Exame
@@ -216,7 +221,7 @@ export function ExamesPage() {
                 <th>Valor Mín</th>
                 <th>Valor Máx</th>
                 <th>Unidade</th>
-                {isMeus && <th>Ações</th>}
+                {exibirAcoes && <th>Ações</th>}
               </tr>
             </thead>
             <tbody>
@@ -237,7 +242,7 @@ export function ExamesPage() {
                   <td data-label="Unidade">
                     <Skeleton width={50} height={16} borderRadius={4} />
                   </td>
-                  {isMeus && (
+                  {exibirAcoes && (
                     <td data-label="Ações">
                       <div className={styles.actions}>
                         <Skeleton width={28} height={28} borderRadius={6} />
@@ -263,10 +268,12 @@ export function ExamesPage() {
               existem na tabela base TUSS. Por exemplo: bioimpedância, calorimetria
               indireta, testes de intolerância alimentar, entre outros.
             </p>
-            <button className={styles.emptyBtn} onClick={() => { fecharForm(); setFormAberto(true); }}>
-              <HugeiconsIcon icon={PlusSignIcon} size={16} strokeWidth={2} />
-              Criar Primeiro Exame
-            </button>
+            {podeEscrever && (
+              <button className={styles.emptyBtn} onClick={() => { fecharForm(); setFormAberto(true); }}>
+                <HugeiconsIcon icon={PlusSignIcon} size={16} strokeWidth={2} />
+                Criar Primeiro Exame
+              </button>
+            )}
           </div>
         </div>
       ) : examesFiltrados.length === 0 ? (
@@ -288,7 +295,7 @@ export function ExamesPage() {
                 <th>Valor Mín</th>
                 <th>Valor Máx</th>
                 <th>Unidade</th>
-                {isMeus && <th>Ações</th>}
+                {exibirAcoes && <th>Ações</th>}
               </tr>
             </thead>
             <tbody>
@@ -307,12 +314,14 @@ export function ExamesPage() {
                       <span className={styles.unitBadge}>{ex.unidade}</span>
                     ) : '-'}
                   </td>
-                  {isMeus && (
+                  {exibirAcoes && (
                     <td data-label="Ações">
                       <div className={styles.actions}>
-                        <button className={styles.actionBtn} onClick={() => editar(ex)} title="Editar">
-                          <HugeiconsIcon icon={PencilEdit01Icon} size={16} strokeWidth={2} />
-                        </button>
+                        {podeEscrever && (
+                          <button className={styles.actionBtn} onClick={() => editar(ex)} title="Editar">
+                            <HugeiconsIcon icon={PencilEdit01Icon} size={16} strokeWidth={2} />
+                          </button>
+                        )}
                         {podeExcluir && (
                           <button
                             className={`${styles.actionBtn} ${styles.danger}`}
