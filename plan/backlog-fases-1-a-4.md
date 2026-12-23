@@ -527,7 +527,7 @@ Entregar as duas travas que a Fase 2 aplica nos módulos: `featureGuard` nas rot
   - `max_secretarias`: `clinicaUsuario.count({ clinicaId, status: ATIVO, perfil: SECRETARIA })`
   - `max_templates_plano`: `planoAlimentar.count({ clinicaId, isTemplate: true })`
   - `max_questionarios`: `questionario.count({ clinicaId, ativo: true })`
-  - `max_alimentos_custom`: `alimento.count({ clinicaId, ativo: true })`
+  - `max_alimentos_custom`: `alimento.count({ clinicaId, OR: [{ ativo: true }, { planosAlimentos: { some: {} } }] })` (o oculto em uso continua contando, SAASN-240)
 - `assertQuota`: `travarClinica(tx, clinicaId)` (desde o SAASN-219, a trava fica no `comTravaDaClinica` e o `assertQuota` só aceita o `TransacaoTravada`) → limite lido pelo `tx`, depois da trava e sem cache (`lerEntitlementsNaTransacao`; decisão do PR #48: o cache fica só para o `featureGuard` e a F1.5); `null` passa; `contarUso + incremento > limite` → `AppError(msg, 402, "QUOTA_EXCEEDED")`.
 - `featureGuard(chave)`: depois do `authMiddleware`; feature desligada → `402` com `codigo: "FEATURE_LOCKED"`.
 

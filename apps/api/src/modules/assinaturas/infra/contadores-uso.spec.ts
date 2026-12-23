@@ -44,11 +44,13 @@ describe("contarUso (SAASN-208)", () => {
     expect(txMock.questionario.count).toHaveBeenCalledWith({ where: { clinicaId: CLINICA, ativo: true } });
   });
 
-  it("deve contar só os alimentos ativos da própria clínica (a TACO, sem clinicaId, fica de fora)", async () => {
+  it("deve contar os alimentos da própria clínica ativos ou ainda em uso em plano ou modelo (a TACO, sem clinicaId, fica de fora)", async () => {
     txMock.alimento.count.mockResolvedValue(7);
 
     await expect(contarUso(tx, CLINICA, CHAVES_COTA.MAX_ALIMENTOS_CUSTOM)).resolves.toBe(7);
-    expect(txMock.alimento.count).toHaveBeenCalledWith({ where: { clinicaId: CLINICA, ativo: true } });
+    expect(txMock.alimento.count).toHaveBeenCalledWith({
+      where: { clinicaId: CLINICA, OR: [{ ativo: true }, { planosAlimentos: { some: {} } }] },
+    });
   });
 
   it("deve ter um contador para cada chave de cota", async () => {
