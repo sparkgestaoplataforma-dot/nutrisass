@@ -33,6 +33,20 @@ export const CHAVES_RECURSO = {
 
 export type ChaveRecurso = (typeof CHAVES_RECURSO)[keyof typeof CHAVES_RECURSO];
 
+/** Nome de cada cota na interface (aba "Meu Plano", modal de upgrade e backoffice). */
+export const ROTULOS_COTA: Readonly<Record<ChaveCota, string>> = Object.freeze({
+  max_profissionais_clinicos: 'Profissionais clínicos',
+  max_secretarias: 'Secretárias',
+  max_templates_plano: 'Modelos de plano alimentar',
+  max_questionarios: 'Questionários',
+  max_alimentos_custom: 'Alimentos próprios',
+});
+
+/** Nome de cada recurso na interface. */
+export const ROTULOS_RECURSO: Readonly<Record<ChaveRecurso, string>> = Object.freeze({
+  relatorios_completos: 'Relatórios completos',
+});
+
 export type CotasClinica = Record<ChaveCota, number | null>;
 export type RecursosClinica = Record<ChaveRecurso, boolean>;
 
