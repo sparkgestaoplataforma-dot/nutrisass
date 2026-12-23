@@ -16,7 +16,7 @@ import { assinaturasRoutes } from "@/modules/assinaturas/infra/assinaturas.route
  * Rotas de `/api/assinaturas` por HTTP. `meus-limites` (SAASN-209): exige sessão com clínica,
  * vale para todos os perfis e responde só com os dados da clínica da sessão.
  * `catalogo` (SAASN-236): vitrine para todos os perfis. `minha-assinatura` (SAASN-236):
- * preços contratados, só para o PROPRIETARIO ou no modo AUTONOMO.
+ * preços contratados, só para o PROPRIETARIO, também no modo AUTONOMO.
  */
 const { sessoes } = vi.hoisted(() => ({ sessoes: new Map<string, string>() }));
 vi.mock("@/shared/providers/redis", () => ({
@@ -177,6 +177,26 @@ describe("GET /api/assinaturas/meus-limites (SAASN-209)", () => {
     expect(proprietario.body.data).toMatchObject({ status: "EM_TOLERANCIA", toleranciaAte: "2026-12-20T00:00:00.000Z" });
   });
 
+  it.each<Perfil>(["ADMIN", "NUTRICIONISTA", "SECRETARIA"])(
+    "não deve mostrar o status de cobrança a %s no modo AUTONOMO, só ao PROPRIETARIO",
+    async (perfil) => {
+      vi.mocked(obterEntitlements).mockResolvedValue({
+        ...LIMITES_GRATUITO,
+        status: "EM_TOLERANCIA",
+        planoCodigo: "PLUS",
+        toleranciaAte: "2026-12-20T00:00:00.000Z",
+      });
+
+      const outro = await get("/api/assinaturas/meus-limites", tokenAutonomo(perfil));
+      expect(outro.status).toBe(200);
+      expect(outro.body.data).toMatchObject({ status: "ATIVA", toleranciaAte: null });
+      expect(outro.texto).not.toMatch(/EM_TOLERANCIA|2026-12-20/);
+
+      const proprietario = await get("/api/assinaturas/meus-limites", tokenAutonomo("PROPRIETARIO"));
+      expect(proprietario.body.data).toMatchObject({ status: "EM_TOLERANCIA", toleranciaAte: "2026-12-20T00:00:00.000Z" });
+    },
+  );
+
   it("não deve conter campos de preço ou gateway na resposta", async () => {
     const res = await get("/api/assinaturas/meus-limites", tokenDaClinica("SECRETARIA"));
 
@@ -310,13 +330,21 @@ describe("GET /api/assinaturas/minha-assinatura (SAASN-236)", () => {
     expect(prismaMock.assinaturaClinica.findUnique.mock.calls[0]![0].where).toEqual({ clinicaId: CLINICA });
   });
 
-  it.each<Perfil>(["PROPRIETARIO", "ADMIN", "NUTRICIONISTA", "SECRETARIA"])(
-    "deve devolver a assinatura a %s no modo AUTONOMO (200)",
+  it("deve devolver a assinatura ao PROPRIETARIO no modo AUTONOMO (200)", async () => {
+    const res = await get("/api/assinaturas/minha-assinatura", tokenAutonomo("PROPRIETARIO"));
+
+    expect(res.status).toBe(200);
+    expect(res.body.data).toMatchObject({ totalMensalCentavos: 7900 });
+  });
+
+  it.each<Perfil>(["ADMIN", "NUTRICIONISTA", "SECRETARIA"])(
+    "deve recusar %s no modo AUTONOMO (403), sem ler a assinatura",
     async (perfil) => {
       const res = await get("/api/assinaturas/minha-assinatura", tokenAutonomo(perfil));
 
-      expect(res.status).toBe(200);
-      expect(res.body.data).toMatchObject({ totalMensalCentavos: 7900 });
+      expect(res.status).toBe(403);
+      expect(prismaMock.assinaturaClinica.findUnique).not.toHaveBeenCalled();
+      expect(res.texto).not.toMatch(/7900|PLUS/);
     },
   );
 

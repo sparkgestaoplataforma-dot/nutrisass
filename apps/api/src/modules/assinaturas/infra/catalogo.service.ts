@@ -112,7 +112,7 @@ export async function obterCatalogo(): Promise<CatalogoAssinaturas> {
 
 /**
  * Assinatura da clínica da sessão (`GET /api/assinaturas/minha-assinatura`), só para o
- * PROPRIETARIO ou o modo AUTONOMO (`roleGuard` na rota).
+ * PROPRIETARIO, também no modo AUTONOMO (`proprietarioGuard` na rota).
  *
  * - `clinicaId` vem sempre da sessão (controller), nunca da query ou do body.
  * - Preços sempre os contratados (*grandfathering*), nunca os do catálogo.

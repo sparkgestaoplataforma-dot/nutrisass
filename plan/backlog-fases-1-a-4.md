@@ -568,7 +568,7 @@ Expor ao front os limites e o uso atual da clínica, para a interface desabilita
 
 #### Matriz de Segurança, Multi-Tenancy e Plano
 - `authMiddleware`; **todos os perfis** leem (a SECRETARIA precisa saber se pode cadastrar outra secretária). Sem dado financeiro. Rotas financeiras (Fase 2/4) usam `roleGuard('PROPRIETARIO')`.
-- Status de cobrança só para o PROPRIETARIO (decisão do PR #51, mesmo critério do `roleGuard('PROPRIETARIO')`, que libera o modo AUTONOMO): para os demais perfis, `EM_TOLERANCIA` e `CANCELAMENTO_AGENDADO` saem como `ATIVA` e `toleranciaAte` como `null`.
+- Status de cobrança só para o PROPRIETARIO (decisões dos PRs #51 e #70, mesmo critério do `proprietarioGuard`: também no modo AUTONOMO): para os demais perfis, `EM_TOLERANCIA` e `CANCELAMENTO_AGENDADO` saem como `ATIVA` e `toleranciaAte` como `null`.
 - Não é rota clínica: não entra em `clinical-authorization.spec.ts`.
 
 #### Plano de Testes (TDD)
@@ -619,8 +619,8 @@ Contrato resumido. F2.1 a F2.6 já viraram cards (SAASN-220 a 224, 236 e 237) co
 | **F2.2** [Planos/Questionarios/Alimentos] Aplicar cotas de criação — ✅ SAASN-221 (PR #56) e SAASN-222 (PR #59) | `assertQuota` em `criarPlanoAlimentar` só quando `isTemplate`, em `criarQuestionario` e `criarQuestionarioDefault` (nova versão por clonagem **não** consome cota) e em `criarAlimento`. O questionário padrão do onboarding ocupa a cota (Gratuito = 2, decisão do PR #49). A mutação estrutural de um questionário **excluído** com avaliações cria um clone ativo sem desativar nada: passa por `assertQuota` (SAASN-222). | Itens já existentes acima da cota continuam utilizáveis | F1.4 |
 | **F2.3** [Relatorios] Histórico de 30 dias sem `relatorios_completos` — SAASN-223 | `dataInicio` limitada a hoje − 30 dias (sem erro, com `periodoLimitado: true` e `dataInicioEfetiva`), lendo `obterEntitlements`. **Sem `featureGuard`** (decisão de 2026-12-17): a impressão é `window.print()` no web e não há rota de exportação; o botão Imprimir é travado pela F2.4. | A rota nunca responde `402` | F1.4 |
 | **F2.4** [Web] Modal global de upgrade no `402` — SAASN-224 | Interceptor do `services/api.ts` abre o modal (store dedicada) em `QUOTA_EXCEEDED`/`FEATURE_LOCKED`; botões de criação usam `podeCriar`. | Não engolir o erro: a tela de origem recebe a rejeição | F1.5 |
-| **F2.5** [Assinaturas] Catálogo e "Minha Assinatura" na API — SAASN-236, PR #70 | `GET /api/assinaturas/catalogo` (planos ativos e todos os add-ons, os inativos com `disponivel: false` e sem preço; todos os perfis) e `GET /api/assinaturas/minha-assinatura` (plano, add-ons, preços contratados, próximo vencimento; `roleGuard("PROPRIETARIO")`). | Preços contratados vêm da assinatura (*grandfathering*) | F1.5 |
-| **F2.6** [Web] Aba "Meu Plano & Assinatura" — SAASN-237 | Aba em `ConfigPage.tsx` só para o proprietário: plano atual, uso das cotas, comparação Gratuito/Plus/Pro, construtor de add-ons (desativados exibidos como "em breve"), *Teto Inteligente*; "Contratar" abre o WhatsApp comercial. | Cálculo do *Teto Inteligente* como função pura testada | F2.5 |
+| **F2.5** [Assinaturas] Catálogo e "Minha Assinatura" na API — SAASN-236, PR #70 | `GET /api/assinaturas/catalogo` (planos ativos e todos os add-ons, os inativos com `disponivel: false` e sem preço; todos os perfis) e `GET /api/assinaturas/minha-assinatura` (plano, add-ons, preços contratados, próximo vencimento; `proprietarioGuard`). | Preços contratados vêm da assinatura (*grandfathering*) | F1.5 |
+| **F2.6** [Web] Aba "Meu Plano & Assinatura" — SAASN-237 | Aba em `ConfigPage.tsx` só para o perfil `PROPRIETARIO` (também no modo AUTONOMO): plano atual, uso das cotas, comparação Gratuito/Plus/Pro, construtor de add-ons (desativados exibidos como "em breve"), *Teto Inteligente*; "Contratar" abre o WhatsApp comercial. | Cálculo do *Teto Inteligente* como função pura testada | F2.5 |
 
 ---
 

@@ -43,7 +43,7 @@ describe('Assinaturas Service — criarAssinaturaPadrao (SAASN-206)', () => {
 
 describe('Assinaturas Service — obterMeusLimites (SAASN-209)', () => {
   const clinicaId = 'clinica-da-sessao';
-  const PROPRIETARIO = { perfil: 'PROPRIETARIO', tipoClinica: 'CLINICA' } as const;
+  const PROPRIETARIO = { perfil: 'PROPRIETARIO' } as const;
 
   const LIMITES_PLUS: LimitesClinica = {
     status: 'ATIVA',
@@ -139,21 +139,12 @@ describe('Assinaturas Service — obterMeusLimites (SAASN-209)', () => {
       expect(resultado.toleranciaAte).toBe('2026-12-31T00:00:00.000Z');
     });
 
-    it('deve mostrar o status completo no modo AUTONOMO (como o roleGuard)', async () => {
-      vi.mocked(obterEntitlements).mockResolvedValue(EM_TOLERANCIA);
-
-      const resultado = await obterMeusLimites(clinicaId, { perfil: 'SECRETARIA', tipoClinica: 'AUTONOMO' });
-
-      expect(resultado.status).toBe('EM_TOLERANCIA');
-      expect(resultado.toleranciaAte).toBe('2026-12-31T00:00:00.000Z');
-    });
-
     it.each(['ADMIN', 'NUTRICIONISTA', 'SECRETARIA'] as const)(
       'não deve mostrar a fatura vencida a %s: EM_TOLERANCIA vira ATIVA, sem a data, com os limites do plano pago',
       async (perfil) => {
         vi.mocked(obterEntitlements).mockResolvedValue(EM_TOLERANCIA);
 
-        const resultado = await obterMeusLimites(clinicaId, { perfil, tipoClinica: 'CLINICA' });
+        const resultado = await obterMeusLimites(clinicaId, { perfil });
 
         expect(resultado.status).toBe('ATIVA');
         expect(resultado.toleranciaAte).toBeNull();
@@ -166,14 +157,14 @@ describe('Assinaturas Service — obterMeusLimites (SAASN-209)', () => {
     it('não deve mostrar o cancelamento agendado a quem não é PROPRIETARIO', async () => {
       vi.mocked(obterEntitlements).mockResolvedValue({ ...LIMITES_PLUS, status: 'CANCELAMENTO_AGENDADO' });
 
-      const resultado = await obterMeusLimites(clinicaId, { perfil: 'ADMIN', tipoClinica: 'CLINICA' });
+      const resultado = await obterMeusLimites(clinicaId, { perfil: 'ADMIN' });
 
       expect(resultado.status).toBe('ATIVA');
       expect(resultado.toleranciaAte).toBeNull();
     });
 
     it('mantém GRATUITO e ATIVA para todos os perfis', async () => {
-      const secretaria = { perfil: 'SECRETARIA', tipoClinica: 'CLINICA' } as const;
+      const secretaria = { perfil: 'SECRETARIA' } as const;
       vi.mocked(obterEntitlements).mockResolvedValue({ ...LIMITES_PLUS, status: 'GRATUITO', planoCodigo: 'GRATUITO' });
       expect((await obterMeusLimites(clinicaId, secretaria)).status).toBe('GRATUITO');
 
