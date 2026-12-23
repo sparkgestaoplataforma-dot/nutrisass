@@ -2,6 +2,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { CHAVES_COTA, CODIGOS_ERRO, COTAS_GRATUITAS } from "@nutricao/shared";
 import { prisma } from "@/shared/providers/prisma";
 import { criarAlimento, excluir } from "@/modules/alimentos/infra/alimentos.service";
+import { criarPlanoAlimentar } from "@/modules/planos-alimentares/infra/planos-alimentares.service";
 import { contarUso } from "@/modules/assinaturas/infra/contadores-uso";
 import { criarClinicaGratuita, gerarCpf } from "./fixtures";
 
@@ -69,6 +70,37 @@ describe("cota de alimentos próprios: o alimento excluído em uso continua ocup
     // A vaga volta quando o último plano que usa o alimento é apagado.
     await prisma.planoAlimentar.delete({ where: { id: plano.id } });
     await expect(novoAlimento(clinicaId)).resolves.toMatchObject({ clinicaId });
+  });
+
+  it("não deve passar do limite religando a um modelo um alimento oculto e sem uso (vira item livre)", async () => {
+    const { clinicaId, proprietarioId } = await criarClinicaGratuita();
+    const antigo = await novoAlimento(clinicaId, "Alimento antigo");
+    const plano = await usarEmPlano(clinicaId, proprietarioId, [antigo.id]);
+    await excluir(antigo.id, clinicaId);
+    await prisma.planoAlimentar.delete({ where: { id: plano.id } });
+    for (let i = 0; i < LIMITE; i++) await novoAlimento(clinicaId, `Alimento ${i}`);
+
+    const modelo = await criarPlanoAlimentar(clinicaId, proprietarioId, {
+      titulo: "Modelo integração",
+      isTemplate: true,
+      refeicoes: [
+        {
+          nome: "Almoço",
+          horario: "12:00",
+          ordem: 0,
+          opcoes: [
+            { ordem: 0, alimentos: [{ alimentoId: antigo.id, alimento: "Alimento antigo", quantidade: 100, unidade: "g" }] },
+          ],
+        },
+      ],
+    });
+
+    const itens = await prisma.planoAlimento.findMany({
+      where: { opcaoRefeicao: { planoRefeicao: { planoAlimentarId: modelo.id } } },
+    });
+    expect(itens).toHaveLength(1);
+    expect(itens[0]).toMatchObject({ alimentoId: null, alimento: "Alimento antigo" });
+    await expect(usoDe(clinicaId)).resolves.toBe(LIMITE);
   });
 
   it("deve liberar a vaga ao excluir um alimento sem uso", async () => {

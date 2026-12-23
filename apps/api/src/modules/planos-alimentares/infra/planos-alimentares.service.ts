@@ -23,8 +23,9 @@ type RefeicoesPlano = CreatePlanoAlimentarInput["refeicoes"];
  * (oculto, `ativo = false`) e que não estava em `alimentosJaNoPlano` vira item livre, sem
  * `alimentoId` e `medidaCaseiraId`, com o nome, a quantidade e os macros do payload. Recusar
  * com 400 quebraria "Duplicar", "aplicar modelo" e "salvar como modelo", que reenviam os ids
- * do plano de origem; e o alimento oculto não ocupa mais vaga da cota, então não pode ganhar
- * uso novo. Na edição, o item que já referenciava o alimento naquele plano mantém o vínculo.
+ * do plano de origem. E o alimento oculto só ocupa vaga da cota enquanto está em uso
+ * (SAASN-240): ganhar uso novo ocuparia outra vaga sem passar pelo `assertQuota`. Na edição,
+ * o item que já referenciava o alimento naquele plano mantém o vínculo.
  */
 async function garantirAlimentosDaClinica(
   refeicoes: RefeicoesPlano,
