@@ -23,8 +23,12 @@ export async function contarUso(tx: Prisma.TransactionClient, clinicaId: string,
     case CHAVES_COTA.MAX_QUESTIONARIOS:
       return tx.questionario.count({ where: { clinicaId, ativo: true } });
     case CHAVES_COTA.MAX_ALIMENTOS_CUSTOM:
-      // A TACO (`clinicaId` nulo) fica de fora pelo próprio filtro.
-      return tx.alimento.count({ where: { clinicaId, ativo: true } });
+      // A TACO (`clinicaId` nulo) fica de fora pelo próprio filtro. O alimento excluído em uso
+      // é só ocultado e continua ocupando a vaga até sair do último plano ou modelo
+      // (SAASN-240): senão, criar, usar e excluir em ciclo contornaria a cota.
+      return tx.alimento.count({
+        where: { clinicaId, OR: [{ ativo: true }, { planosAlimentos: { some: {} } }] },
+      });
     default: {
       const desconhecida: never = chave;
       throw new Error(`Chave de cota sem contador: ${String(desconhecida)}`);

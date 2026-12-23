@@ -78,7 +78,7 @@ Toda operação que faz um item **passar a contar** em `contarUso`, não só o `
 | `max_secretarias` | `ClinicaUsuario` ATIVO com perfil `SECRETARIA` | criar; reativar; trocar `ADMIN/NUTRICIONISTA → SECRETARIA` |
 | `max_templates_plano` | `PlanoAlimentar` com `isTemplate = true` | criar plano com `isTemplate: true` (hoje a edição não troca `isTemplate`; se passar a trocar `false → true`, consome) |
 | `max_questionarios` | `Questionario` com `ativo = true` | `criarQuestionario`; `criarQuestionarioDefault` (`POST /api/questionarios/default`, chamado pela tela de onboarding; o padrão ocupa a cota, Gratuito = 2): a função devolve o padrão existente quando ele já existe, então o `assertQuota` entra **só no caminho que cria** (nunca no seed); qualquer caminho que crie ou reative questionário ativo sem desativar outro, **inclusive a mutação estrutural de um questionário excluído com avaliações** (`resolverQuestionarioParaMutacaoEstrutural` não filtra `ativo` e o clone nasce ativo sem desativar nada: +1; bloqueie ou passe por `assertQuota`) |
-| `max_alimentos_custom` | `Alimento` da clínica com `ativo = true` (a TACO não conta) | criar; reativar `ativo: false → true` |
+| `max_alimentos_custom` | `Alimento` da clínica com `ativo = true` ou ainda em uso em plano ou modelo, mesmo oculto (SAASN-240; a TACO não conta) | criar; reativar `ativo: false → true` |
 
 **Não** consomem: troca na mesma categoria (`ADMIN ↔ NUTRICIONISTA`), nova versão por clonagem de um questionário **ativo**, que desativa o anterior na mesma transação (saldo zero; a de um excluído consome, ver a tabela), edição que não aumenta a contagem, exclusão, leitura. Na dúvida, compare o `contarUso` antes e depois da operação: se aumenta, consome; `incremento` é esse aumento.
 

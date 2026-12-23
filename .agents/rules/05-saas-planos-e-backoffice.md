@@ -28,7 +28,7 @@
 - **Sempre livres e ilimitados**: modo `AUTONOMO`/`CLINICA`, pacientes, agendamentos, evoluções, medidas, planos alimentares de pacientes, exames, convênios/TISS e o **compartilhamento de histórico entre clínicas** (termo, leitura compartilhada, e-mails de consentimento).
 - **Chaves controladas**:
   - `max_profissionais_clinicos`, `max_secretarias` (assentos; pacotes multiplicáveis de +5)
-  - `max_templates_plano` (`isTemplate = true`), `max_questionarios` (ativos, inclusive o padrão do onboarding: o Gratuito tem 2, o padrão + 1 próprio), `max_alimentos_custom` (`clinicaId != null` e `ativo = true`)
+  - `max_templates_plano` (`isTemplate = true`), `max_questionarios` (ativos, inclusive o padrão do onboarding: o Gratuito tem 2, o padrão + 1 próprio), `max_alimentos_custom` (`clinicaId != null` e `ativo = true` **ou ainda em uso** em algum plano ou modelo: o alimento excluído em uso é só ocultado e continua ocupando a vaga até sair do último plano, SAASN-240)
   - `relatorios_completos` (sem ela: últimos 30 dias, sem impressão/exportação)
   - Uma feature por módulo futuro (logo, envio de medidas, chatbot)
 - **Add-ons** ficam com `ativo = false` até existir gateway (Fase 4). Plus e Pro são vendidos manualmente ("Contratar" abre o WhatsApp comercial) até lá.

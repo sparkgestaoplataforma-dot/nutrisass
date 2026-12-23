@@ -161,6 +161,7 @@ describe("assertQuota (SAASN-208)", () => {
 
     await assertQuota(tx, CLINICA, CHAVES_COTA.MAX_ALIMENTOS_CUSTOM);
 
-    expect(txMock.alimento.count).toHaveBeenCalledWith({ where: { clinicaId: CLINICA, ativo: true } });
+    expect(txMock.alimento.count).toHaveBeenCalledTimes(1);
+    expect(txMock.alimento.count.mock.calls[0]![0]?.where).toMatchObject({ clinicaId: CLINICA });
   });
 });
