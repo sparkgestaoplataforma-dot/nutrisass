@@ -4,7 +4,6 @@ import {
   StatusAssinatura,
   type MeusLimites,
   type Perfil,
-  type TipoClinica,
 } from '@nutricao/shared';
 import { prisma, type Prisma } from '@/shared/providers/prisma';
 import { CODIGO_PLANO_GRATUITO } from '@/modules/assinaturas/domain/calcular-entitlements';
@@ -44,19 +43,18 @@ export async function criarAssinaturaPadrao(tx: Prisma.TransactionClient, clinic
   });
 }
 
-/** Quem pede os limites: perfil do vínculo ATIVO e modo da clínica, ambos da sessão. */
+/** Quem pede os limites: perfil do vínculo ATIVO, da sessão. */
 export interface AtorDosLimites {
   perfil: Perfil;
-  tipoClinica: TipoClinica;
 }
 
 /**
  * Status de cobrança (fatura vencida, cancelamento agendado) é dado financeiro: só o
- * PROPRIETARIO vê (regra 02 §3, regra 05 §3). Mesmo critério do `roleGuard('PROPRIETARIO')`
- * das rotas financeiras: no modo AUTONOMO o único vínculo ativo é o do proprietário.
+ * PROPRIETARIO vê, também no modo AUTONOMO (regra 02 §3, regra 05 §3). Mesmo critério do
+ * `proprietarioGuard` das rotas financeiras.
  */
 function veStatusDeCobranca(ator: AtorDosLimites): boolean {
-  return ator.perfil === 'PROPRIETARIO' || ator.tipoClinica === 'AUTONOMO';
+  return ator.perfil === 'PROPRIETARIO';
 }
 
 /**

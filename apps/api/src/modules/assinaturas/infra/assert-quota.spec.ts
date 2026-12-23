@@ -17,7 +17,7 @@ vi.mock("@/modules/assinaturas/infra/entitlements.service", () => ({
 const CLINICA = "clinica-1";
 /** `tx` próprio, separado do `prisma` global mockado: um acesso fora da transação não passa despercebido. */
 const txMock = mockDeep<PrismaClient>();
-const tx = comoTransacaoTravada(txMock);
+const tx = comoTransacaoTravada(txMock, CLINICA);
 
 function limites(cotas: Partial<LimitesClinica["cotas"]> = {}): LimitesClinica {
   return {
@@ -43,6 +43,25 @@ describe("assertQuota (SAASN-208)", () => {
     mockReset(txMock);
     vi.mocked(lerEntitlementsNaTransacao).mockReset();
     vi.mocked(obterEntitlements).mockReset();
+  });
+
+  it("deve recusar clinicaId diferente do travado, sem ler limites nem contar (SAASN-225)", async () => {
+    vi.mocked(lerEntitlementsNaTransacao).mockResolvedValue(limites({ max_questionarios: 5 }));
+
+    await expect(assertQuota(tx, "outra-clinica", CHAVES_COTA.MAX_QUESTIONARIOS)).rejects.toThrow(
+      /operação é na clínica outra-clinica, mas a transação travou clinica-1/,
+    );
+    expect(lerEntitlementsNaTransacao).not.toHaveBeenCalled();
+    expect(txMock.questionario.count).not.toHaveBeenCalled();
+  });
+
+  it("deve recusar tx que não veio do comTravaDaClinica, mesmo forçando o tipo (SAASN-225)", async () => {
+    const semTrava = mockDeep<PrismaClient>() as unknown as Parameters<typeof assertQuota>[0];
+
+    await expect(assertQuota(semTrava, CLINICA, CHAVES_COTA.MAX_QUESTIONARIOS)).rejects.toThrow(
+      /a transação travou nenhuma clínica/,
+    );
+    expect(lerEntitlementsNaTransacao).not.toHaveBeenCalled();
   });
 
   it("assertQuota deve passar abaixo do limite e quando o limite for null", async () => {

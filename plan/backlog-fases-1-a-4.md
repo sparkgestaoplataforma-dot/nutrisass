@@ -40,7 +40,7 @@ Convenções que valem para todas as tasks:
 ### 0.3. Decisões em Aberto
 Ver a seção 6 do plano (A1 a A6).
 
-### 0.4. Cards no DockNotes (Fase 0.3 e Fase 1 criados em 2026-12-09; Fase 2 em 2026-12-17)
+### 0.4. Cards no DockNotes (Fase 0.3 e Fase 1 criados em 2026-12-09; Fase 2 em 2026-12-17; F2.5, F2.6, F3.1 e F3.2 em 2026-12-22)
 
 | Task | Card | Responsável / status (2026-12-21) |
 | :--- | :--- | :--- |
@@ -60,6 +60,12 @@ Ver a seção 6 do plano (A1 a A6).
 | F2.2b (questionários) | SAASN-222 | Jeffson — ✅ PR #59 |
 | F2.3 | SAASN-223 | Kevin — pendente (depois do 224) |
 | F2.4 | SAASN-224 | Kevin — pendente; pré-requisito para `develop` → `main` |
+| F2.5 | SAASN-236 | Jeffson — PR #70 aberto (2026-12-22) |
+| F2.6 | SAASN-237 | Jeffson — pendente; empilhada na branch da F2.5 |
+| F3.1 | SAASN-238 | Jeffson — pendente |
+| F3.2 | SAASN-239 | Jeffson — pendente |
+
+Os cards da F3.1 e da F3.2 foram criados antes do fim da Fase 2, a pedido do Jeffson (2026-12-22), para adiantar o backoffice enquanto a F2.3 e a F2.4 seguem com o Kevin.
 
 Correções e débitos técnicos que nasceram das revisões:
 
@@ -73,7 +79,7 @@ Correções e débitos técnicos que nasceram das revisões:
 | SAASN-217 | `roleGuard` antes do `validate` em `/usuarios` | ✅ PR #58 |
 | SAASN-218 | Limiter próprio por rota pública | ✅ PR #57 |
 | SAASN-219 | `comTravaDaClinica` + `FOR NO KEY UPDATE` | ✅ PR #53 |
-| SAASN-225 | Endurecer a trava (clínica inexistente, `clinicaId` da contagem, limites fora da trava, P2028 → 500) | Backlog |
+| SAASN-225 | Endurecer a trava (clínica inexistente → 404, `clinicaId` da contagem conferido, limites só pela `TransacaoTravada`, P2028 → 503) | PR #69 (empilhado no #65) |
 | SAASN-226 | Postgres na CI + suíte de integração de concorrência | Backlog |
 | SAASN-227 | Não referenciar alimento excluído em plano ou modelo | Backlog |
 | SAASN-228 | Validar a regra de interpretação antes de clonar | PR #61 aberto |
@@ -562,7 +568,7 @@ Expor ao front os limites e o uso atual da clínica, para a interface desabilita
 
 #### Matriz de Segurança, Multi-Tenancy e Plano
 - `authMiddleware`; **todos os perfis** leem (a SECRETARIA precisa saber se pode cadastrar outra secretária). Sem dado financeiro. Rotas financeiras (Fase 2/4) usam `roleGuard('PROPRIETARIO')`.
-- Status de cobrança só para o PROPRIETARIO (decisão do PR #51, mesmo critério do `roleGuard('PROPRIETARIO')`, que libera o modo AUTONOMO): para os demais perfis, `EM_TOLERANCIA` e `CANCELAMENTO_AGENDADO` saem como `ATIVA` e `toleranciaAte` como `null`.
+- Status de cobrança só para o PROPRIETARIO (decisões dos PRs #51 e #70, mesmo critério do `proprietarioGuard`: também no modo AUTONOMO): para os demais perfis, `EM_TOLERANCIA` e `CANCELAMENTO_AGENDADO` saem como `ATIVA` e `toleranciaAte` como `null`.
 - Não é rota clínica: não entra em `clinical-authorization.spec.ts`.
 
 #### Plano de Testes (TDD)
@@ -605,7 +611,7 @@ A Fase 2 aplica `assertQuota`/`featureGuard` em 4 módulos. Esta skill transform
 
 ## Fase 2 — Travas nos Módulos e Vitrine (SAASN-87)
 
-Contrato resumido. F2.1 a F2.4 já viraram cards (SAASN-220 a 224) com o contrato completo na descrição; o card prevalece sobre a linha abaixo. F2.5 e F2.6 ainda sem card.
+Contrato resumido. F2.1 a F2.6 já viraram cards (SAASN-220 a 224, 236 e 237) com o contrato completo na descrição; o card prevalece sobre a linha abaixo.
 
 | Task | Entrega | Pontos de atenção | Depende de |
 | :--- | :--- | :--- | :--- |
@@ -613,8 +619,8 @@ Contrato resumido. F2.1 a F2.4 já viraram cards (SAASN-220 a 224) com o contrat
 | **F2.2** [Planos/Questionarios/Alimentos] Aplicar cotas de criação — ✅ SAASN-221 (PR #56) e SAASN-222 (PR #59) | `assertQuota` em `criarPlanoAlimentar` só quando `isTemplate`, em `criarQuestionario` e `criarQuestionarioDefault` (nova versão por clonagem **não** consome cota) e em `criarAlimento`. O questionário padrão do onboarding ocupa a cota (Gratuito = 2, decisão do PR #49). A mutação estrutural de um questionário **excluído** com avaliações cria um clone ativo sem desativar nada: passa por `assertQuota` (SAASN-222). | Itens já existentes acima da cota continuam utilizáveis | F1.4 |
 | **F2.3** [Relatorios] Histórico de 30 dias sem `relatorios_completos` — SAASN-223 | `dataInicio` limitada a hoje − 30 dias (sem erro, com `periodoLimitado: true` e `dataInicioEfetiva`), lendo `obterEntitlements`. **Sem `featureGuard`** (decisão de 2026-12-17): a impressão é `window.print()` no web e não há rota de exportação; o botão Imprimir é travado pela F2.4. | A rota nunca responde `402` | F1.4 |
 | **F2.4** [Web] Modal global de upgrade no `402` — SAASN-224 | Interceptor do `services/api.ts` abre o modal (store dedicada) em `QUOTA_EXCEEDED`/`FEATURE_LOCKED`; botões de criação usam `podeCriar`. | Não engolir o erro: a tela de origem recebe a rejeição | F1.5 |
-| **F2.5** [Assinaturas] Catálogo e "Minha Assinatura" na API | `GET /api/assinaturas/catalogo` (planos e add-ons ativos, todos os perfis) e `GET /api/assinaturas/minha-assinatura` (plano, add-ons, preços contratados, próximo vencimento; `roleGuard("PROPRIETARIO")`). | Preços contratados vêm da assinatura (*grandfathering*) | F1.5 |
-| **F2.6** [Web] Aba "Meu Plano & Assinatura" | Aba em `ConfigPage.tsx` só para o proprietário: plano atual, uso das cotas, comparação Gratuito/Plus/Pro, construtor de add-ons (desativados exibidos como "em breve"), *Teto Inteligente*; "Contratar" abre o WhatsApp comercial. | Cálculo do *Teto Inteligente* como função pura testada | F2.5 |
+| **F2.5** [Assinaturas] Catálogo e "Minha Assinatura" na API — SAASN-236, PR #70 | `GET /api/assinaturas/catalogo` (planos ativos e todos os add-ons, os inativos com `disponivel: false` e sem preço; todos os perfis) e `GET /api/assinaturas/minha-assinatura` (plano, add-ons, preços contratados, próximo vencimento; `proprietarioGuard`). | Preços contratados vêm da assinatura (*grandfathering*) | F1.5 |
+| **F2.6** [Web] Aba "Meu Plano & Assinatura" — SAASN-237 | Aba em `ConfigPage.tsx` só para o perfil `PROPRIETARIO` (também no modo AUTONOMO): plano atual, uso das cotas, comparação Gratuito/Plus/Pro, construtor de add-ons (desativados exibidos como "em breve"), *Teto Inteligente*; "Contratar" abre o WhatsApp comercial. | Cálculo do *Teto Inteligente* como função pura testada | F2.5 |
 
 ---
 
@@ -624,10 +630,10 @@ O operador não anonimiza fichas de paciente: o pedido de eliminação do titula
 
 | Task | Entrega | Pontos de atenção | Depende de |
 | :--- | :--- | :--- | :--- |
-| **F3.1** [Backoffice] Schema e bootstrap do operador | Modelos `OperadorPlataforma` e `BackofficeAuditLog` (`operadorId`); FK de `CortesiaClinica.criadoPorOperadorId`; script CLI para criar operadores (senha digitada no terminal, nunca em arquivo ou seed). `JWT_BACKOFFICE_SECRET` no `env.ts`. | Vários operadores, mesmos poderes; variável no Railway (Talles) | Fase 1 |
-| **F3.2** [Backoffice] Autenticação isolada | `POST /api/backoffice/auth/login` com rate limit; `operadorMiddleware` exigindo `aud: "backoffice"`; token de `Usuario` recusado. Helper `registrarAuditoria(tx, ...)`. | Token de clínica → `401` no backoffice e vice-versa | F3.1 |
+| **F3.1** [Backoffice] Schema e bootstrap do operador — SAASN-238 | Modelos `OperadorPlataforma` e `BackofficeAuditLog` (`operadorId`); FK de `CortesiaClinica.criadoPorOperadorId`; script CLI para criar operadores (senha digitada no terminal, nunca em arquivo ou seed). `JWT_BACKOFFICE_SECRET` no `env.ts`. | Vários operadores, mesmos poderes; variável no Railway (Talles) | Fase 1 |
+| **F3.2** [Backoffice] Autenticação isolada — SAASN-239 | `POST /api/backoffice/auth/login` com rate limit; `operadorMiddleware` exigindo `aud: "backoffice"`; token de `Usuario` recusado. Helper `registrarAuditoria(tx, ...)`. | Token de clínica → `401` no backoffice e vice-versa | F3.1 |
 | **F3.3** [Backoffice] Clínicas e usuários | Listagem/detalhe com **só contadores agregados**; suspender/reativar clínica (`Clinica.ativa`) e vínculo (`status` + `motivoInativacao = MANUAL`, nunca o proprietário); **transferência de propriedade** reaproveitando o service da 0.3a.3. Toda mutação audita na mesma transação. | Teste de não-vazamento de dado clínico | F3.2 |
-| **F3.4** [Backoffice] Assinaturas, catálogo e cortesias | Trocar plano e add-ons de uma clínica manualmente; CRUD de cortesias (`validoAte` com data ou indeterminada); editar catálogo de planos, add-ons e **pacotes de assento**. Toda escrita em assinatura, adicional ou cortesia roda em `comTravaDaClinica` (serializa com o `assertQuota` das criações em andamento; revisão do PR #49). **Obrigatório** desde o SAASN-219: com `FOR NO KEY UPDATE`, uma escrita sem a trava não espera mais um `assertQuota` em andamento e chama `invalidarEntitlements` depois do commit. | *Grandfathering* testado | F3.2 |
+| **F3.4** [Backoffice] Assinaturas, catálogo e cortesias | Trocar plano e add-ons de uma clínica manualmente; CRUD de cortesias (`validoAte` com data ou indeterminada); editar catálogo de planos, add-ons e **pacotes de assento**. Toda escrita em assinatura, adicional ou cortesia roda em `comTravaDaClinica` (serializa com o `assertQuota` das criações em andamento; revisão do PR #49). **Obrigatório** desde o SAASN-219: com `FOR NO KEY UPDATE`, uma escrita sem a trava não espera mais um `assertQuota` em andamento e chama `invalidarEntitlements` depois do commit. A "Minha Assinatura" da F2.5 mostra o que está gravado, então a escrita precisa ser coerente (revisão do PR #70): o rebaixamento para `GRATUITO` aponta o `planoId` para o plano GRATUITO, grava `precoContratadoCentavos = 0` e zera `diaVencimento`, `inicioCicloAtual` e `fimCicloAtual`; adicional com `multiplicavel = false` só com `quantidade = 1` (o total mensal cobra `quantidade × preço`). | *Grandfathering* testado | F3.2 |
 | **F3.5** [Backoffice] Dashboard de métricas | MRR, clínicas por plano e status, crescimento mensal, uso do provedor de e-mail. | Só agregados | F3.4 |
 | **F3.6** [Web] Login e layout do `/backoffice` | `React.lazy`, `backofficeAuthStore`, cliente HTTP próprio. | O bundle das clínicas não importa nada do backoffice | F3.2 |
 | **F3.7** [Web] Telas do backoffice | Clínicas, catálogo, cortesias, dashboard. | Funções em `services/backoffice.ts` | F3.3–F3.6 |
