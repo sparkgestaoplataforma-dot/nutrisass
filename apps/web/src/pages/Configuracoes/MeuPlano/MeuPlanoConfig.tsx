@@ -41,18 +41,13 @@ export function MeuPlanoConfig() {
 
   if (assinatura.isError || catalogo.isError) {
     return (
-      <div className={styles.erro} role="alert">
-        <p>Não foi possível carregar os dados do seu plano.</p>
-        <button
-          className={styles.tentarBtn}
-          onClick={() => {
-            if (assinatura.isError) assinatura.refetch();
-            if (catalogo.isError) catalogo.refetch();
-          }}
-        >
-          Tentar de novo
-        </button>
-      </div>
+      <ErroAoCarregar
+        mensagem="Não foi possível carregar os dados do seu plano."
+        onTentarDeNovo={() => {
+          if (assinatura.isError) assinatura.refetch();
+          if (catalogo.isError) catalogo.refetch();
+        }}
+      />
     );
   }
 
@@ -64,6 +59,17 @@ export function MeuPlanoConfig() {
       <UsoDasCotas />
       <ComparacaoDePlanos assinatura={assinatura.data} planos={catalogo.data.planos} />
       <Adicionais assinatura={assinatura.data} catalogo={catalogo.data} />
+    </div>
+  );
+}
+
+function ErroAoCarregar({ mensagem, onTentarDeNovo }: { mensagem: string; onTentarDeNovo: () => void }) {
+  return (
+    <div className={styles.erro} role="alert">
+      <p>{mensagem}</p>
+      <button className={styles.tentarBtn} onClick={onTentarDeNovo}>
+        Tentar de novo
+      </button>
     </div>
   );
 }
@@ -114,8 +120,21 @@ function PlanoAtual({ assinatura }: { assinatura: MinhaAssinatura }) {
 }
 
 function UsoDasCotas() {
-  const { dados } = useEntitlements();
-  if (!dados) return null;
+  // As telas de cadastro não invalidam os limites: aqui o uso é lido de novo a cada abertura.
+  const { dados, erro, recarregar } = useEntitlements({ sempreAtual: true });
+
+  if (!dados) {
+    return (
+      <section className={styles.secao}>
+        <h3>Uso do plano</h3>
+        {erro ? (
+          <ErroAoCarregar mensagem="Não foi possível carregar o uso das cotas." onTentarDeNovo={() => recarregar()} />
+        ) : (
+          <Skeleton height={160} />
+        )}
+      </section>
+    );
+  }
 
   return (
     <section className={styles.secao}>
@@ -217,10 +236,10 @@ function Adicionais({ assinatura, catalogo }: { assinatura: MinhaAssinatura; cat
         precoCentavos: assinatura.plano.precoContratadoCentavos,
       },
       adicionaisSelecionados: [
-        ...assinatura.adicionais.map((a) => ({
-          precoCentavos: a.precoUnitarioContratadoCentavos,
-          quantidade: a.quantidade,
-        })),
+        // O que sai no fim do ciclo não pesa na escolha do próximo plano.
+        ...assinatura.adicionais
+          .filter((a) => !a.removerNoFimDoCiclo)
+          .map((a) => ({ precoCentavos: a.precoUnitarioContratadoCentavos, quantidade: a.quantidade })),
         ...catalogo.adicionais.map((a) => ({
           precoCentavos: a.precoCentavos ?? 0,
           quantidade: quantidades[a.codigo] ?? 0,
@@ -251,7 +270,7 @@ function Adicionais({ assinatura, catalogo }: { assinatura: MinhaAssinatura; cat
       {sugerido && (
         <div className={styles.sugestao} role="status">
           <p>
-            Com esses adicionais você já paga o mesmo que o plano {sugerido.nome} (
+            Com esses adicionais, o total chega ao preço do plano {sugerido.nome} (
             {formatarCentavos(sugerido.precoCentavos)}/mês). Vale mais a pena mudar de plano.
           </p>
           <BotaoContratar plano={sugerido} />
@@ -269,12 +288,13 @@ interface SeletorProps {
 }
 
 function SeletorDeAdicional({ adicional, contratado, quantidade, onChange }: SeletorProps) {
-  if (!adicional.disponivel || adicional.precoCentavos === null) return <span className={styles.selo}>Em breve</span>;
-  if (contratado && !adicional.multiplicavel) return <span className={styles.selo}>Contratado</span>;
+  const preco = adicional.disponivel ? adicional.precoCentavos : null;
+  if (contratado && (preco === null || !adicional.multiplicavel)) return <span className={styles.selo}>Contratado</span>;
+  if (preco === null) return <span className={styles.selo}>Em breve</span>;
 
   return (
     <span className={styles.seletor}>
-      {formatarCentavos(adicional.precoCentavos)}
+      {formatarCentavos(preco)}
       <input
         type="number"
         min={0}

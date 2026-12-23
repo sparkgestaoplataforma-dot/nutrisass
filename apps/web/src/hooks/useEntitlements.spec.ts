@@ -87,3 +87,10 @@ describe('useEntitlements — regras puras (SAASN-209)', () => {
     });
   });
 });
+
+describe('opcoesMeusLimites: atualização ao abrir a tela (SAASN-237)', () => {
+  it('busca de novo a cada abertura só para quem pede o uso sempre atual', () => {
+    expect(opcoesMeusLimites('c1', true).refetchOnMount).toBe('always');
+    expect(opcoesMeusLimites('c1').refetchOnMount).toBe(true);
+  });
+});

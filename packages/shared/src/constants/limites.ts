@@ -37,7 +37,7 @@ export type ChaveRecurso = (typeof CHAVES_RECURSO)[keyof typeof CHAVES_RECURSO];
 export const ROTULOS_COTA: Readonly<Record<ChaveCota, string>> = Object.freeze({
   max_profissionais_clinicos: 'Profissionais clínicos',
   max_secretarias: 'Secretárias',
-  max_templates_plano: 'Modelos de plano alimentar',
+  max_templates_plano: 'Modelos de Cardápio',
   max_questionarios: 'Questionários',
   max_alimentos_custom: 'Alimentos próprios',
 });

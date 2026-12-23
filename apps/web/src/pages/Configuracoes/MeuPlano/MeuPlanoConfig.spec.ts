@@ -61,11 +61,19 @@ const LIMITES: MeusLimites = {
   features: { relatorios_completos: true },
 };
 
-function renderizar(assinatura: Partial<MinhaAssinatura> = {}, catalogo: Partial<CatalogoAssinaturas> = {}) {
-  const qc = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
+/** `usoDasCotas`: como a leitura de `/meus-limites` terminou. */
+function renderizar(
+  assinatura: Partial<MinhaAssinatura> = {},
+  catalogo: Partial<CatalogoAssinaturas> = {},
+  usoDasCotas: 'ok' | 'erro' | 'carregando' = 'ok',
+) {
+  const qc = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retryOnMount: false } } });
   qc.setQueryData(['assinaturas', 'minha-assinatura', 'c1'], { ...ASSINATURA, ...assinatura });
   qc.setQueryData(['assinaturas', 'catalogo', 'c1'], { ...CATALOGO, ...catalogo });
-  qc.setQueryData(CHAVE_MEUS_LIMITES, LIMITES);
+  if (usoDasCotas === 'ok') qc.setQueryData(CHAVE_MEUS_LIMITES, LIMITES);
+  if (usoDasCotas === 'erro') {
+    qc.getQueryCache().build(qc, { queryKey: CHAVE_MEUS_LIMITES }).setState({ status: 'error', error: new Error('500') });
+  }
   return renderToStaticMarkup(createElement(QueryClientProvider, { client: qc }, createElement(MeuPlanoConfig)))
     .replace(/\u00a0/g, ' ');
 }
@@ -92,6 +100,20 @@ describe('aba "Meu Plano & Assinatura" (SAASN-237)', () => {
     for (const texto of ['1 / 1', '2 / 3', '7 / Ilimitado', '4 / Ilimitado', '12 / Ilimitado']) {
       expect(html).toContain(`<span>${texto}</span>`);
     }
+  });
+
+  it('deve avisar e oferecer "Tentar de novo" quando o uso das cotas falhar, sem esconder o plano', () => {
+    const html = renderizar({}, {}, 'erro');
+    expect(html).toContain('Uso do plano');
+    expect(html).toContain('role="alert"');
+    expect(html).toContain('Tentar de novo');
+    expect(html).toContain('Plano Plus');
+  });
+
+  it('deve manter o bloco de uso na tela enquanto as cotas carregam, sem aviso de erro', () => {
+    const html = renderizar({}, {}, 'carregando');
+    expect(html).toContain('Uso do plano');
+    expect(html).not.toContain('role="alert"');
   });
 
   it('deve marcar o plano atual e oferecer "Contratar" só nos planos acima', () => {
@@ -125,8 +147,20 @@ describe('aba "Meu Plano & Assinatura" (SAASN-237)', () => {
 
   it('deve sugerir o plano seguinte quando os adicionais contratados chegam ao preço dele', () => {
     const caro = [{ ...ASSINATURA.adicionais[0]!, quantidade: 8 }];
-    expect(renderizar({ adicionais: caro })).toContain('já paga o mesmo que o plano Pro');
-    expect(renderizar()).not.toContain('já paga o mesmo');
+    expect(renderizar({ adicionais: caro })).toContain('o total chega ao preço do plano Pro');
+    expect(renderizar()).not.toContain('o total chega ao preço');
+  });
+
+  it('não deve contar na sugestão o adicional que sai no fim do ciclo', () => {
+    const saindo = [{ ...ASSINATURA.adicionais[0]!, quantidade: 8, removerNoFimDoCiclo: true }];
+    expect(renderizar({ adicionais: saindo })).not.toContain('o total chega ao preço');
+  });
+
+  it('deve mostrar "Contratado", e não "Em breve", no adicional contratado que ficou indisponível', () => {
+    const contratado = [{ ...ASSINATURA.adicionais[0]!, codigo: 'PACOTE_SECRETARIAS' }];
+    const addon = renderizar({ adicionais: contratado }).split('data-adicional="PACOTE_SECRETARIAS"')[1]!.split('</li>')[0]!;
+    expect(addon).toContain('Contratado');
+    expect(addon).not.toContain('Em breve');
   });
 
   it('deve chamar o fim do ciclo de "Acesso até" no cancelamento agendado', () => {
