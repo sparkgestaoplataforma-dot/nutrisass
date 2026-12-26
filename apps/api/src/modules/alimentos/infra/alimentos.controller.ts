@@ -45,3 +45,13 @@ export async function excluir(req: Request, res: Response) {
   await service.excluir(String(id), clinicaId);
   res.json({ success: true });
 }
+
+export async function listarVagasPresas(req: Request, res: Response) {
+  const vagas = await service.listarVagasPresas(getClinicaId(req));
+  res.json({ success: true, data: vagas });
+}
+
+export async function liberarVaga(req: Request, res: Response) {
+  await service.liberarVaga(String(req.params.id), getClinicaId(req));
+  res.json({ success: true });
+}

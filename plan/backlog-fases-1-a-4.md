@@ -60,8 +60,8 @@ Ver a seção 6 do plano (A1 a A6).
 | F2.2b (questionários) | SAASN-222 | Jeffson — ✅ PR #59 |
 | F2.3 | SAASN-223 | Kevin — pendente (depois do 224) |
 | F2.4 | SAASN-224 | Kevin — pendente; pré-requisito para `develop` → `main` |
-| F2.5 | SAASN-236 | Jeffson — PR #70 aberto (2026-12-22) |
-| F2.6 | SAASN-237 | Jeffson — em andamento; empilhada na branch da F2.5 |
+| F2.5 | SAASN-236 | Jeffson — ✅ PR #70 |
+| F2.6 | SAASN-237 | Jeffson — ✅ PR #72 |
 | F3.1 | SAASN-238 | Jeffson — pendente |
 | F3.2 | SAASN-239 | Jeffson — pendente |
 
@@ -85,6 +85,9 @@ Correções e débitos técnicos que nasceram das revisões:
 | SAASN-228 | Validar a regra de interpretação antes de clonar | PR #61 aberto |
 | SAASN-229 | Web oferece ações de exame base que a API recusa | Backlog |
 | SAASN-230 | Pontuação inteira nas regras de interpretação | Backlog |
+| SAASN-240 | Alimento excluído em uso continua ocupando a vaga | ✅ PR #71 |
+| SAASN-241 | Liberar a vaga presa em plano de paciente inativo (API) | Jeffson — em andamento (2026-12-26) |
+| SAASN-242 | Mostrar as vagas presas no modal de limite (Web) | Backlog; depende do 241 e do 224 |
 
 ---
 
@@ -527,7 +530,7 @@ Entregar as duas travas que a Fase 2 aplica nos módulos: `featureGuard` nas rot
   - `max_secretarias`: `clinicaUsuario.count({ clinicaId, status: ATIVO, perfil: SECRETARIA })`
   - `max_templates_plano`: `planoAlimentar.count({ clinicaId, isTemplate: true })`
   - `max_questionarios`: `questionario.count({ clinicaId, ativo: true })`
-  - `max_alimentos_custom`: `alimento.count({ clinicaId, OR: [{ ativo: true }, { planosAlimentos: { some: {} } }] })` (o oculto em uso continua contando, SAASN-240)
+  - `max_alimentos_custom`: `alimento.count({ clinicaId, OR: [{ ativo: true }, { planosAlimentos: { some: {} } }] })` (o oculto em uso continua contando, SAASN-240; a vaga presa em plano de paciente inativo é liberada por `POST /alimentos/:id/liberar-vaga`, SAASN-241)
 - `assertQuota`: `travarClinica(tx, clinicaId)` (desde o SAASN-219, a trava fica no `comTravaDaClinica` e o `assertQuota` só aceita o `TransacaoTravada`) → limite lido pelo `tx`, depois da trava e sem cache (`lerEntitlementsNaTransacao`; decisão do PR #48: o cache fica só para o `featureGuard` e a F1.5); `null` passa; `contarUso + incremento > limite` → `AppError(msg, 402, "QUOTA_EXCEEDED")`.
 - `featureGuard(chave)`: depois do `authMiddleware`; feature desligada → `402` com `codigo: "FEATURE_LOCKED"`.
 
