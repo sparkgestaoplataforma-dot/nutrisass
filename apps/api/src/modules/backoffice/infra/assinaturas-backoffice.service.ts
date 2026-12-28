@@ -70,6 +70,7 @@ async function lerAssinaturaAtual(tx: TransacaoTravada, clinicaId: string) {
     select: {
       quantidade: true,
       precoUnitarioContratadoCentavos: true,
+      removerNoFimDoCiclo: true,
       adicional: { select: { codigo: true } },
     },
     orderBy: { criadoEm: "asc" },
@@ -104,9 +105,16 @@ async function resolverPlano(tx: TransacaoTravada, clinicaId: string, pedido: Tr
   if (!plano.ativo && !continua) {
     throw new AppError(`O plano ${plano.codigo} está inativo e não pode ser escolhido`, 409);
   }
+  const precoCentavos = pedido.precoContratadoCentavos ?? (continua ? vigente.precoCentavos : plano.precoCentavos);
+  if (plano.codigo === CODIGO_PLANO_GRATUITO) {
+    if (precoCentavos !== 0) throw new AppError("O plano Gratuito não tem preço", 422);
+  } else if (precoCentavos === 0 && (!continua || pedido.precoContratadoCentavos === 0)) {
+    // Quem já está gravado a R$ 0 continua, como nos adicionais: só a troca nova é recusada.
+    throw new AppError("Plano pago precisa de preço maior que zero. Para liberar de graça, use uma cortesia.", 422);
+  }
   return {
     id: plano.id,
-    precoCentavos: pedido.precoContratadoCentavos ?? (continua ? vigente.precoCentavos : plano.precoCentavos),
+    precoCentavos,
     ...paraPlano(plano, clinicaId),
   };
 }
@@ -179,7 +187,8 @@ async function gravarAdicionais(tx: TransacaoTravada, assinaturaId: string, adic
     where: { assinaturaId, adicionalId: { notIn: adicionais.map((a) => a.id) } },
   });
   for (const { id: adicionalId, quantidade, precoCentavos } of adicionais) {
-    const dados = { quantidade, precoUnitarioContratadoCentavos: precoCentavos };
+    // O adicional que está no estado final pedido fica: uma saída agendada deixa de valer.
+    const dados = { quantidade, precoUnitarioContratadoCentavos: precoCentavos, removerNoFimDoCiclo: false };
     await tx.assinaturaAdicional.upsert({
       where: { assinaturaId_adicionalId: { assinaturaId, adicionalId } },
       create: { assinaturaId, adicionalId, ...dados },
@@ -210,7 +219,12 @@ function paraAuditoria(assinatura: {
   inicioCicloAtual: Date | null;
   fimCicloAtual: Date | null;
   toleranciaAte: Date | null;
-  adicionais: { codigo: string; quantidade: number; precoUnitarioContratadoCentavos: number }[];
+  adicionais: {
+    codigo: string;
+    quantidade: number;
+    precoUnitarioContratadoCentavos: number;
+    removerNoFimDoCiclo: boolean;
+  }[];
 }): Prisma.InputJsonObject {
   return {
     status: assinatura.status,
@@ -220,10 +234,11 @@ function paraAuditoria(assinatura: {
     inicioCicloAtual: assinatura.inicioCicloAtual?.toISOString() ?? null,
     fimCicloAtual: assinatura.fimCicloAtual?.toISOString() ?? null,
     toleranciaAte: assinatura.toleranciaAte?.toISOString() ?? null,
-    adicionais: assinatura.adicionais.map(({ codigo, quantidade, precoUnitarioContratadoCentavos }) => ({
+    adicionais: assinatura.adicionais.map(({ codigo, quantidade, precoUnitarioContratadoCentavos, removerNoFimDoCiclo }) => ({
       codigo,
       quantidade,
       precoUnitarioContratadoCentavos,
+      removerNoFimDoCiclo,
     })),
   };
 }
@@ -259,7 +274,7 @@ export async function trocarAssinatura(
     const status = derivarStatus(plano.codigo, adicionais);
     const dados = {
       status,
-      precoContratadoCentavos: status === StatusAssinatura.GRATUITO ? 0 : plano.precoCentavos,
+      precoContratadoCentavos: plano.precoCentavos,
       ...resolverCobranca(status, pedido.diaVencimento, atual),
       toleranciaAte: null,
     };
@@ -286,7 +301,11 @@ export async function trocarAssinatura(
         depois: paraAuditoria({
           ...dados,
           planoCodigo: plano.codigo,
-          adicionais: adicionais.map((a) => ({ ...a, precoUnitarioContratadoCentavos: a.precoCentavos })),
+          adicionais: adicionais.map((a) => ({
+            ...a,
+            precoUnitarioContratadoCentavos: a.precoCentavos,
+            removerNoFimDoCiclo: false,
+          })),
         }),
         adicionaisRemovidos: redundantes.map((a) => a.codigo),
       },

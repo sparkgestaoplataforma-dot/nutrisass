@@ -33,7 +33,7 @@ const ADICIONAIS = [
   { id: "a-temp", codigo: "TEMPLATES_ILIMITADOS", nome: "Templates ilimitados", precoCentavos: 0, multiplicavel: false, ativo: false, efeitoJson: { tipo: "COTA_ILIMITADA", cota: "max_templates_plano" } },
 ];
 
-type Contratado = { codigo: string; quantidade: number; preco: number };
+type Contratado = { codigo: string; quantidade: number; preco: number; removerNoFimDoCiclo?: boolean };
 
 /** Assinatura gravada no banco antes da troca; `null` = clínica sem assinatura. */
 function noBanco(atual: ({ plano: string; adicionais?: Contratado[] } & Record<string, unknown>) | null) {
@@ -57,6 +57,7 @@ function noBanco(atual: ({ plano: string; adicionais?: Contratado[] } & Record<s
     adicionais.map((a) => ({
       quantidade: a.quantidade,
       precoUnitarioContratadoCentavos: a.preco,
+      removerNoFimDoCiclo: a.removerNoFimDoCiclo ?? false,
       adicional: ADICIONAIS.find((c) => c.codigo === a.codigo),
     })) as never,
   );
@@ -163,7 +164,7 @@ describe("trocarAssinatura — plano, preço e ciclo (SAASN-247)", () => {
   it("deve voltar ao GRATUITO zerando preço, vencimento, ciclo e tolerância", async () => {
     noBanco({ ...PRO_ATIVA, status: "EM_TOLERANCIA", toleranciaAte: AGORA });
 
-    await trocar({ planoCodigo: "GRATUITO", diaVencimento: 10, precoContratadoCentavos: 500, motivo: "FALTA_DE_PAGAMENTO" });
+    await trocar({ planoCodigo: "GRATUITO", diaVencimento: 10, precoContratadoCentavos: 0, motivo: "FALTA_DE_PAGAMENTO" });
 
     expect(gravado()).toEqual({
       planoId: "p-gratuito",
@@ -202,6 +203,36 @@ describe("trocarAssinatura — plano, preço e ciclo (SAASN-247)", () => {
 });
 
 describe("trocarAssinatura — catálogo (SAASN-247)", () => {
+  it("deve recusar preço no plano GRATUITO, com ou sem adicional", async () => {
+    const pedido = { planoCodigo: "GRATUITO", diaVencimento: 10, precoContratadoCentavos: 500 };
+
+    await expect(trocar(pedido)).rejects.toMatchObject({ statusCode: 422 });
+    await expect(
+      trocar({ ...pedido, adicionais: [{ codigo: "PACOTE_PROFISSIONAIS", quantidade: 1 }] }),
+    ).rejects.toMatchObject({ statusCode: 422 });
+    expect(prismaMock.assinaturaClinica.upsert).not.toHaveBeenCalled();
+  });
+
+  it("deve recusar plano pago a R$ 0: de graça é cortesia", async () => {
+    await expect(trocar({ diaVencimento: 10, precoContratadoCentavos: 0 })).rejects.toMatchObject({ statusCode: 422 });
+    noBanco(PRO_ATIVA);
+    await expect(trocar({ diaVencimento: 10, precoContratadoCentavos: 0 })).rejects.toMatchObject({ statusCode: 422 });
+    expect(prismaMock.assinaturaClinica.upsert).not.toHaveBeenCalled();
+  });
+
+  it("deve desmarcar a saída no fim do ciclo do adicional mantido, e auditar a marca", async () => {
+    const pacote = { codigo: "PACOTE_PROFISSIONAIS", quantidade: 1 };
+    noBanco({ ...PRO_ATIVA, adicionais: [{ ...pacote, preco: 1990, removerNoFimDoCiclo: true }] });
+
+    await trocar({ diaVencimento: 10, adicionais: [pacote] });
+
+    expect(prismaMock.assinaturaAdicional.upsert.mock.calls[0]![0].update).toMatchObject({ removerNoFimDoCiclo: false });
+    expect(auditado().detalhesJson).toMatchObject({
+      antes: { adicionais: [{ removerNoFimDoCiclo: true }] },
+      depois: { adicionais: [{ removerNoFimDoCiclo: false }] },
+    });
+  });
+
   it("deve retirar o adicional redundante, sem exigir o preço dele, e manter o pacote de assentos", async () => {
     const resposta = await trocar({
       diaVencimento: 10,
@@ -213,7 +244,13 @@ describe("trocarAssinatura — catálogo (SAASN-247)", () => {
 
     expect(resposta.adicionaisRemovidos).toEqual([{ codigo: "TEMPLATES_ILIMITADOS", nome: "Templates ilimitados" }]);
     expect(adicionaisGravados()).toEqual([
-      { assinaturaId: "ass-1", adicionalId: "a-prof", quantidade: 2, precoUnitarioContratadoCentavos: 2990 },
+      {
+        assinaturaId: "ass-1",
+        adicionalId: "a-prof",
+        quantidade: 2,
+        precoUnitarioContratadoCentavos: 2990,
+        removerNoFimDoCiclo: false,
+      },
     ]);
     expect(prismaMock.assinaturaAdicional.deleteMany.mock.calls[0]![0]!.where).toMatchObject({
       adicionalId: { notIn: ["a-prof"] },

@@ -81,6 +81,11 @@ describe("PUT /api/backoffice/clinicas/:clinicaId/assinatura", () => {
     expect(trocarAssinatura).toHaveBeenCalledWith(CLINICA, PEDIDO, { operadorId: "op-1", ip: "127.0.0.1" });
   });
 
+  it("deve aceitar emoji na observação", async () => {
+    vi.mocked(trocarAssinatura).mockResolvedValue({} as never);
+    expect((await chamar("PUT", CLINICA, { ...PEDIDO, observacao: "fechado 👍" })).status).toBe(200);
+  });
+
   const adicional = (extra: object) => ({ adicionais: [{ ...PEDIDO.adicionais[0], ...extra }] });
   it.each([
     ["sem atualizadoEm", { atualizadoEm: undefined }],
@@ -98,6 +103,7 @@ describe("PUT /api/backoffice/clinicas/:clinicaId/assinatura", () => {
     // O Postgres recusa o byte nulo: sem a validação, a resposta seria 500.
     ["byte nulo no plano", { planoCodigo: "PRO\0" }],
     ["byte nulo na observação", { observacao: "a\0b" }],
+    ["surrogate solto na observação", { observacao: "a\ud800b" }],
     ["campo desconhecido", { status: "ATIVA" }],
   ])("deve responder 422 para %s", async (_caso, extra) => {
     expect((await chamar("PUT", CLINICA, { ...PEDIDO, ...extra })).status).toBe(422);

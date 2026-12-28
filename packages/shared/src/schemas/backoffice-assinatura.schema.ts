@@ -20,15 +20,18 @@ export const MotivoTrocaAssinatura = {
 
 export type MotivoTrocaAssinatura = (typeof MotivoTrocaAssinatura)[keyof typeof MotivoTrocaAssinatura];
 
-/** O Postgres recusa o byte nulo em texto e em JSON: sem a checagem, a gravação responderia 500. */
-const semByteNulo = (texto: string) => !texto.includes("\0");
+/**
+ * O Postgres recusa o byte nulo e o surrogate Unicode solto (metade de um emoji): sem a checagem,
+ * a gravação responderia 500. Com a flag `u`, o par completo não casa com `\p{Surrogate}`.
+ */
+const textoGravavel = (texto: string) => !/\0|\p{Surrogate}/u.test(texto);
 
 const codigoSchema = z
   .string()
   .trim()
   .min(1, "Informe o código")
   .max(50, "Código inválido")
-  .refine(semByteNulo, "Código inválido");
+  .refine(textoGravavel, "Código inválido");
 
 /** R$ 100.000,00: barra erro de digitação e cabe com folga na coluna inteira do banco. */
 const PRECO_MAXIMO_CENTAVOS = 10_000_000;
@@ -57,7 +60,7 @@ export const trocarAssinaturaSchema = z
       .max(50, "Adicionais demais")
       .refine((lista) => new Set(lista.map((a) => a.codigo)).size === lista.length, "Há adicional repetido na lista"),
     motivo: z.nativeEnum(MotivoTrocaAssinatura),
-    observacao: z.string().trim().max(500, "Observação muito longa").refine(semByteNulo, "Observação inválida").optional(),
+    observacao: z.string().trim().max(500, "Observação muito longa").refine(textoGravavel, "Observação inválida").optional(),
   })
   .strict();
 
