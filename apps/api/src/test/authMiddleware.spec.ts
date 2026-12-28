@@ -235,7 +235,7 @@ describe("authMiddleware", () => {
   });
 
   it("401 para token do operador da plataforma, mesmo se os dois segredos forem iguais (SAASN-239)", async () => {
-    const doOperador = emitirTokenOperador("op-1");
+    const doOperador = emitirTokenOperador({ id: "op-1", versaoSessao: 0 });
     const { iat: _iat, exp: _exp, ...claims } = jwt.decode(doOperador) as jwt.JwtPayload;
     const mesmoSegredo = jwt.sign(claims, env.JWT_SECRET, { expiresIn: "8h" });
 

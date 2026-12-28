@@ -16,17 +16,19 @@ declare global {
 
 /**
  * Autentica o operador da plataforma nas rotas `/api/backoffice/*` (regra 05 §5). O operador é
- * relido do banco a cada requisição: desativá-lo pelo CLI corta o acesso na hora, mesmo com o
- * token ainda dentro da validade.
+ * relido do banco a cada requisição: desativá-lo ou trocar a senha pelo CLI corta o acesso na
+ * hora, e o token antigo (outra `versaoSessao`) não volta a valer ao reativar.
  */
 export async function operadorMiddleware(req: Request, _res: Response, next: NextFunction) {
-  const id = verificarTokenOperador(extrairBearerToken(req));
+  const { operadorId, versao } = verificarTokenOperador(extrairBearerToken(req));
 
   const operador = await prisma.operadorPlataforma.findUnique({
-    where: { id },
-    select: { id: true, nome: true, email: true, ativo: true },
+    where: { id: operadorId },
+    select: { id: true, nome: true, email: true, ativo: true, versaoSessao: true },
   });
-  if (!operador?.ativo) throw new AppError("Token inválido ou expirado", 401);
+  if (!operador?.ativo || operador.versaoSessao !== versao) {
+    throw new AppError("Token inválido ou expirado", 401);
+  }
 
   req.operador = { id: operador.id, nome: operador.nome, email: operador.email };
   next();

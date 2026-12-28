@@ -20,7 +20,7 @@ export const HASH_SEM_OPERADOR = "$2a$12$eic/wRpSzgDmB6d/ATR0nOI8PDrH3E4.HiWSmNX
 export async function loginOperadorUseCase(input: LoginInput, ip?: string): Promise<SessaoOperador> {
   const operador = await prisma.operadorPlataforma.findUnique({
     where: { email: emailOperadorSchema.parse(input.email) },
-    select: { id: true, nome: true, email: true, senha: true, ativo: true },
+    select: { id: true, nome: true, email: true, senha: true, ativo: true, versaoSessao: true },
   });
 
   const senhaConfere = await bcrypt.compare(input.senha, operador?.senha ?? HASH_SEM_OPERADOR);
@@ -37,5 +37,5 @@ export async function loginOperadorUseCase(input: LoginInput, ip?: string): Prom
     ip,
   });
 
-  return { accessToken: emitirTokenOperador(id), operador: { id, nome, email } };
+  return { accessToken: emitirTokenOperador(operador), operador: { id, nome, email } };
 }

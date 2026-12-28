@@ -12,8 +12,8 @@ interface DadosAuditoria {
   ip?: string;
 }
 
-/** `hash`, ou qualquer nome com "senha" ou "token" (`novaSenha`, `accessToken`). */
-const CHAVE_PROIBIDA = /^hash$|senha|token/i;
+/** Qualquer nome com "senha", "token" ou "hash" (`novaSenha`, `accessToken`, `hashAntigo`). */
+const CHAVE_PROIBIDA = /senha|token|hash/i;
 
 /** Cópia sem as chaves proibidas, em qualquer nível de objetos e listas. */
 function semSegredos(detalhes: Prisma.InputJsonObject): Prisma.InputJsonObject {

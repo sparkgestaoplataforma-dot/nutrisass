@@ -17,7 +17,7 @@ vi.mock("@/shared/providers/redis", () => ({
   redisDel: vi.fn(),
 }));
 
-const operador = { id: "op-1", nome: "Ana Operadora", email: "ana@nutrisaas.test", ativo: true };
+const operador = { id: "op-1", nome: "Ana Operadora", email: "ana@nutrisaas.test", ativo: true, versaoSessao: 3 };
 
 async function autenticar(token?: string) {
   const req = { headers: token ? { authorization: `Bearer ${token}` } : {} } as Request;
@@ -36,7 +36,7 @@ describe("operadorMiddleware (SAASN-239)", () => {
   });
 
   it("deve preencher req.operador só com id, nome e e-mail, sem ler o hash", async () => {
-    const { req, next, error } = await autenticar(emitirTokenOperador("op-1"));
+    const { req, next, error } = await autenticar(emitirTokenOperador(operador));
 
     expect(error).toBeUndefined();
     expect(next).toHaveBeenCalledOnce();
@@ -44,7 +44,7 @@ describe("operadorMiddleware (SAASN-239)", () => {
     expect(req.user).toBeUndefined();
     expect(prismaMock.operadorPlataforma.findUnique).toHaveBeenCalledWith({
       where: { id: "op-1" },
-      select: { id: true, nome: true, email: true, ativo: true },
+      select: { id: true, nome: true, email: true, ativo: true, versaoSessao: true },
     });
   });
 
@@ -74,14 +74,14 @@ describe("operadorMiddleware (SAASN-239)", () => {
     ["expirado", { typ: "operador" }, { audience: "backoffice", expiresIn: -1 }],
     ["com typ diferente", { typ: "access" }, { audience: "backoffice" }],
   ])("deve responder 401 a token %s", async (_caso, claims, opcoes) => {
-    const token = jwt.sign({ operadorId: "op-1", ...claims }, env.JWT_BACKOFFICE_SECRET, opcoes as jwt.SignOptions);
+    const token = jwt.sign({ operadorId: "op-1", versao: 3, ...claims }, env.JWT_BACKOFFICE_SECRET, opcoes as jwt.SignOptions);
     const { error, next } = await autenticar(token);
     expect(error?.statusCode).toBe(401);
     expect(next).not.toHaveBeenCalled();
   });
 
   it("deve responder 401 quando o operador foi desativado depois do login", async () => {
-    const token = emitirTokenOperador("op-1");
+    const token = emitirTokenOperador(operador);
     expect((await autenticar(token)).next).toHaveBeenCalledOnce();
 
     prismaMock.operadorPlataforma.findUnique.mockResolvedValue({ ...operador, ativo: false } as never);
@@ -92,9 +92,22 @@ describe("operadorMiddleware (SAASN-239)", () => {
     expect(req.operador).toBeUndefined();
   });
 
+  it("deve responder 401 ao token anterior à troca de senha ou à desativação, mesmo com o operador reativado", async () => {
+    const antigo = emitirTokenOperador(operador);
+    const atual = { ...operador, versaoSessao: 4 };
+    prismaMock.operadorPlataforma.findUnique.mockResolvedValue(atual as never);
+
+    const { error, next, req } = await autenticar(antigo);
+    expect(error).toMatchObject({ statusCode: 401, message: "Token inválido ou expirado" });
+    expect(next).not.toHaveBeenCalled();
+    expect(req.operador).toBeUndefined();
+
+    expect((await autenticar(emitirTokenOperador(atual))).next).toHaveBeenCalledOnce();
+  });
+
   it("deve responder 401 quando o operador do token não existe", async () => {
     prismaMock.operadorPlataforma.findUnique.mockResolvedValue(null);
-    expect((await autenticar(emitirTokenOperador("op-1"))).error?.statusCode).toBe(401);
+    expect((await autenticar(emitirTokenOperador(operador))).error?.statusCode).toBe(401);
   });
 
   it("getOperador deve responder 401 fora do operadorMiddleware", () => {

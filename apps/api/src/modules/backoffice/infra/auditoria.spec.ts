@@ -44,6 +44,8 @@ describe("registrarAuditoria (SAASN-239)", () => {
         accessToken: "x",
         hash: "x",
         Hash: "x",
+        passwordHash: "x",
+        hash_antigo: "x",
         nome: "Clínica",
         antes: { senhaHash: "x", valor: 1 },
         itens: [{ refresh_token: "x", id: "a" }, "texto"],

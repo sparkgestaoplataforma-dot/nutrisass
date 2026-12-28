@@ -13,7 +13,7 @@ beforeAll(async () => {
   hash = await bcrypt.hash(SENHA, 4);
 });
 
-const registro = () => ({ id: "op-1", nome: "Ana Operadora", email: "ana@nutrisaas.test", senha: hash, ativo: true });
+const registro = () => ({ id: "op-1", nome: "Ana Operadora", email: "ana@nutrisaas.test", senha: hash, ativo: true, versaoSessao: 3 });
 
 describe("loginOperadorUseCase (SAASN-239)", () => {
   beforeEach(() => {
@@ -23,14 +23,14 @@ describe("loginOperadorUseCase (SAASN-239)", () => {
     vi.restoreAllMocks();
   });
 
-  it("deve devolver o token e os dados do operador, sem hash nem ativo", async () => {
+  it("deve devolver o token com a versão da sessão e os dados do operador, sem hash nem ativo", async () => {
     const sessao = await loginOperadorUseCase({ email: "ana@nutrisaas.test", senha: SENHA }, IP);
 
     expect(sessao).toEqual({
       accessToken: expect.any(String),
       operador: { id: "op-1", nome: "Ana Operadora", email: "ana@nutrisaas.test" },
     });
-    expect(verificarTokenOperador(sessao.accessToken)).toBe("op-1");
+    expect(verificarTokenOperador(sessao.accessToken)).toEqual({ operadorId: "op-1", versao: 3 });
   });
 
   it("deve auditar o LOGIN com o IP", async () => {

@@ -236,8 +236,9 @@ function tokenDeOperador() {
     nome: "Operador",
     email: "operador@nutri.com",
     ativo: true,
+    versaoSessao: 0,
   } as never);
-  return emitirTokenOperador(id);
+  return emitirTokenOperador({ id, versaoSessao: 0 });
 }
 
 async function chamar(chave: ChaveRota, token?: string, corpo?: unknown) {
