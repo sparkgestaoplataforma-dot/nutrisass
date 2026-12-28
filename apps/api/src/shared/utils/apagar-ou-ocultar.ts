@@ -20,6 +20,7 @@ export async function apagarOuOcultar(
   }
 }
 
-function emUso(err: unknown): boolean {
+/** O banco recusou apagar porque o registro está em uso (FK RESTRICT → Prisma P2003). */
+export function emUso(err: unknown): boolean {
   return typeof err === "object" && err !== null && "code" in err && err.code === "P2003";
 }

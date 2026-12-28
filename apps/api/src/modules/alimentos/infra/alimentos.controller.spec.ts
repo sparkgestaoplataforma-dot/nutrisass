@@ -68,4 +68,24 @@ describe("alimentos.controller", () => {
       expect(res.json).toHaveBeenCalledWith({ success: true, data: { id: "alimento-1" } });
     });
   });
+
+  describe("vagas presas (SAASN-241)", () => {
+    it("deve listar as vagas presas da clínica da sessão", async () => {
+      vi.mocked(service.listarVagasPresas).mockResolvedValue([]);
+
+      await controller.listarVagasPresas(req as Request, res as Response);
+
+      expect(service.listarVagasPresas).toHaveBeenCalledWith("clinica-1");
+      expect(res.json).toHaveBeenCalledWith({ success: true, data: [] });
+    });
+
+    it("deve liberar a vaga do alimento na clínica da sessão", async () => {
+      req.params = { id: "alimento-1" };
+
+      await controller.liberarVaga(req as Request, res as Response);
+
+      expect(service.liberarVaga).toHaveBeenCalledWith("alimento-1", "clinica-1");
+      expect(res.json).toHaveBeenCalledWith({ success: true });
+    });
+  });
 });

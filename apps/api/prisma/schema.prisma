@@ -303,6 +303,10 @@ model ClinicaPaciente {
   /// ATIVO: paciente em atendimento. INATIVO: vínculo encerrado — a clínica ainda lê o
   /// próprio histórico, mas não cria nem altera registros.
   status                  StatusVinculo @default(ATIVO)
+  /// Quando o vínculo foi encerrado (SAASN-241): início da carência para liberar a vaga de
+  /// alimento presa em plano deste paciente. Preenchida com `status = INATIVO` e nula com
+  /// `status = ATIVO` (CHECK `clinica_paciente_inativacao_chk`). Uma nova vinculação limpa.
+  inativadoEm             DateTime?     @map("inativado_em")
   /// Ficha anonimizada a pedido do titular (LGPD art. 18, VI — SAASN-195): os dados
   /// pessoais da ficha foram apagados e o vínculo encerrado. Guarda só quando e quem
   /// executou, nunca os dados apagados. Uma nova vinculação repõe a ficha e limpa os dois.
