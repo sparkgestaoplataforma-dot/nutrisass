@@ -1,0 +1,70 @@
+@use '../../../styles/variables' as *;
+@use '../../../styles/mixins' as *;
+
+.container {
+  @include flex-center;
+  min-height: 100vh;
+  padding: $space-4;
+  background: $gray-900;
+}
+
+.card {
+  @include card;
+  width: 100%;
+  max-width: 400px;
+  padding: $space-10;
+}
+
+.title {
+  @include heading-xl;
+  text-align: center;
+  margin-bottom: $space-2;
+}
+
+.subtitle {
+  font-size: $font-size-sm;
+  color: $gray-500;
+  text-align: center;
+  margin-bottom: $space-8;
+}
+
+.form {
+  @include flex-col;
+  gap: $space-5;
+}
+
+.field {
+  @include flex-col;
+  gap: $space-2;
+
+  label {
+    font-size: $font-size-sm;
+    font-weight: $font-weight-medium;
+    color: $gray-700;
+  }
+
+  input {
+    @include input-base;
+  }
+}
+
+.error {
+  font-size: $font-size-xs;
+  color: $danger;
+}
+
+.apiError {
+  background: rgba($danger, 0.1);
+  color: $danger;
+  padding: $space-3;
+  border-radius: $radius-sm;
+  font-size: $font-size-sm;
+  text-align: center;
+}
+
+.submitBtn {
+  @include btn($gray-900);
+  width: 100%;
+  padding: $space-3;
+  font-size: $font-size-base;
+}

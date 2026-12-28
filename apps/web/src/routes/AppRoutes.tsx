@@ -1,3 +1,4 @@
+import { lazy, Suspense } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { ProtectedRoute } from './ProtectedRoute';
 import { ClinicalRoute } from './ClinicalRoute';
@@ -24,6 +25,14 @@ import { AvaliacaoDetalhesPage } from '@/pages/Pacientes/AvaliacaoDetalhes/Avali
 import { ComparativoPage } from '@/pages/Pacientes/Comparativo/ComparativoPage';
 import { ConsentimentoPage } from '@/pages/Consentimento/ConsentimentoPage';
 import { RevogarConsentimentoPage } from '@/pages/Consentimento/RevogarConsentimentoPage';
+
+/**
+ * Painel do operador da plataforma (regra 05 §5): bundle à parte. Nunca importe nada de
+ * `pages/Backoffice` estaticamente aqui, senão ele entra no chunk principal.
+ */
+const BackofficeApp = lazy(() =>
+  import('@/pages/Backoffice/BackofficeApp').then((m) => ({ default: m.BackofficeApp })),
+);
 
 export function AppRoutes() {
   return (
@@ -83,6 +92,16 @@ export function AppRoutes() {
             </Route>
           </Route>
         </Route>
+
+        {/* Painel do operador: sessão própria, sem relação com as rotas protegidas das clínicas */}
+        <Route
+          path="/backoffice/*"
+          element={
+            <Suspense fallback={<p role="status">Carregando...</p>}>
+              <BackofficeApp />
+            </Suspense>
+          }
+        />
 
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
