@@ -1,4 +1,4 @@
-import type { Perfil, StatusAssinatura, TipoClinica } from "../constants/enums.js";
+import type { MotivoInativacao, Perfil, StatusAssinatura, StatusVinculo, TipoClinica } from "../constants/enums.js";
 import type { CodigoErro } from "../constants/erros.js";
 import type { ChaveCota, ChaveRecurso, CotasClinica, EfeitoAdicional, RecursosClinica } from "../constants/limites.js";
 
@@ -170,4 +170,58 @@ export interface MinhaAssinatura {
   proximoVencimento: string | null;
   /** ISO 8601; preenchido só quando a assinatura está `EM_TOLERANCIA`. */
   toleranciaAte: string | null;
+}
+
+/**
+ * Item de `GET /api/backoffice/clinicas` (SAASN-245). Só dados cadastrais e a assinatura da
+ * clínica: o painel do operador nunca recebe dado de paciente (regra 05 §5).
+ */
+export interface ClinicaBackoffice {
+  id: string;
+  nome: string;
+  cnpj: string | null;
+  tipo: TipoClinica;
+  /** `false` = clínica suspensa. */
+  ativa: boolean;
+  /** ISO 8601. */
+  criadoEm: string;
+  /** Plano contratado; o Gratuito quando a clínica não tem assinatura. */
+  plano: { codigo: string; nome: string };
+  status: StatusAssinatura;
+  proprietario: { usuarioId: string; nome: string; email: string } | null;
+}
+
+/** Pessoa da equipe no detalhe da clínica: sem CPF e sem os vínculos dela com outras clínicas. */
+export interface MembroEquipeBackoffice {
+  usuarioId: string;
+  nome: string;
+  email: string;
+  perfil: Perfil;
+  status: StatusVinculo;
+  /** Preenchidos só com o vínculo `INATIVO`. */
+  motivoInativacao: MotivoInativacao | null;
+  /** ISO 8601. */
+  inativadoEm: string | null;
+}
+
+/** Uso da clínica em números. Nunca nomes nem registros individuais (LGPD, regra 05 §5). */
+export interface ContadoresClinicaBackoffice {
+  pacientesAtivos: number;
+  pacientesInativos: number;
+  agendamentos: number;
+  /** Planos alimentares de pacientes, sem os modelos. */
+  planosAlimentares: number;
+  modelosPlanoAlimentar: number;
+  questionariosAtivos: number;
+}
+
+/** Resposta de `GET /api/backoffice/clinicas/:clinicaId` (SAASN-245). */
+export interface ClinicaDetalheBackoffice extends ClinicaBackoffice {
+  telefone: string | null;
+  email: string | null;
+  endereco: string | null;
+  equipe: MembroEquipeBackoffice[];
+  contadores: ContadoresClinicaBackoffice;
+  /** Os mesmos limites que o proprietário vê em `/assinaturas/meus-limites`. */
+  limites: MeusLimites;
 }
