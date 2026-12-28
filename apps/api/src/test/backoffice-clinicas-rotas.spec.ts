@@ -84,6 +84,9 @@ describe("GET /api/backoffice/clinicas", () => {
     "ativa=sim",
     "planoCodigo=",
     "busca=a&busca=b",
+    // O Postgres recusa o byte nulo: sem a validação, a resposta seria 500.
+    "busca=vida%00",
+    "planoCodigo=PLUS%00",
     "ativo=false",
   ])("deve responder 422 para a query inválida %s", async (query) => {
     const resposta = await get(`?${query}`);

@@ -1,6 +1,9 @@
 import { z } from "zod";
 import { StatusAssinatura } from "../constants/enums.js";
 
+/** O Postgres recusa o byte nulo em texto: sem esta checagem, a consulta responderia 500. */
+const semByteNulo = (texto: string) => !texto.includes("\0");
+
 /** Query de `GET /api/backoffice/clinicas` (SAASN-245). Parâmetro desconhecido é recusado. */
 export const listarClinicasBackofficeQuerySchema = z
   .object({
@@ -9,9 +12,16 @@ export const listarClinicasBackofficeQuerySchema = z
       .string()
       .trim()
       .max(100, "Busca muito longa")
+      .refine(semByteNulo, "Busca inválida")
       .optional()
       .transform((busca) => busca || undefined),
-    planoCodigo: z.string().trim().min(1, "Informe o código do plano").max(50, "Código de plano inválido").optional(),
+    planoCodigo: z
+      .string()
+      .trim()
+      .min(1, "Informe o código do plano")
+      .max(50, "Código de plano inválido")
+      .refine(semByteNulo, "Código de plano inválido")
+      .optional(),
     status: z.nativeEnum(StatusAssinatura).optional(),
     /** `false` = clínica suspensa. */
     ativa: z
