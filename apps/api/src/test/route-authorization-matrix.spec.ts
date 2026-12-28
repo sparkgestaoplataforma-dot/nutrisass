@@ -429,6 +429,16 @@ describe("matriz de autorização de rotas (SAASN-212)", () => {
       expect(chamadasAoBanco()).toEqual([]);
     });
 
+    it.each([
+      ["corpo que não é objeto", CORPO_INVALIDO],
+      ["sem senha", { email: "operador@nutri.com" }],
+      ["e-mail inválido", { email: "operador", senha: "senha-bem-comprida-1" }],
+    ])("o login responde 422 a %s, sem chegar ao controller", async (_caso, corpo) => {
+      const resposta = await chamar("POST /api/backoffice/auth/login", undefined, corpo);
+      expect(resposta.status, JSON.stringify(resposta.body)).toBe(422);
+      expect(resposta.body?.rotaAlcancada).toBeUndefined();
+    });
+
     it.each([...casosSessao, ...casosClinica])("%s responde 401 ao token do operador", async (chave) => {
       const resposta = await chamar(chave, tokenDeOperador(), corpoInvalido(chave));
       expect(resposta.status, JSON.stringify(resposta.body)).toBe(401);

@@ -70,7 +70,10 @@ export async function desativarOperador(email: string): Promise<OperadorResumo> 
   return prisma.operadorPlataforma.update({ where: { id }, data: { ativo: false }, select: SELECT_OPERADOR });
 }
 
-/** Desfaz a desativação. A senha continua a mesma: se vazou, redefina antes de reativar. */
+/**
+ * Desfaz a desativação. A senha continua a mesma, e os tokens emitidos antes voltam a valer até
+ * expirar. Num vazamento, redefina a senha e só reative depois de `JWT_BACKOFFICE_EXPIRES_IN`.
+ */
 export async function reativarOperador(email: string): Promise<OperadorResumo> {
   const id = await idPeloEmail(email);
   return prisma.operadorPlataforma.update({ where: { id }, data: { ativo: true }, select: SELECT_OPERADOR });
