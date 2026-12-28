@@ -214,7 +214,9 @@ export const MATRIZ_ROTAS: Record<ChaveRota, DeclaracaoRota> = {
   "POST /api/consentimentos/revogacao/validar": publica("consentimentoRateLimiter"),
   "POST /api/consentimentos/revogar": publica("consentimentoRateLimiter"),
 
-  // ----- Painel do operador da plataforma (SAASN-239) -----
+  // ----- Painel do operador da plataforma (SAASN-239, SAASN-245) -----
   "POST /api/backoffice/auth/login": publica("backofficeLoginRateLimiter"),
   "GET /api/backoffice/auth/me": OPERADOR,
+  "GET /api/backoffice/clinicas": OPERADOR,
+  "GET /api/backoffice/clinicas/:clinicaId": OPERADOR,
 };

@@ -61,7 +61,9 @@ function veStatusDeCobranca(ator: AtorDosLimites): boolean {
  * Limites efetivos e uso atual da clínica da sessão (SAASN-209), para a interface
  * antecipar o `402` (`GET /api/assinaturas/meus-limites`).
  *
- * - `clinicaId` e `ator` vêm sempre da sessão (controller), nunca da query ou do body.
+ * - Nas rotas das clínicas, `clinicaId` e `ator` vêm sempre da sessão (controller), nunca da
+ *   query ou do body. Só o painel do operador (`detalharClinica`, SAASN-245) passa a clínica
+ *   da URL, atrás do `operadorMiddleware`.
  * - Os limites vêm do cache (`obterEntitlements`): a tela só lê. A trava de verdade
  *   continua sendo o `assertQuota`/`featureGuard` (regra 05).
  * - O uso sai do mesmo contador da trava (`contarUso`), sem regra de contagem própria.

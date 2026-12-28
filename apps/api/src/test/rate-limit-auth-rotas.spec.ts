@@ -12,6 +12,7 @@ import { errorHandler } from "@/shared/middlewares/errorHandler";
  */
 vi.mock("@/shared/middlewares/validate", () => ({
   validate: () => (_req: unknown, _res: unknown, next: () => void) => next(),
+  validateQuery: () => (_req: unknown, _res: unknown, next: () => void) => next(),
 }));
 vi.mock("@/modules/auth/infra/auth.controller", () => {
   const falha = (_req: unknown, res: express.Response) => res.status(401).json({ success: false });
