@@ -892,20 +892,22 @@ model AssinaturaAdicional {
 
 /// Cortesia concedida pelo operador da plataforma: sobrepõe cotas e/ou recursos do
 /// plano (só as chaves informadas). `validoAte` nulo = por tempo indeterminado.
-/// `criadoPorOperadorId` ganha FK quando `OperadorPlataforma` existir (Fase 3).
+/// `criadoPorOperadorId` é nulo nas cortesias anteriores ao painel do operador (SAASN-238).
 model CortesiaClinica {
-  id                  String    @id @default(uuid())
-  clinicaId           String    @map("clinica_id")
-  clinica             Clinica   @relation(fields: [clinicaId], references: [id], onDelete: Restrict)
-  cotasJson           Json?     @map("cotas_json")
-  recursosJson        Json?     @map("recursos_json")
+  id                  String              @id @default(uuid())
+  clinicaId           String              @map("clinica_id")
+  clinica             Clinica             @relation(fields: [clinicaId], references: [id], onDelete: Restrict)
+  cotasJson           Json?               @map("cotas_json")
+  recursosJson        Json?               @map("recursos_json")
   motivo              String
-  validoAte           DateTime? @map("valido_ate")
-  criadoPorOperadorId String?   @map("criado_por_operador_id")
-  criadoEm            DateTime  @default(now()) @map("criado_em")
-  atualizadoEm        DateTime  @updatedAt @map("atualizado_em")
+  validoAte           DateTime?           @map("valido_ate")
+  criadoPorOperadorId String?             @map("criado_por_operador_id")
+  criadoPorOperador   OperadorPlataforma? @relation(fields: [criadoPorOperadorId], references: [id], onDelete: Restrict)
+  criadoEm            DateTime            @default(now()) @map("criado_em")
+  atualizadoEm        DateTime            @updatedAt @map("atualizado_em")
 
   @@index([clinicaId])
+  @@index([criadoPorOperadorId])
   @@map("cortesias_clinicas")
 }
 
@@ -950,4 +952,46 @@ model FaturaItem {
 
   @@index([faturaId])
   @@map("faturas_itens")
+}
+
+/// Operador do painel `/backoffice` (regra 05 §5): identidade própria, fora de `Usuario` e
+/// de qualquer clínica. Criado só pelo CLI (`npm run backoffice:operador`). Nunca é apagado,
+/// só desativado (`ativo = false`), porque a auditoria aponta para ele.
+model OperadorPlataforma {
+  id           String   @id @default(uuid())
+  nome         String
+  /// Sempre normalizado (sem espaços nas pontas e em minúsculas).
+  email        String   @unique
+  /// Hash bcrypt (custo 12), nunca a senha.
+  senha        String
+  ativo        Boolean  @default(true)
+  /// Vai no token do operador e sobe ao trocar a senha e ao desativar: token com outra versão
+  /// é recusado, mesmo dentro da validade. É um número, e não uma data, para não depender do
+  /// relógio de quem roda o CLI.
+  versaoSessao Int      @default(0) @map("versao_sessao")
+  criadoEm     DateTime @default(now()) @map("criado_em")
+  atualizadoEm DateTime @updatedAt @map("atualizado_em")
+
+  auditorias       BackofficeAuditLog[]
+  cortesiasCriadas CortesiaClinica[]
+
+  @@map("operadores_plataforma")
+}
+
+/// Auditoria das ações dos operadores. Só cresce: sem `atualizadoEm`, e o código nunca edita
+/// nem apaga uma linha. `detalhesJson` não guarda senha, token nem dado clínico.
+model BackofficeAuditLog {
+  id           String             @id @default(uuid())
+  operadorId   String             @map("operador_id")
+  operador     OperadorPlataforma @relation(fields: [operadorId], references: [id], onDelete: Restrict)
+  acao         String
+  alvoTipo     String             @map("alvo_tipo")
+  alvoId       String?            @map("alvo_id")
+  detalhesJson Json?              @map("detalhes_json")
+  ip           String?
+  criadoEm     DateTime           @default(now()) @map("criado_em")
+
+  @@index([operadorId, criadoEm])
+  @@index([alvoTipo, alvoId])
+  @@map("backoffice_audit_logs")
 }

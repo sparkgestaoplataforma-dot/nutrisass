@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import type { StringValue } from 'ms';
 import { lerTrustProxyHops } from './trust-proxy.js';
+import { SEGREDO_BACKOFFICE_PADRAO } from './validar-env-backoffice.js';
 
 export const env = {
   PORT: Number(process.env.API_PORT) || 3333,
@@ -13,6 +14,12 @@ export const env = {
   JWT_SECRET: process.env.JWT_SECRET || 'dev-secret',
   JWT_EXPIRES_IN: (process.env.JWT_EXPIRES_IN || '15m') as StringValue,
   JWT_REFRESH_EXPIRES_IN: (process.env.JWT_REFRESH_EXPIRES_IN || '7d') as StringValue,
+  /**
+   * Token do operador da plataforma (`/api/backoffice/*`): segredo separado do das clínicas.
+   * Em produção, o `server.ts` recusa o padrão e o valor igual ao `JWT_SECRET`.
+   */
+  JWT_BACKOFFICE_SECRET: process.env.JWT_BACKOFFICE_SECRET || SEGREDO_BACKOFFICE_PADRAO,
+  JWT_BACKOFFICE_EXPIRES_IN: (process.env.JWT_BACKOFFICE_EXPIRES_IN || '8h') as StringValue,
   /** URL pública do frontend, base dos links enviados por e-mail (consentimento, senha). */
   APP_WEB_URL: (process.env.APP_WEB_URL || 'http://localhost:5173').replace(/\/+$/, ''),
   /** Validade do link de consentimento, em horas (padrão: 7 dias). */

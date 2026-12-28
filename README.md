@@ -72,6 +72,19 @@ npx tsx prisma/seed.ts    # Criar dados iniciais
 
 Da raiz, `npm run db:seed` compila o `@nutricao/shared` antes da seed.
 
+### Operadores do painel (`/backoffice`)
+
+O operador da plataforma não é um usuário de clínica e só é criado pelo terminal, da raiz do repositório:
+
+```bash
+npm run backoffice:operador --workspace=@nutricao/api -- criar
+npm run backoffice:operador --workspace=@nutricao/api -- redefinir-senha <email>
+npm run backoffice:operador --workspace=@nutricao/api -- desativar <email>
+npm run backoffice:operador --workspace=@nutricao/api -- reativar <email>
+```
+
+O comando mostra em qual banco vai gravar (`DATABASE_URL` do shell ou do `apps/api/.env`) e pede a senha sem mostrá-la na tela. Nunca passe a senha na linha de comando. Em produção, defina antes o `JWT_BACKOFFICE_SECRET`, diferente do `JWT_SECRET`: sem ele a API não sobe.
+
 ### Rodar
 
 ```bash
