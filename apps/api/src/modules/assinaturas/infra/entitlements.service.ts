@@ -95,7 +95,8 @@ function validarPorChave<S extends Record<string, ZodTypeAny>>(
   return validos;
 }
 
-function paraPlano(
+/** Plano com os JSONs validados chave por chave; a inválida fica de fora (falha fechada). */
+export function paraPlano(
   plano: { codigo: string; cotasJson: unknown; recursosJson: unknown },
   clinicaId: string,
 ): PlanoParaLimites {

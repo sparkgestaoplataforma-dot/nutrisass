@@ -214,4 +214,6 @@ export const MATRIZ_ROTAS: Record<ChaveRota, DeclaracaoRota> = {
   // ----- Painel do operador da plataforma (SAASN-239) -----
   "POST /api/backoffice/auth/login": publica("backofficeLoginRateLimiter"),
   "GET /api/backoffice/auth/me": OPERADOR,
+  "GET /api/backoffice/clinicas/:clinicaId/assinatura": OPERADOR,
+  "PUT /api/backoffice/clinicas/:clinicaId/assinatura": OPERADOR,
 };
