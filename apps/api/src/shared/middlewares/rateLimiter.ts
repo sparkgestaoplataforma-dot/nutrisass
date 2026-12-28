@@ -84,6 +84,22 @@ export const loginRateLimiter = rateLimit({
   },
 });
 
+/**
+ * Login do operador da plataforma (`POST /backoffice/auth/login`): mesmos limites do login das
+ * clínicas, com contagem própria (SAASN-239).
+ */
+export const backofficeLoginRateLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 10,
+  skipSuccessfulRequests: true,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    message: "Muitas tentativas de acesso ao painel. Aguarde alguns minutos e tente novamente.",
+  },
+});
+
 /** Renovação de sessão: 30 req/min por IP, com contagem própria (não somada a outras rotas). */
 export const refreshRateLimiter = rateLimit({
   windowMs: 60 * 1000,

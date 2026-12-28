@@ -10,7 +10,7 @@ import {
 } from "@/modules/backoffice/domain/operador.schema";
 
 /** Acima do custo 10 de `Usuario`: é conta de alto privilégio e o login é raro. */
-const CUSTO_BCRYPT = 12;
+export const CUSTO_BCRYPT = 12;
 
 /** Derruba os tokens já emitidos: o login grava a versão no token, e a sessão exige a atual. */
 const INVALIDAR_SESSOES = { versaoSessao: { increment: 1 } } as const;

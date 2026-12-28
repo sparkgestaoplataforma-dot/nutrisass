@@ -58,8 +58,9 @@
 ## 5. Painel do Operador da Plataforma (`/backoffice`, Fase 3) e Fronteira LGPD
 - **Segurança separada**:
   - Credenciais na tabela `OperadorPlataforma` (nunca em `Usuario` de clínica). Pode haver vários operadores, cada um com login próprio e os mesmos poderes por enquanto.
-  - Rotas em `/api/backoffice/*` usam `operadorMiddleware` validando `JWT_BACKOFFICE_SECRET` e claim `aud: 'backoffice'`.
-  - Toda ação administrativa gera registro obrigatório em `BackofficeAuditLog` (`operadorId`).
+  - Rotas em `/api/backoffice/*` usam `operadorMiddleware` validando `JWT_BACKOFFICE_SECRET` e as claims `aud: 'backoffice'` e `typ: 'operador'`. A única exceção é o login (`POST /api/backoffice/auth/login`), público e com limiter próprio.
+  - O token do operador **não tem refresh** nem logout no servidor: dura `JWT_BACKOFFICE_EXPIRES_IN` (8h) e sair é descartá-lo no cliente. O token leva a `OperadorPlataforma.versaoSessao`, que sobe ao trocar a senha e ao desativar. O `operadorMiddleware` relê `ativo` e a versão a cada requisição: as duas ações pelo CLI cortam o acesso na hora, e o token antigo não volta a valer ao reativar.
+  - Toda ação administrativa gera registro obrigatório em `BackofficeAuditLog` (`operadorId`), por `registrarAuditoria(tx, ...)` (`modules/backoffice/infra/auditoria.ts`) com o **mesmo `tx`** da mudança. A ação entra em `ACOES_BACKOFFICE`. O helper retira dos `detalhes` toda chave com "senha", "token" ou "hash" no nome; dado clínico nominal nunca é passado a ele.
   - No frontend, as telas `/backoffice/*` usam `React.lazy` e store de sessão separada (`backofficeAuthStore`).
 - **Proibição LGPD / CFN**:
   - Endpoints de `/api/backoffice/*` **JAMAIS** retornam dados clínicos nominais (`Paciente` individual, `EvolucaoClinica`, `Medida`, `SolicitacaoExame`, `PlanoAlimentar` de paciente, `Avaliacao`) nem termos/aceites nominais. Só contadores agregados (`_count`) e dados cadastrais/financeiros da clínica.

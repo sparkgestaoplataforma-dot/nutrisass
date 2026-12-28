@@ -1,0 +1,17 @@
+import { Router } from "express";
+import { loginSchema } from "@nutricao/shared";
+import { validate } from "@/shared/middlewares/validate";
+import { operadorMiddleware } from "@/shared/middlewares/operadorMiddleware";
+import { backofficeLoginRateLimiter } from "@/shared/middlewares/rateLimiter";
+import * as authController from "./backoffice-auth.controller";
+
+/**
+ * Painel do operador da plataforma (regra 05 §5). Não usa o `authMiddleware` das clínicas:
+ * fora o login, toda rota daqui exige o `operadorMiddleware`.
+ */
+const router = Router();
+
+router.post("/auth/login", backofficeLoginRateLimiter, validate(loginSchema), authController.login);
+router.get("/auth/me", operadorMiddleware, authController.me);
+
+export { router as backofficeRoutes };
