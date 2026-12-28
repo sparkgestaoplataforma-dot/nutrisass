@@ -43,7 +43,7 @@ async function novoPaciente(clinicaId: string, nome = "Maria Silva") {
   return { id, cpf };
 }
 
-type Item = { alimentoId: string; medidaCaseiraId?: string; quantidade?: number; calorias?: number | null };
+type Item = { alimentoId: string; medidaCaseiraId?: string; unidade?: string; quantidade?: number; calorias?: number | null };
 
 function novoPlano(clinicaId: string, usuarioId: string, pacienteId: string | null, itens: Item[]) {
   return prisma.planoAlimentar.create({
@@ -117,7 +117,7 @@ describe("vagas presas em planos de pacientes inativos", () => {
     const alimento = await novoAlimento(clinicaId);
     const paciente = await novoPaciente(clinicaId);
     const plano = await novoPlano(clinicaId, proprietarioId, paciente.id, [
-      { alimentoId: alimento.id, medidaCaseiraId: alimento.medidasCaseiras[0].id, quantidade: 2, calorias: null },
+      { alimentoId: alimento.id, medidaCaseiraId: alimento.medidasCaseiras[0].id, unidade: "Fatia", quantidade: 2, calorias: null },
       { alimentoId: alimento.id, quantidade: 100, calorias: 999 },
     ]);
     await excluir(alimento.id, clinicaId);
@@ -126,10 +126,11 @@ describe("vagas presas em planos de pacientes inativos", () => {
     // Ficha anonimizada: sem carência.
     await liberarVaga(alimento.id, clinicaId);
 
-    const livre = { alimentoId: null, medidaCaseiraId: null, alimento: "Pão da casa", unidade: "g" };
+    const livre = { alimentoId: null, medidaCaseiraId: null, alimento: "Pão da casa" };
     const [comMedida, emGramas] = await itensDo(plano.id);
-    expect(comMedida).toMatchObject({ ...livre, quantidade: 2, calorias: 150, proteinas: 4.8, carboidratos: 30, gorduras: 1.8 });
-    expect(emGramas).toMatchObject({ ...livre, quantidade: 100, calorias: 999, proteinas: 8 });
+    // A medida caseira some com o alimento: o peso dela fica na unidade (60 g de pão, e não "2 Fatia").
+    expect(comMedida).toMatchObject({ ...livre, unidade: "Fatia (30g)", quantidade: 2, calorias: 150, proteinas: 4.8, carboidratos: 30, gorduras: 1.8 });
+    expect(emGramas).toMatchObject({ ...livre, unidade: "g", quantidade: 100, calorias: 999, proteinas: 8 });
   });
 
   it("deve recusar na carência e recomeçá-la ao vincular e inativar o paciente de novo", async () => {

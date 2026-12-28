@@ -241,11 +241,23 @@ function selectPlanoDoItem(clinicaId: string) {
 
 type UsoEmPlano = Prisma.PlanoAlimentoGetPayload<{ select: ReturnType<typeof selectPlanoDoItem> }>;
 
-/** Fim da carência do paciente inativo; `null` se a ficha foi anonimizada (libera na hora). */
+const FUSO_BRASILIA = "America/Sao_Paulo";
+
+/** Meia-noite, em Brasília (UTC-3, sem horário de verão), do dia em que `data` caiu. */
+function inicioDoDia(data: Date): Date {
+  // "en-CA" formata como AAAA-MM-DD.
+  return new Date(`${data.toLocaleDateString("en-CA", { timeZone: FUSO_BRASILIA })}T00:00:00-03:00`);
+}
+
+/**
+ * Fim da carência do paciente inativo; `null` se a ficha foi anonimizada (libera na hora).
+ * Conta por dia, e não pela hora da inativação: a mensagem e a tela mostram só a data, e nela
+ * a vaga já precisa poder ser liberada.
+ */
 function fimDaCarencia(vinculo: { inativadoEm: Date | null; anonimizadoEm: Date | null }, agora: Date): Date | null {
   if (vinculo.anonimizadoEm) return null;
   // O banco garante a data em todo vínculo INATIVO; sem ela, a carência conta de agora.
-  const fim = new Date(vinculo.inativadoEm ?? agora);
+  const fim = inicioDoDia(vinculo.inativadoEm ?? agora);
   fim.setUTCDate(fim.getUTCDate() + CARENCIA_LIBERAR_VAGA_DIAS);
   return fim;
 }
@@ -319,20 +331,33 @@ function macrosQueFaltam(
   item: Macros & { quantidade: number; medidaCaseira: { quantidadeEmGramas: number } | null },
   alimento: Macros,
 ): Partial<Macros> {
-  const gramas = item.quantidade * (item.medidaCaseira?.quantidadeEmGramas ?? 1);
+  const fator = (item.quantidade * (item.medidaCaseira?.quantidadeEmGramas ?? 1)) / 100;
   const faltam: Partial<Macros> = {};
   for (const macro of MACROS) {
     const por100g = alimento[macro];
     if (item[macro] === null && por100g !== null) {
-      faltam[macro] = Math.round(((por100g * gramas) / 100) * 10) / 10;
+      faltam[macro] = Math.round(por100g * fator * 10) / 10;
     }
   }
   return faltam;
 }
 
 /**
- * Libera a vaga presa: os itens dos planos viram item livre (nome, quantidade, unidade e macros
- * ficam no histórico) e o alimento é apagado do cadastro. Pacientes e planos não mudam.
+ * Unidade com o peso da medida caseira ("Fatia" → "Fatia (30g)", como no seletor do montador).
+ * A medida é apagada junto com o alimento: sem isto, "2 Fatia" deixaria de dizer que são 60 g.
+ * `undefined` se não há o que acrescentar: sem medida, peso já escrito ou medida de 1 g ("g", "ml").
+ */
+function unidadeComPeso(unidade: string, medidaCaseira: { quantidadeEmGramas: number } | null): string | undefined {
+  if (!medidaCaseira || medidaCaseira.quantidadeEmGramas === 1) return undefined;
+  const peso = String(medidaCaseira.quantidadeEmGramas);
+  const jaTemPeso = new RegExp(`(^|[^\\d.,])${peso.replace(".", "[.,]")}\\s*g\\b`, "i").test(unidade);
+  return jaTemPeso ? undefined : `${unidade.trim()} (${peso}g)`;
+}
+
+/**
+ * Libera a vaga presa: os itens dos planos viram item livre (nome, quantidade, unidade com o
+ * peso da medida caseira e macros ficam no histórico) e o alimento é apagado do cadastro.
+ * Pacientes e planos não mudam.
  *
  * Não usa `apagarOuOcultar`: dentro da transação, o erro de FK aborta tudo no Postgres. É o que
  * se quer aqui: se surgir uma referência nova no meio, nada é gravado e a resposta é 409.
@@ -352,6 +377,7 @@ export async function liberarVaga(id: string, clinicaId: string): Promise<void> 
             select: {
               id: true,
               quantidade: true,
+              unidade: true,
               calorias: true,
               proteinas: true,
               carboidratos: true,
@@ -381,7 +407,7 @@ export async function liberarVaga(id: string, clinicaId: string): Promise<void> 
         );
       }
       if (vaga.liberavelEm) {
-        const data = vaga.liberavelEm.toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" });
+        const data = vaga.liberavelEm.toLocaleDateString("pt-BR", { timeZone: FUSO_BRASILIA });
         throw new AppError(
           `A vaga só pode ser liberada ${CARENCIA_LIBERAR_VAGA_DIAS} dias depois da inativação do paciente: a partir de ${data}.`,
           409,
@@ -389,9 +415,10 @@ export async function liberarVaga(id: string, clinicaId: string): Promise<void> 
       }
 
       for (const item of itens) {
-        const macros = macrosQueFaltam(item, alimento);
-        if (Object.keys(macros).length > 0) {
-          await tx.planoAlimento.updateMany({ where: { id: item.id }, data: macros });
+        const unidade = unidadeComPeso(item.unidade, item.medidaCaseira);
+        const historico = { ...macrosQueFaltam(item, alimento), ...(unidade && { unidade }) };
+        if (Object.keys(historico).length > 0) {
+          await tx.planoAlimento.updateMany({ where: { id: item.id }, data: historico });
         }
       }
       await tx.planoAlimento.updateMany({

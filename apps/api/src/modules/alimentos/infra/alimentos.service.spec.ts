@@ -204,6 +204,7 @@ describe("alimentos.service", () => {
         proteinas: 1,
         carboidratos: 2,
         gorduras: 3,
+        unidade: "g",
         medidaCaseira: null,
         ...campos,
         opcaoRefeicao: {
@@ -271,7 +272,8 @@ describe("alimentos.service", () => {
 
         expect(vaga).toMatchObject({
           podeLiberar: false,
-          liberavelEm: new Date(AGORA.getTime() + 20 * DIA).toISOString(),
+          // Meia-noite de Brasília do 30º dia, e não a hora em que o paciente foi inativado.
+          liberavelEm: "2027-01-30T03:00:00.000Z",
         });
       });
 
@@ -336,12 +338,40 @@ describe("alimentos.service", () => {
 
       it("deve considerar os gramas da medida caseira ao completar os macros", async () => {
         preparar(
-          alimentoOculto([item("i1", {}, { quantidade: 2, calorias: null, medidaCaseira: { quantidadeEmGramas: 30 } })]),
+          alimentoOculto([item("i1", {}, { quantidade: 2, calorias: null, unidade: "Fatia", medidaCaseira: { quantidadeEmGramas: 30 } })]),
         );
 
         await liberarVaga(mockAlimentoId, mockClinicaId);
 
-        expect(txMock.planoAlimento.updateMany).toHaveBeenCalledWith({ where: { id: "i1" }, data: { calorias: 150 } });
+        expect(txMock.planoAlimento.updateMany).toHaveBeenCalledWith({
+          where: { id: "i1" },
+          data: { calorias: 150, unidade: "Fatia (30g)" },
+        });
+      });
+
+      it("deve arredondar o macro que falta como o montador de plano (calcMacrosPorGramas no web)", async () => {
+        preparar(alimentoOculto([item("i1", {}, { quantidade: 35, calorias: null })], { calorias: 101 }));
+
+        await liberarVaga(mockAlimentoId, mockClinicaId);
+
+        expect(txMock.planoAlimento.updateMany).toHaveBeenCalledWith({ where: { id: "i1" }, data: { calorias: 35.3 } });
+      });
+
+      it.each([
+        ["Fatia", 30, "Fatia (30g)"],
+        ["Fatia (média)", 30, "Fatia (média) (30g)"],
+        ["Colher", 12.5, "Colher (12.5g)"],
+        ["Copo 200ml", 206, "Copo 200ml (206g)"],
+        ["Pedaço (30 g)", 30, undefined],
+        ["g", 1, undefined],
+        ["ml", 1, undefined],
+      ])("deve guardar na unidade o peso da medida caseira: %s de %s g", async (unidade, quantidadeEmGramas, esperada) => {
+        preparar(alimentoOculto([item("i1", {}, { quantidade: 2, unidade, medidaCaseira: { quantidadeEmGramas } })]));
+
+        await liberarVaga(mockAlimentoId, mockClinicaId);
+
+        const gravadas = txMock.planoAlimento.updateMany.mock.calls.map(([args]) => args?.data).filter((data) => data && "unidade" in data);
+        expect(gravadas).toEqual(esperada ? [{ unidade: esperada }] : []);
       });
 
       it("deve recusar com 409 e a data quando o paciente está inativo há 29 dias", async () => {
@@ -352,6 +382,18 @@ describe("alimentos.service", () => {
           message: expect.stringContaining("11/01/2027"),
         });
         esperarNadaGravado();
+      });
+
+      it.each([
+        ["no fim da tarde", "2026-12-11T20:00:00.000Z"],
+        // 23h de 11/12 em Brasília, já 12/12 em UTC.
+        ["tarde da noite", "2026-12-12T02:00:00.000Z"],
+      ])("deve liberar no dia informado mesmo que a inativação tenha sido %s", async (_caso, inativadoEm) => {
+        preparar(alimentoOculto([item("i1", { vinculo: inativoHa(0, { inativadoEm: new Date(inativadoEm) }) })]));
+
+        await liberarVaga(mockAlimentoId, mockClinicaId);
+
+        expect(txMock.alimento.delete).toHaveBeenCalledOnce();
       });
 
       it("deve recusar com 409 quando um dos pacientes ainda está na carência", async () => {
