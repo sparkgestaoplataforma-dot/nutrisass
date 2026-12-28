@@ -129,14 +129,27 @@ describe("clinicas-backoffice.service — listarClinicas (SAASN-245)", () => {
     expect(JSON.stringify(where)).not.toMatch(/paciente/i);
   });
 
-  it.each(["12.345.678/0001-90", "12345678000190", " 12345678/0001-90 "])(
-    "deve buscar o CNPJ %j nos dois formatos em que ele é gravado",
+  it.each([
+    ["12.345.678/0001-90", "12345678000190%"],
+    ["12345678000190", "12345678000190%"],
+    [" 12345678/0001-90 ", "12345678000190%"],
+    ["12.345.678", "12345678%"],
+    ["12.abc.345/01de-35", "12ABC34501DE35%"],
+  ])("deve buscar o CNPJ %j sem pontuação, pelo começo", async (busca, prefixo) => {
+    prismaMock.$queryRaw.mockResolvedValue([{ id: CLINICA }] as never);
+
+    await listarClinicas({ busca, page: 1, limit: 20 });
+
+    expect(prismaMock.$queryRaw.mock.calls[0]!.slice(1)).toEqual([prefixo]);
+    const [{ OR }] = (whereDaLista() as { AND: [{ OR: unknown[] }] }).AND;
+    expect(OR).toContainEqual({ id: { in: [CLINICA] } });
+  });
+
+  it.each(["Clínica 24 Horas", "ana123@vida.test", "24", "123456780001901"])(
+    "não deve procurar CNPJ para %j",
     async (busca) => {
       await listarClinicas({ busca, page: 1, limit: 20 });
-
-      const [{ OR }] = (whereDaLista() as { AND: [{ OR: unknown[] }] }).AND;
-      expect(OR).toContainEqual({ cnpj: { contains: "12345678000190" } });
-      expect(OR).toContainEqual({ cnpj: { contains: "12.345.678/0001-90" } });
+      expect(prismaMock.$queryRaw).not.toHaveBeenCalled();
     },
   );
 

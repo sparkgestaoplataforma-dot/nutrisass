@@ -4,12 +4,18 @@ import express from "express";
 import { randomInt, randomUUID } from "node:crypto";
 import type { Server } from "http";
 import type { AddressInfo } from "net";
-import type { ClinicaBackoffice, ClinicaDetalheBackoffice, PaginatedResponse } from "@nutricao/shared";
+import {
+  updateClinicaSchema,
+  type ClinicaBackoffice,
+  type ClinicaDetalheBackoffice,
+  type PaginatedResponse,
+} from "@nutricao/shared";
 import { prisma } from "@/shared/providers/prisma";
 import { errorHandler } from "@/shared/middlewares/errorHandler";
 import { backofficeRoutes } from "@/modules/backoffice/infra/backoffice.routes";
 import { emitirTokenOperador } from "@/modules/backoffice/application/token-operador";
 import { criarOperador } from "@/modules/backoffice/infra/operadores.service";
+import { atualizarDadosClinica } from "@/modules/clinica/infra/clinica.service";
 import { criarClinicaGratuita, emailUnico, gerarCpf } from "./fixtures";
 
 /**
@@ -61,7 +67,7 @@ async function detalhar(clinicaId: string): Promise<ClinicaDetalheBackoffice> {
   return JSON.parse(texto).data;
 }
 
-async function renomear(clinicaId: string, data: { nome?: string; cnpj?: string; criadoEm?: Date }) {
+async function renomear(clinicaId: string, data: { nome?: string; criadoEm?: Date }) {
   await prisma.clinica.update({ where: { id: clinicaId }, data });
 }
 
@@ -184,17 +190,37 @@ describe("clínicas no painel do operador — detalhe", () => {
 });
 
 describe("clínicas no painel do operador — lista", () => {
-  it("deve achar o CNPJ com ou sem máscara, nos dois formatos gravados", async () => {
-    const digitos = () => String(randomInt(10 ** 13, 10 ** 14 - 1));
-    const mascara = (d: string) => d.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, "$1.$2.$3/$4-$5");
-    const [semMascara, comMascara] = [await criarClinicaGratuita(), await criarClinicaGratuita()];
-    const [cnpjSem, cnpjCom] = [digitos(), digitos()];
-    await renomear(semMascara.clinicaId, { cnpj: cnpjSem });
-    await renomear(comMascara.clinicaId, { cnpj: mascara(cnpjCom) });
+  /** Grava pelo mesmo caminho de Configurações > Clínica: campo sem máscara e Zod de texto livre. */
+  async function clinicaComCnpj(cnpj: string): Promise<string> {
+    const { clinicaId, proprietarioId } = await criarClinicaGratuita();
+    await atualizarDadosClinica(clinicaId, proprietarioId, updateClinicaSchema.parse({ cnpj }));
+    return clinicaId;
+  }
 
-    for (const busca of [cnpjSem, mascara(cnpjSem)]) expect(await idsDaBusca({ busca })).toEqual([semMascara.clinicaId]);
-    for (const busca of [cnpjCom, mascara(cnpjCom), cnpjCom.slice(0, 10)]) {
-      expect(await idsDaBusca({ busca })).toContain(comMascara.clinicaId);
+  const digitos = () => String(randomInt(10 ** 13, 10 ** 14 - 1));
+  const mascara = (c: string) => c.replace(/^(.{2})(.{3})(.{3})(.{4})(.{2})$/, "$1.$2.$3/$4-$5");
+
+  it.each([
+    ["só dígitos", (c: string) => c],
+    ["máscara completa", mascara],
+    ["máscara parcial", (c: string) => `${c.slice(0, 8)}/${c.slice(8, 12)}-${c.slice(12)}`],
+    ["espaços", (c: string) => ` ${c.slice(0, 8)} ${c.slice(8)} `],
+  ])("deve achar o CNPJ gravado com %s, digitado com ou sem máscara", async (_formato, gravar) => {
+    const cnpj = digitos();
+    const clinicaId = await clinicaComCnpj(gravar(cnpj));
+
+    expect(await idsDaBusca({ busca: cnpj })).toEqual([clinicaId]);
+    expect(await idsDaBusca({ busca: mascara(cnpj) })).toEqual([clinicaId]);
+    // Só a raiz (8 primeiros), como quem procura todas as filiais.
+    expect(await idsDaBusca({ busca: mascara(cnpj).slice(0, 10) })).toContain(clinicaId);
+  });
+
+  it("deve achar o CNPJ alfanumérico, em maiúsculas ou minúsculas", async () => {
+    const cnpj = `${randomUUID().replaceAll("-", "").slice(0, 11).toUpperCase()}Z35`;
+    const clinicaId = await clinicaComCnpj(mascara(cnpj));
+
+    for (const busca of [cnpj, mascara(cnpj), mascara(cnpj).toLowerCase()]) {
+      expect(await idsDaBusca({ busca })).toEqual([clinicaId]);
     }
   });
 

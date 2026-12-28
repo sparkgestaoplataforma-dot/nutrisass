@@ -70,32 +70,39 @@ function paraItem(clinica: ClinicaLida, planoGratuito: PlanoResumo): ClinicaBack
   };
 }
 
-/** `12345678000190` → `12.345.678/0001-90`; um trecho inicial ganha só a parte correspondente. */
-function mascararCnpj(digitos: string): string {
-  return digitos
-    .replace(/^(\d{2})(\d)/, "$1.$2")
-    .replace(/^(\d{2}\.\d{3})(\d)/, "$1.$2")
-    .replace(/^(\d{2}\.\d{3}\.\d{3})(\d)/, "$1/$2")
-    .replace(/^(\d{2}\.\d{3}\.\d{3}\/\d{4})(\d)/, "$1-$2");
+/**
+ * Lê a busca como CNPJ, sem pontuação: os primeiros dígitos (ao menos 3) ou o número inteiro,
+ * que pode ter letras no formato novo da Receita. `null` quando não é CNPJ: o "24" de
+ * "Clínica 24 Horas" não conta.
+ */
+function lerCnpj(busca: string): string | null {
+  const cnpj = busca.replace(/[./\s-]/g, "").toUpperCase();
+  return /^(\d{3,14}|[0-9A-Z]{12}\d{2})$/.test(cnpj) ? cnpj : null;
 }
 
 /**
- * O cadastro grava o CNPJ como foi digitado, com ou sem máscara: procura nos dois formatos.
- * Só vale para busca feita de dígitos e pontuação; o "24" de "Clínica 24 Horas" não é CNPJ.
+ * Clínicas cujo CNPJ começa com o número buscado. O cadastro grava o CNPJ como foi digitado
+ * (com, sem ou com parte da máscara), então o banco compara sem a pontuação. É pelo começo,
+ * e não por qualquer trecho, para a lista de ids ficar curta ("0001" está em quase todo CNPJ).
  */
-function filtrosDeCnpj(busca: string): Prisma.ClinicaWhereInput[] {
-  if (!/^[\d./\s-]*\d[\d./\s-]*$/.test(busca)) return [];
-  const digitos = busca.replace(/\D/g, "");
-  return [...new Set([digitos, mascararCnpj(digitos), busca.trim()])].map((cnpj) => ({ cnpj: { contains: cnpj } }));
+async function idsPeloCnpj(busca: string): Promise<string[]> {
+  const cnpj = lerCnpj(busca);
+  if (!cnpj) return [];
+  // Só letras e dígitos chegam ao LIKE: não há curinga digitado pelo operador.
+  const clinicas = await prisma.$queryRaw<{ id: string }[]>`
+    SELECT "id" FROM "clinicas"
+    WHERE regexp_replace(upper("cnpj"), '[^0-9A-Z]', '', 'g') LIKE ${`${cnpj}%`}`;
+  return clinicas.map((clinica) => clinica.id);
 }
 
-function filtroDaBusca(busca: string): Prisma.ClinicaWhereInput {
+async function filtroDaBusca(busca: string): Promise<Prisma.ClinicaWhereInput> {
   const contem = { contains: busca, mode: "insensitive" } as const;
+  const idsCnpj = await idsPeloCnpj(busca);
   return {
     OR: [
       { nome: contem },
       { vinculosUsuarios: { some: { perfil: "PROPRIETARIO", usuario: { email: contem } } } },
-      ...filtrosDeCnpj(busca),
+      ...(idsCnpj.length > 0 ? [{ id: { in: idsCnpj } }] : []),
     ],
   };
 }
@@ -105,19 +112,20 @@ function filtroDaAssinatura(where: Prisma.AssinaturaClinicaWhereInput, incluiSem
   return incluiSemAssinatura ? { OR: [{ assinatura: where }, { assinatura: null }] } : { assinatura: where };
 }
 
-function montarFiltro({ busca, planoCodigo, status, ativa }: ListarClinicasBackofficeQuery): Prisma.ClinicaWhereInput {
+async function montarFiltro(query: ListarClinicasBackofficeQuery): Promise<Prisma.ClinicaWhereInput> {
+  const { busca, planoCodigo, status, ativa } = query;
   const filtros: Prisma.ClinicaWhereInput[] = [];
   if (ativa !== undefined) filtros.push({ ativa });
   if (planoCodigo) filtros.push(filtroDaAssinatura({ plano: { codigo: planoCodigo } }, planoCodigo === CODIGO_PLANO_GRATUITO));
   if (status) filtros.push(filtroDaAssinatura({ status }, status === StatusAssinatura.GRATUITO));
-  if (busca) filtros.push(filtroDaBusca(busca));
+  if (busca) filtros.push(await filtroDaBusca(busca));
   return { AND: filtros };
 }
 
 /** Clínicas da plataforma, da mais nova para a mais antiga, com paginação no banco. */
 export async function listarClinicas(query: ListarClinicasBackofficeQuery): Promise<PaginatedResponse<ClinicaBackoffice>> {
   const { page, limit } = query;
-  const where = montarFiltro(query);
+  const where = await montarFiltro(query);
 
   const [clinicas, total] = await Promise.all([
     prisma.clinica.findMany({

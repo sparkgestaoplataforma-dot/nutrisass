@@ -4,7 +4,7 @@ import { StatusAssinatura } from "../constants/enums.js";
 /** Query de `GET /api/backoffice/clinicas` (SAASN-245). Parâmetro desconhecido é recusado. */
 export const listarClinicasBackofficeQuerySchema = z
   .object({
-    /** Nome da clínica, CNPJ (com ou sem máscara) ou e-mail do proprietário. */
+    /** Nome da clínica, CNPJ (inteiro ou o começo, com ou sem máscara) ou e-mail do proprietário. */
     busca: z
       .string()
       .trim()
