@@ -4,6 +4,7 @@ import { ProtectedRoute } from './ProtectedRoute';
 import { ClinicalRoute } from './ClinicalRoute';
 import { ClinicaSelecionadaRoute } from './ClinicaSelecionadaRoute';
 import { SelecionarClinicaPage } from '@/pages/SelecionarClinica/SelecionarClinicaPage';
+import { LimiteDeErro } from '@/components/Loading/LimiteDeErro';
 import { DashboardLayout } from '@/components/DashboardLayout/DashboardLayout';
 import { LoginPage } from '@/pages/Login/LoginPage';
 import { LandingPage } from '@/pages/Landing/LandingPage';
@@ -97,9 +98,11 @@ export function AppRoutes() {
         <Route
           path="/backoffice/*"
           element={
-            <Suspense fallback={<p role="status">Carregando...</p>}>
-              <BackofficeApp />
-            </Suspense>
+            <LimiteDeErro mensagem="Não foi possível carregar o painel. Recarregue a página.">
+              <Suspense fallback={<p role="status">Carregando...</p>}>
+                <BackofficeApp />
+              </Suspense>
+            </LimiteDeErro>
           }
         />
 
