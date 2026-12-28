@@ -961,6 +961,10 @@ model OperadorPlataforma {
   /// Hash bcrypt (custo 12), nunca a senha.
   senha        String
   ativo        Boolean  @default(true)
+  /// Vai no token do operador e sobe ao trocar a senha e ao desativar: token com outra versão
+  /// é recusado, mesmo dentro da validade. É um número, e não uma data, para não depender do
+  /// relógio de quem roda o CLI.
+  versaoSessao Int      @default(0) @map("versao_sessao")
   criadoEm     DateTime @default(now()) @map("criado_em")
   atualizadoEm DateTime @updatedAt @map("atualizado_em")
 
