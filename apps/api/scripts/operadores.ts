@@ -1,6 +1,7 @@
 import "dotenv/config";
 import { createInterface } from "node:readline/promises";
 import { Writable } from "node:stream";
+import pg from "pg";
 import { ZodError } from "zod";
 import { prisma } from "../src/shared/providers/prisma";
 import { AppError } from "../src/shared/middlewares/errorHandler";
@@ -28,8 +29,16 @@ A senha é pedida no terminal. Nunca passe a senha na linha de comando.`;
 
 class ErroDeUso extends Error {}
 
+/**
+ * Sai na hora. Depois da última resposta a gravação pode já estar no banco, que termina o
+ * comando mesmo sem o CLI: aí a mensagem não pode garantir que nada foi gravado.
+ */
 function cancelar(codigo: number): never {
-  process.stdout.write("\nCancelado. Nada foi gravado.\n");
+  process.stdout.write(
+    respondido
+      ? "\nInterrompido durante a gravação: ela pode ter sido concluída. Rode o comando de novo para conferir.\n"
+      : "\nCancelado. Nada foi gravado.\n",
+  );
   process.exit(codigo);
 }
 
@@ -78,10 +87,20 @@ async function perguntarSenhaComConfirmacao(terminal: Terminal): Promise<string>
   return senha;
 }
 
-/** Servidor e banco, sem usuário nem senha, para ninguém criar operador no ambiente errado. */
+/**
+ * Servidor e banco, sem usuário nem senha, para ninguém criar operador no ambiente errado.
+ * Quem lê a URL é o próprio driver (sem conectar): `new URL()` não entende o formato de socket,
+ * ignora `?host=` e, no erro, traz a URL inteira, com a senha.
+ */
 function bancoDeDestino(): string {
-  const url = new URL(process.env.DATABASE_URL ?? "");
-  return `${url.host}${url.pathname}`;
+  const connectionString = process.env.DATABASE_URL;
+  try {
+    if (!connectionString) throw new Error("vazia");
+    const { host, port, database } = new pg.Client({ connectionString });
+    return `${host}:${port}/${database}`;
+  } catch {
+    throw new ErroDeUso("DATABASE_URL ausente ou inválida. Confira o formato e o escape dos caracteres especiais da senha.");
+  }
 }
 
 function mostrar(titulo: string, operador: OperadorResumo) {
