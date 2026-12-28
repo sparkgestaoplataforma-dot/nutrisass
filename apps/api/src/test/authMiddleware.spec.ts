@@ -14,6 +14,7 @@ import { AppError } from "@/shared/middlewares/errorHandler";
 import { emitirSessao } from "@/modules/auth/application/sessao";
 import { refreshUseCase } from "@/modules/auth/application/refresh.usecase";
 import { logoutUseCase } from "@/modules/auth/application/logout.usecase";
+import { emitirTokenOperador } from "@/modules/backoffice/application/token-operador";
 import {
   sairDaClinicaUseCase,
   selecionarClinicaUseCase,
@@ -231,6 +232,20 @@ describe("authMiddleware", () => {
   it("401 para refresh token usado como access token", async () => {
     const { refreshToken } = await emitirSessao(USER, CLINICA_A);
     expect((await autenticar(refreshToken)).error?.statusCode).toBe(401);
+  });
+
+  it("401 para token do operador da plataforma, mesmo se os dois segredos forem iguais (SAASN-239)", async () => {
+    const doOperador = emitirTokenOperador("op-1");
+    const { iat: _iat, exp: _exp, ...claims } = jwt.decode(doOperador) as jwt.JwtPayload;
+    const mesmoSegredo = jwt.sign(claims, env.JWT_SECRET, { expiresIn: "8h" });
+
+    for (const token of [doOperador, mesmoSegredo]) {
+      for (const middleware of [authMiddleware, authSessaoMiddleware]) {
+        const { error, next } = await executarMiddleware(middleware, token);
+        expect(error?.statusCode).toBe(401);
+        expect(next).not.toHaveBeenCalled();
+      }
+    }
   });
 
   it("401 para token no formato antigo com perfil embutido (perfil do cliente é ignorado)", async () => {

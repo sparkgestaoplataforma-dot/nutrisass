@@ -42,6 +42,19 @@ export interface AuthTokens {
   refreshToken: string;
 }
 
+/** Operador da plataforma logado: resposta de `GET /backoffice/auth/me` (SAASN-239). */
+export interface OperadorAutenticado {
+  id: string;
+  nome: string;
+  email: string;
+}
+
+/** Resposta de `POST /backoffice/auth/login`. Sem refresh token: expirou, faz login de novo. */
+export interface SessaoOperador {
+  accessToken: string;
+  operador: OperadorAutenticado;
+}
+
 /** Clínica em que o usuário possui vínculo válido (vínculo ATIVO e clínica ativa). */
 export interface ClinicaDisponivel {
   clinicaId: string;

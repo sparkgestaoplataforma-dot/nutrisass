@@ -17,6 +17,7 @@ import { alimentosRoutes } from "../modules/alimentos/infra/alimentos.routes.js"
 import { notificacaoRoutes } from "../modules/notificacoes/infra/notificacoes.routes.js";
 import { consentimentosRoutes } from "../modules/consentimentos/infra/consentimentos.routes.js";
 import { assinaturasRoutes } from "../modules/assinaturas/infra/assinaturas.routes.js";
+import { backofficeRoutes } from "../modules/backoffice/infra/backoffice.routes.js";
 
 const router = Router();
 
@@ -38,5 +39,7 @@ router.use("/alimentos", alimentosRoutes);
 router.use("/notificacoes", notificacaoRoutes);
 router.use("/consentimentos", consentimentosRoutes);
 router.use("/assinaturas", assinaturasRoutes);
+// Operador da plataforma: autenticação própria, sem o `authMiddleware` das clínicas.
+router.use("/backoffice", backofficeRoutes);
 
 export { router };

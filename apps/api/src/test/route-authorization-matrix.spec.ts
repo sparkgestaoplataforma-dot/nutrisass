@@ -8,6 +8,7 @@ import { app } from "@/app";
 import { env } from "@/config/env";
 import * as limiters from "@/shared/middlewares/rateLimiter";
 import { prismaMock } from "@/shared/providers/__mocks__/prisma";
+import { emitirTokenOperador } from "@/modules/backoffice/application/token-operador";
 import { Prisma } from "../../prisma/generated/client";
 import {
   MATRIZ_ROTAS,
@@ -169,7 +170,8 @@ const casosSessao = casos.filter(([, d]) => d.acesso === "sessao");
 const casosClinica = casos.filter(([, d]) => d.acesso === "clinica") as Array<
   [ChaveRota, Extract<DeclaracaoRota, { acesso: "clinica" }>]
 >;
-const casosAutenticados = [...casosSessao, ...casosClinica];
+const casosOperador = casos.filter(([, d]) => d.acesso === "operador");
+const casosAutenticados = [...casosSessao, ...casosClinica, ...casosOperador];
 
 // O controller de cada rota vira uma sentinela: as travas rodam de verdade, o handler não.
 for (const rota of rotasRegistradas) {
@@ -224,6 +226,18 @@ function tokenComPerfil(perfil: Perfil) {
   const userId = randomUUID();
   vinculos.set(userId, perfil);
   return accessToken(userId, CLINICA_ID);
+}
+
+/** Token de um operador da plataforma ativo no banco. */
+function tokenDeOperador() {
+  const id = randomUUID();
+  prismaMock.operadorPlataforma.findUnique.mockResolvedValue({
+    id,
+    nome: "Operador",
+    email: "operador@nutri.com",
+    ativo: true,
+  } as never);
+  return emitirTokenOperador(id);
 }
 
 async function chamar(chave: ChaveRota, token?: string, corpo?: unknown) {
@@ -390,6 +404,36 @@ describe("matriz de autorização de rotas (SAASN-212)", () => {
         expect(resposta.body?.rotaAlcancada).toBeUndefined();
         expect(chamadasAoBanco(), `${chave} como ${perfil} tocou o banco antes de negar`).toEqual([]);
       }
+    });
+  });
+
+  describe("rotas do operador da plataforma (SAASN-239)", () => {
+    it("toda rota de /api/backoffice é do operador, menos o login, e nenhuma fica fora de lá", () => {
+      const foraDoPadrao = declaracoes
+        .filter(([chave, { acesso }]) => {
+          if (chave === "POST /api/backoffice/auth/login") return acesso !== "publica";
+          return /^[A-Z]+ \/api\/backoffice(\/|$)/.test(chave) !== (acesso === "operador");
+        })
+        .map(([chave]) => chave);
+      expect(foraDoPadrao).toEqual([]);
+    });
+
+    it.each(casosOperador)("%s responde com o token do operador", async (chave) => {
+      expectAcessoLiberado(chave, await chamar(chave, tokenDeOperador()));
+    });
+
+    it.each(casosOperador)("%s responde 401 ao token de clínica, até do proprietário", async (chave) => {
+      const resposta = await chamar(chave, tokenComPerfil("PROPRIETARIO"), corpoInvalido(chave));
+      expect(resposta.status, JSON.stringify(resposta.body)).toBe(401);
+      expect(resposta.body?.rotaAlcancada).toBeUndefined();
+      expect(chamadasAoBanco()).toEqual([]);
+    });
+
+    it.each([...casosSessao, ...casosClinica])("%s responde 401 ao token do operador", async (chave) => {
+      const resposta = await chamar(chave, tokenDeOperador(), corpoInvalido(chave));
+      expect(resposta.status, JSON.stringify(resposta.body)).toBe(401);
+      expect(resposta.body?.rotaAlcancada).toBeUndefined();
+      expect(chamadasAoBanco()).toEqual([]);
     });
   });
 

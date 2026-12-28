@@ -10,7 +10,7 @@ import {
 } from "@/modules/backoffice/domain/operador.schema";
 
 /** Acima do custo 10 de `Usuario`: é conta de alto privilégio e o login é raro. */
-const CUSTO_BCRYPT = 12;
+export const CUSTO_BCRYPT = 12;
 
 /** O hash da senha nunca sai deste service. */
 const SELECT_OPERADOR = {

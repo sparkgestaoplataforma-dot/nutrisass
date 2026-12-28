@@ -16,6 +16,9 @@ import type * as limiters from "@/shared/middlewares/rateLimiter";
  *   Fonte da decisão: tabela da regra 02, §3 (`.agents/rules/02-regras-negocio-seguranca.md`).
  *   O guard vem antes do `validate(...)`: o perfil negado é testado com corpo inválido e
  *   precisa receber `403`, nunca `422` com o formato esperado (SAASN-217).
+ * - `operador`: rota do painel do operador da plataforma (`operadorMiddleware`, regra 05 §5).
+ *   Toda rota de `/api/backoffice` é `operador`, menos o login, que é `publica`; o token de
+ *   clínica recebe `401` nela, e o do operador recebe `401` nas rotas das clínicas (SAASN-239).
  * - `infra`: fora de `/api`, sem dado nenhum (ex.: probe de saúde). O spec falha se uma
  *   rota `infra` estiver em `/api`: lá, rota sem token é `publica` e exige limiter.
  *
@@ -36,7 +39,8 @@ export type DeclaracaoRota =
   | { acesso: "infra"; motivo: string }
   | { acesso: "publica"; limiter: NomeLimiter }
   | { acesso: "sessao" }
-  | { acesso: "clinica"; permitidos: readonly Perfil[] };
+  | { acesso: "clinica"; permitidos: readonly Perfil[] }
+  | { acesso: "operador" };
 
 // Grupos de perfis da tabela da regra 02, §3 (o PROPRIETARIO pode tudo).
 const TODOS = { acesso: "clinica", permitidos: PERFIS } as const;
@@ -49,6 +53,8 @@ const GESTAO_USUARIOS = { acesso: "clinica", permitidos: ["PROPRIETARIO", "ADMIN
 /** Dados e modo da clínica, transferência de propriedade (`roleGuard('PROPRIETARIO')`). */
 const SO_PROPRIETARIO = { acesso: "clinica", permitidos: ["PROPRIETARIO"] } as const;
 const SESSAO = { acesso: "sessao" } as const;
+/** Painel do operador da plataforma (`operadorMiddleware`). */
+const OPERADOR = { acesso: "operador" } as const;
 
 function publica(limiter: NomeLimiter): DeclaracaoRota {
   return { acesso: "publica", limiter };
@@ -204,4 +210,8 @@ export const MATRIZ_ROTAS: Record<ChaveRota, DeclaracaoRota> = {
   "POST /api/consentimentos/recusar": publica("consentimentoRateLimiter"),
   "POST /api/consentimentos/revogacao/validar": publica("consentimentoRateLimiter"),
   "POST /api/consentimentos/revogar": publica("consentimentoRateLimiter"),
+
+  // ----- Painel do operador da plataforma (SAASN-239) -----
+  "POST /api/backoffice/auth/login": publica("backofficeLoginRateLimiter"),
+  "GET /api/backoffice/auth/me": OPERADOR,
 };
