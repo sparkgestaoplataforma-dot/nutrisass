@@ -7,6 +7,7 @@ CREATE TABLE "operadores_plataforma" (
     "email" TEXT NOT NULL,
     "senha" TEXT NOT NULL,
     "ativo" BOOLEAN NOT NULL DEFAULT true,
+    "versao_sessao" INTEGER NOT NULL DEFAULT 0,
     "criado_em" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "atualizado_em" TIMESTAMP(3) NOT NULL,
 

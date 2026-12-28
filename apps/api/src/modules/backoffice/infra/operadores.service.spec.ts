@@ -76,7 +76,7 @@ describe("operadores.service (SAASN-238)", () => {
   });
 
   describe("redefinirSenhaOperador", () => {
-    it("deve gravar só o hash novo no operador do e-mail normalizado", async () => {
+    it("deve gravar o hash novo e invalidar os tokens já emitidos, sem mexer em mais nada", async () => {
       prismaMock.operadorPlataforma.findUnique.mockResolvedValue({ id: "op-1" } as never);
 
       await redefinirSenhaOperador(" ANA@nutrisaas.test ", SENHA);
@@ -84,7 +84,7 @@ describe("operadores.service (SAASN-238)", () => {
       expect(prismaMock.operadorPlataforma.findUnique.mock.calls[0][0].where).toEqual({ email: "ana@nutrisaas.test" });
       const { where, data } = prismaMock.operadorPlataforma.update.mock.calls[0][0];
       expect(where).toEqual({ id: "op-1" });
-      expect(Object.keys(data)).toEqual(["senha"]);
+      expect(data).toEqual({ senha: expect.any(String), versaoSessao: { increment: 1 } });
       expect(bcrypt.getRounds(data.senha as string)).toBe(12);
       expect(await bcrypt.compare(SENHA, data.senha as string)).toBe(true);
     });
@@ -101,14 +101,15 @@ describe("operadores.service (SAASN-238)", () => {
   });
 
   describe("desativarOperador", () => {
-    it("deve marcar ativo = false, sem apagar", async () => {
+    it("deve marcar ativo = false e invalidar os tokens já emitidos, sem apagar", async () => {
       prismaMock.operadorPlataforma.findUnique.mockResolvedValue({ id: "op-1" } as never);
 
       await desativarOperador(" ANA@nutrisaas.test ");
 
       const { where, data } = prismaMock.operadorPlataforma.update.mock.calls[0][0];
       expect(where).toEqual({ id: "op-1" });
-      expect(data).toEqual({ ativo: false });
+      // Sem isto, reativar dentro da validade do token devolveria o acesso a um token vazado.
+      expect(data).toEqual({ ativo: false, versaoSessao: { increment: 1 } });
       expect(prismaMock.operadorPlataforma.delete).not.toHaveBeenCalled();
       expect(prismaMock.operadorPlataforma.deleteMany).not.toHaveBeenCalled();
     });

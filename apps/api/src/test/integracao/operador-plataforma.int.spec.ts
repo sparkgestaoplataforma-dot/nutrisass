@@ -1,7 +1,12 @@
 import { afterAll, describe, expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
 import { prisma } from "@/shared/providers/prisma";
-import { criarOperador, desativarOperador } from "@/modules/backoffice/infra/operadores.service";
+import {
+  criarOperador,
+  desativarOperador,
+  reativarOperador,
+  redefinirSenhaOperador,
+} from "@/modules/backoffice/infra/operadores.service";
 import { criarClinicaGratuita, emailUnico } from "./fixtures";
 
 /** SAASN-238: o que só o banco garante sobre operador, auditoria e autoria da cortesia. */
@@ -35,6 +40,20 @@ describe("operador da plataforma no banco", () => {
     });
     await expect(desativarOperador(operador.email)).resolves.toMatchObject({ id: operador.id, ativo: false });
     await expect(prisma.backofficeAuditLog.count({ where: { operadorId: operador.id } })).resolves.toBe(1);
+  });
+
+  it("trocar a senha e desativar devem mudar a versão da sessão; reativar não volta à anterior", async () => {
+    const { id, email } = await criarOperador({ nome: "Operador", email: emailUnico("versao"), senha: SENHA });
+    const versao = async () =>
+      (await prisma.operadorPlataforma.findUniqueOrThrow({ where: { id }, select: { versaoSessao: true } })).versaoSessao;
+
+    expect(await versao()).toBe(0);
+    await redefinirSenhaOperador(email, `${SENHA}-nova`);
+    expect(await versao()).toBe(1);
+    await desativarOperador(email);
+    expect(await versao()).toBe(2);
+    await reativarOperador(email);
+    expect(await versao()).toBe(2);
   });
 
   it("dois cadastros simultâneos do mesmo e-mail devem criar um só operador e responder 409 ao outro", async () => {

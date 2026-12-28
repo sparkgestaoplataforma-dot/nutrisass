@@ -12,6 +12,9 @@ import {
 /** Acima do custo 10 de `Usuario`: é conta de alto privilégio e o login é raro. */
 const CUSTO_BCRYPT = 12;
 
+/** Derruba os tokens já emitidos: o login grava a versão no token, e a sessão exige a atual. */
+const INVALIDAR_SESSOES = { versaoSessao: { increment: 1 } } as const;
+
 /** O hash da senha nunca sai deste service. */
 const SELECT_OPERADOR = {
   id: true,
@@ -53,21 +56,24 @@ export async function criarOperador(dados: CriarOperadorInput): Promise<Operador
   }
 }
 
-/** Troca só a senha: um operador desativado continua desativado. */
+/** Troca a senha e derruba as sessões abertas. Um operador desativado continua desativado. */
 export async function redefinirSenhaOperador(email: string, senha: string): Promise<OperadorResumo> {
   const senhaValida = senhaOperadorSchema.parse(senha);
   const id = await idPeloEmail(email);
   return prisma.operadorPlataforma.update({
     where: { id },
-    data: { senha: await bcrypt.hash(senhaValida, CUSTO_BCRYPT) },
+    data: { senha: await bcrypt.hash(senhaValida, CUSTO_BCRYPT), ...INVALIDAR_SESSOES },
     select: SELECT_OPERADOR,
   });
 }
 
-/** Nunca apaga: `BackofficeAuditLog` e `CortesiaClinica` apontam para o operador (FK RESTRICT). */
+/**
+ * Nunca apaga: `BackofficeAuditLog` e `CortesiaClinica` apontam para o operador (FK RESTRICT).
+ * Derruba as sessões para que reativar depois não devolva o acesso a um token antigo.
+ */
 export async function desativarOperador(email: string): Promise<OperadorResumo> {
   const id = await idPeloEmail(email);
-  return prisma.operadorPlataforma.update({ where: { id }, data: { ativo: false }, select: SELECT_OPERADOR });
+  return prisma.operadorPlataforma.update({ where: { id }, data: { ativo: false, ...INVALIDAR_SESSOES }, select: SELECT_OPERADOR });
 }
 
 /** Desfaz a desativação. A senha continua a mesma: se vazou, redefina antes de reativar. */
