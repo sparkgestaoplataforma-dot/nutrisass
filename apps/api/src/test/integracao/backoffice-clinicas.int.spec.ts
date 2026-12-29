@@ -78,7 +78,14 @@ async function criarPaciente(clinicaId: string, marca: string, status: "ATIVO" |
       cpf: gerarCpf(),
       email: `global-${marca}@integracao.test`,
       vinculos: {
-        create: { clinicaId, status, nome: `Paciente ${marca}`, email: `ficha-${marca}@integracao.test`, telefone: marca },
+        create: {
+          clinicaId,
+          status,
+          inativadoEm: status === "INATIVO" ? new Date() : null,
+          nome: `Paciente ${marca}`,
+          email: `ficha-${marca}@integracao.test`,
+          telefone: marca,
+        },
       },
     },
     select: { id: true, cpf: true },
