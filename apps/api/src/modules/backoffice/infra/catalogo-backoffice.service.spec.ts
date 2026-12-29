@@ -201,6 +201,21 @@ describe("editarPlano", () => {
     nadaGravado();
   });
 
+  it("deve recusar plano pago ativo sem preço, na edição e na criação (422)", async () => {
+    const { atualizadoEm: _versao, ...campos } = { ...edicaoPlano, precoCentavos: 0 };
+
+    await expect(editarPlano(ID, { ...edicaoPlano, precoCentavos: 0 }, AUTOR)).rejects.toMatchObject({ statusCode: 422 });
+    await expect(criarPlano({ codigo: "NOVO", ...campos }, AUTOR)).rejects.toMatchObject({ statusCode: 422 });
+    nadaGravado();
+    expect(prismaMock.plano.create).not.toHaveBeenCalled();
+  });
+
+  it("deve aceitar plano pago sem preço enquanto estiver inativo", async () => {
+    await editarPlano(ID, { ...edicaoPlano, precoCentavos: 0, ativo: false }, AUTOR);
+
+    expect(prismaMock.plano.update).toHaveBeenCalled();
+  });
+
   it("deve responder 409 quando o atualizadoEm estiver velho", async () => {
     prismaMock.plano.findUnique.mockResolvedValue({ ...planoNoBanco, atualizadoEm: GRAVADO_EM } as never);
 

@@ -97,9 +97,16 @@ export async function obterCatalogoBackoffice(): Promise<CatalogoBackoffice> {
   return { planos: planos.map(paraPlano), adicionais: adicionais.map(paraAdicional) };
 }
 
-/** O Gratuito é a base de toda clínica e o piso do motor de limites: não sai de venda nem tem preço. */
-function conferirGratuito(codigo: string, { ativo, precoCentavos }: { ativo: boolean; precoCentavos: number }): void {
-  if (codigo !== CODIGO_PLANO_GRATUITO) return;
+/**
+ * O Gratuito é a base de toda clínica e o piso do motor de limites: não sai de venda nem tem preço.
+ * Os demais só ficam à venda com preço, como o adicional: de graça é cortesia (SAASN-248). Fica
+ * aqui, e não no schema, porque o corpo da edição não traz o código.
+ */
+function conferirVenda(codigo: string, { ativo, precoCentavos }: { ativo: boolean; precoCentavos: number }): void {
+  if (codigo !== CODIGO_PLANO_GRATUITO) {
+    if (ativo && precoCentavos === 0) throw new AppError("Defina um preço maior que zero para ativar o plano", 422);
+    return;
+  }
   if (!ativo) throw new AppError("O plano Gratuito não pode ser desativado", 409);
   if (precoCentavos !== 0) throw new AppError("O plano Gratuito não pode ter preço", 409);
 }
@@ -148,7 +155,7 @@ async function criarComCodigoUnico<T>(criar: (tx: Prisma.TransactionClient) => P
 
 export async function criarPlano(dados: CriarPlanoInput, autor: AutorDaAcao): Promise<PlanoBackoffice> {
   const { codigo } = dados;
-  conferirGratuito(codigo, dados);
+  conferirVenda(codigo, dados);
   const colunas = colunasDoPlano(dados);
 
   return criarComCodigoUnico(async (tx) => {
@@ -212,7 +219,7 @@ export async function editarPlano(id: string, dados: EditarPlanoInput, autor: Au
     const atual = await tx.plano.findUnique({ where: { id }, select: SELECT_PLANO });
     if (!atual) throw new AppError("Plano não encontrado", 404);
     conferirVersao(dados.atualizadoEm, atual.atualizadoEm);
-    conferirGratuito(atual.codigo, dados);
+    conferirVenda(atual.codigo, dados);
 
     const gravado = await tx.plano.update({ where: { id }, data: colunas, select: SELECT_PLANO });
     await registrarAuditoria(tx, {
