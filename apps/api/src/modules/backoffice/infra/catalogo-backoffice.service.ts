@@ -184,13 +184,23 @@ export async function criarAdicional(dados: CriarAdicionalInput, autor: AutorDaA
 /**
  * Depois do commit: os limites novos valem já na próxima leitura. O Gratuito é o piso do motor
  * (chave inválida de qualquer plano cai nele), então invalida todas as clínicas.
+ *
+ * Não lança: a edição já foi gravada, e um erro aqui faria o operador repeti-la e receber 409. Sem
+ * a invalidação, o cache vence sozinho em até 300s.
  */
 async function invalidarClinicasDoPlano(plano: { id: string; codigo: string }): Promise<void> {
-  const clinicas = await prisma.clinica.findMany({
-    where: plano.codigo === CODIGO_PLANO_GRATUITO ? {} : { assinatura: { planoId: plano.id } },
-    select: { id: true },
-  });
-  await invalidarEntitlementsDeVarias(clinicas.map((clinica) => clinica.id));
+  try {
+    const clinicas = await prisma.clinica.findMany({
+      where: plano.codigo === CODIGO_PLANO_GRATUITO ? {} : { assinatura: { planoId: plano.id } },
+      select: { id: true },
+    });
+    await invalidarEntitlementsDeVarias(clinicas.map((clinica) => clinica.id));
+  } catch (erro) {
+    console.error(
+      `[Catálogo] Plano ${plano.codigo} gravado, mas o cache das clínicas não foi descartado:`,
+      erro instanceof Error ? erro.name : "erro desconhecido",
+    );
+  }
 }
 
 export async function editarPlano(id: string, dados: EditarPlanoInput, autor: AutorDaAcao): Promise<PlanoBackoffice> {

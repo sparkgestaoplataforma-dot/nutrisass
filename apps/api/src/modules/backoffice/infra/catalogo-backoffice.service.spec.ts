@@ -215,6 +215,15 @@ describe("editarPlano", () => {
     nadaGravado();
   });
 
+  it("deve responder com o plano gravado, e logar, se não conseguir ler as clínicas depois do commit", async () => {
+    const erros = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    prismaMock.clinica.findMany.mockRejectedValue(new Error("banco fora"));
+
+    await expect(editarPlano(ID, edicaoPlano, AUTOR)).resolves.toMatchObject({ atualizadoEm: GRAVADO_EM.toISOString() });
+    expect(erros).toHaveBeenCalledOnce();
+    erros.mockRestore();
+  });
+
   it("não deve invalidar o cache se a transação falhar", async () => {
     prismaMock.backofficeAuditLog.create.mockRejectedValue(new Error("auditoria fora"));
 

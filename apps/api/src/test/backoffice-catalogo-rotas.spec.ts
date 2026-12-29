@@ -106,7 +106,8 @@ describe("payload inválido responde 422", () => {
     ["preço que não cabe no banco", { precoCentavos: 3_000_000_000 }],
     ["cota desconhecida", { cotas: { ...COTAS_GRATUITAS, max_inventada: 1 } }],
     ["cota faltando", { cotas: { max_secretarias: 1 } }],
-    ["recurso desconhecido", { recursos: { inventado: true } }],
+    ["recurso desconhecido", { recursos: { relatorios_completos: true, inventado: true } }],
+    ["recurso faltando", { recursos: {} }],
     ["nome com byte nulo", { nome: "Pre\0mium" }],
     ["descrição com surrogate solto", { descricao: "oi \ud83d" }],
     ["campo desconhecido", { id: ID }],
@@ -122,6 +123,11 @@ describe("payload inválido responde 422", () => {
   ])("adicional %s, ao criar e ao editar", async (_caso, mudanca) => {
     expect((await chamar("POST", "/adicionais", { codigo: "PACOTE_5", ...adicional, ...mudanca })).status).toBe(422);
     expect((await chamar("PUT", `/adicionais/${ID}`, { atualizadoEm, ...adicional, ...mudanca })).status).toBe(422);
+  });
+
+  it("edição de plano que omite um recurso: não pode desligá-lo em silêncio", async () => {
+    expect((await chamar("PUT", `/planos/${ID}`, { atualizadoEm, ...plano, recursos: {} })).status).toBe(422);
+    expect(service.editarPlano).not.toHaveBeenCalled();
   });
 
   it("troca de código, edição sem atualizadoEm e id que não é UUID", async () => {

@@ -1,8 +1,9 @@
 import { z } from "zod";
 import {
+  CHAVES_RECURSO,
   cotasJsonSchema,
   efeitoAdicionalSchema,
-  recursosJsonSchema,
+  type ChaveRecurso,
   type CotasClinica,
   type EfeitoAdicional,
   type RecursosClinica,
@@ -47,12 +48,22 @@ const camposComuns = {
   ativo: z.boolean({ required_error: "Informe se está ativo" }),
 };
 
+/**
+ * Todas as chaves são obrigatórias, como nas cotas. O `recursosJsonSchema` completa a ausente com
+ * `false`: numa edição, isso desligaria o recurso em silêncio para todas as clínicas do plano.
+ */
+const recursosDoPlanoSchema = z
+  .object(
+    Object.fromEntries(Object.values(CHAVES_RECURSO).map((r) => [r, z.boolean()])) as Record<ChaveRecurso, z.ZodBoolean>,
+  )
+  .strict();
+
 const camposPlano = {
   ...camposComuns,
   ordemExibicao: z.number().int().min(0).max(1000),
   destaqueAncora: z.boolean(),
   cotas: cotasJsonSchema,
-  recursos: recursosJsonSchema,
+  recursos: recursosDoPlanoSchema,
 };
 
 const camposAdicional = {
