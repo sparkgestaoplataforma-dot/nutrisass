@@ -338,6 +338,7 @@ describe("enviarSolicitacaoPorEmail", () => {
     });
 
     expect(enviado).toBe(true);
+    expect(vi.mocked(enviarEmail).mock.calls[0]![1]).toBe("CONSENTIMENTO");
     const mensagem = vi.mocked(enviarEmail).mock.calls[0][0] as MensagemEmail;
     expect(mensagem.para).toBe("paciente@identidade.com");
     expect(mensagem.texto).toContain(`/consentimento/${token}`);
@@ -551,6 +552,7 @@ describe("link de decisão (público)", () => {
     const tokenRevogacao = tokenDoLinkDeRevogacao(resposta.linkRevogacao ?? "");
     expect(r.tokenRevogacaoHash).toBe(hashToken(tokenRevogacao));
     expect(tokenRevogacao).not.toBe(token);
+    expect(vi.mocked(enviarEmail).mock.calls.at(-1)?.[1]).toBe("REVOGACAO_CONSENTIMENTO");
     const mensagem = vi.mocked(enviarEmail).mock.calls.at(-1)?.[0] as MensagemEmail;
     expect(mensagem.para).toBe("paciente@identidade.com");
     expect(mensagem.texto).toContain(resposta.linkRevogacao);

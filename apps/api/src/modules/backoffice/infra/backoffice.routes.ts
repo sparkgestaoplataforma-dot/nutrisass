@@ -5,6 +5,7 @@ import { operadorMiddleware } from "@/shared/middlewares/operadorMiddleware";
 import { backofficeLoginRateLimiter } from "@/shared/middlewares/rateLimiter";
 import * as authController from "./backoffice-auth.controller";
 import { clinicasBackofficeRoutes } from "./clinicas-backoffice.routes";
+import { metricasBackofficeRoutes } from "./metricas-backoffice.routes";
 
 /**
  * Painel do operador da plataforma (regra 05 §5). Não usa o `authMiddleware` das clínicas:
@@ -15,5 +16,6 @@ const router = Router();
 router.post("/auth/login", backofficeLoginRateLimiter, validate(loginSchema), authController.login);
 router.get("/auth/me", operadorMiddleware, authController.me);
 router.use("/clinicas", clinicasBackofficeRoutes);
+router.use("/metricas", metricasBackofficeRoutes);
 
 export { router as backofficeRoutes };

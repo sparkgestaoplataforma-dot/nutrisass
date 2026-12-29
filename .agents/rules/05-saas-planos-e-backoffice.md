@@ -67,3 +67,4 @@
   - Contadores de pacientes usam `ClinicaPaciente`; o painel nunca cruza nem expõe em quais clínicas um paciente está vinculado.
   - Suspensão: clínica inteira via `Clinica.ativa = false`; pessoa em uma clínica via `ClinicaUsuario.status = INATIVO` (`motivoInativacao = MANUAL`, nunca o proprietário — para tirá-lo, transfira antes). Não existe bloqueio global de `Usuario`.
 - **Catálogo editável**: planos, add-ons e pacotes de assento são criados e editados pelo operador, com *grandfathering*.
+- **Métricas (SAASN-249)**: `GET /api/backoffice/metricas` devolve só números agregados. O MRR (`calcularMrr`) usa o preço **contratado** das clínicas não suspensas em `ATIVA`, `EM_TOLERANCIA` ou `CANCELAMENTO_AGENDADO`; os dois últimos são o MRR em risco. Todo `enviarEmail(mensagem, tipo)` soma no contador `uso_email_mensal` (mês em Brasília e tipo), que nunca guarda destinatário, clínica ou conteúdo; e-mail novo ganha um `TipoEmail`.
