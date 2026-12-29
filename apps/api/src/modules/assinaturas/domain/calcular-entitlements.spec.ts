@@ -160,13 +160,14 @@ describe("calcularEntitlements (SAASN-207)", () => {
   });
 
   describe("cortesias", () => {
-    it("deve aplicar cortesia vigente substituindo o valor do plano", () => {
+    it("deve aplicar cortesia vigente que aumenta o valor do plano", () => {
       const limites = calcularEntitlements(
         entrada({
+          status: "GRATUITO",
           cortesias: [
             cortesia({
               cotas: { max_profissionais_clinicos: 3, max_questionarios: null },
-              recursos: { relatorios_completos: false },
+              recursos: { relatorios_completos: true },
               validoAte: AMANHA,
             }),
           ],
@@ -175,11 +176,63 @@ describe("calcularEntitlements (SAASN-207)", () => {
 
       expect(limites.cotas.max_profissionais_clinicos).toBe(3);
       expect(limites.cotas.max_questionarios).toBeNull();
-      expect(limites.cotas.max_secretarias).toBe(COTAS_PLUS.max_secretarias);
+      expect(limites.cotas.max_secretarias).toBe(COTAS_GRATUITAS.max_secretarias);
+      expect(limites.recursos.relatorios_completos).toBe(true);
+    });
+
+    // Vale o maior entre o plano e a cortesia (decisão do Jeffson, SAASN-248).
+    it.each([
+      ["plano 5 e cortesia 4 → 5", 5, 4, 5],
+      ["plano 2 e cortesia 10 → 10", 2, 10, 10],
+      ["plano ilimitado e cortesia 10 → ilimitado", null, 10, null],
+      ["plano 5 e cortesia ilimitada → ilimitado", 5, null, null],
+      ["plano 5 e cortesia 0 → 5", 5, 0, 5],
+    ])("deve valer o maior: %s", (_caso, doPlano, daCortesia, esperado) => {
+      const plano: PlanoParaLimites = { ...PLANO_PLUS, cotas: { ...COTAS_PLUS, max_profissionais_clinicos: doPlano } };
+
+      const limites = calcularEntitlements(
+        entrada({ plano, cortesias: [cortesia({ cotas: { max_profissionais_clinicos: daCortesia } })] }),
+      );
+
+      expect(limites.cotas.max_profissionais_clinicos).toBe(esperado);
+    });
+
+    it("não deve desligar recurso do plano com a cortesia", () => {
+      const limites = calcularEntitlements(entrada({ cortesias: [cortesia({ recursos: { relatorios_completos: false } })] }));
+
+      expect(limites.recursos.relatorios_completos).toBe(true);
+    });
+
+    it("deve comparar o plano só com a cortesia mais recente, não com a maior delas", () => {
+      const limites = calcularEntitlements(
+        entrada({
+          status: "GRATUITO",
+          cortesias: [
+            cortesia({ id: "antiga", cotas: { max_secretarias: 9 }, recursos: { relatorios_completos: true }, criadoEm: ONTEM }),
+            cortesia({ id: "nova", cotas: { max_secretarias: 4 }, recursos: { relatorios_completos: false }, criadoEm: AGORA }),
+          ],
+        }),
+      );
+
+      expect(limites.cotas.max_secretarias).toBe(4);
       expect(limites.recursos.relatorios_completos).toBe(false);
     });
 
-    // A cortesia troca o valor do PLANO; o que a clínica paga soma por cima (decisão do PR #48).
+    it("deve somar o pacote pago por cima do plano quando ele é maior que a cortesia (plano 5, cortesia 4, pacote 5 → 10)", () => {
+      const plano: PlanoParaLimites = { ...PLANO_PLUS, cotas: { ...COTAS_PLUS, max_profissionais_clinicos: 5 } };
+
+      const limites = calcularEntitlements(
+        entrada({
+          plano,
+          adicionais: [pacoteProfissionais()],
+          cortesias: [cortesia({ cotas: { max_profissionais_clinicos: 4 } })],
+        }),
+      );
+
+      expect(limites.cotas.max_profissionais_clinicos).toBe(10);
+    });
+
+    // A cortesia vale contra o PLANO; o que a clínica paga soma por cima (decisão do PR #48).
     it("deve manter o pacote pago somando por cima da cortesia (cortesia 4 + pacote 5 → 9)", () => {
       const limites = calcularEntitlements(
         entrada({
