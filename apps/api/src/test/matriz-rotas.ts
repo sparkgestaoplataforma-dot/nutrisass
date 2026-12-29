@@ -226,4 +226,7 @@ export const MATRIZ_ROTAS: Record<ChaveRota, DeclaracaoRota> = {
   "PUT /api/backoffice/catalogo/planos/:id": OPERADOR,
   "POST /api/backoffice/catalogo/adicionais": OPERADOR,
   "PUT /api/backoffice/catalogo/adicionais/:id": OPERADOR,
+  "PATCH /api/backoffice/clinicas/:clinicaId/situacao": OPERADOR,
+  "PATCH /api/backoffice/clinicas/:clinicaId/usuarios/:usuarioId/situacao": OPERADOR,
+  "POST /api/backoffice/clinicas/:clinicaId/transferir-propriedade": OPERADOR,
 };

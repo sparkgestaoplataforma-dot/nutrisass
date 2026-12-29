@@ -2213,6 +2213,8 @@ describe("transferência de propriedade pelo proprietário (SAASN-202)", () => {
 
   beforeEach(() => {
     db.$transaction.mockImplementation(async (callback: any) => callback(prismaMock));
+    // Dono atual, lido por `transferirPropriedadeNaTransacao` (SAASN-251).
+    db.clinicaUsuario.findFirst.mockResolvedValue({ usuarioId: USER_ID });
   });
 
   it("deve retornar 401 sem token", async () => {
