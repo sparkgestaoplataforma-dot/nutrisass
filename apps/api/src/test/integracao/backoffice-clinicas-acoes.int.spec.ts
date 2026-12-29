@@ -11,7 +11,9 @@ import * as auditoria from "@/modules/backoffice/infra/auditoria";
 import { emitirTokenOperador } from "@/modules/backoffice/application/token-operador";
 import { criarOperador } from "@/modules/backoffice/infra/operadores.service";
 import { clinicaRoutes } from "@/modules/clinica/infra/clinica.routes";
-import { criarClinicaGratuita, emailUnico, gerarCpf } from "./fixtures";
+import { atualizarDadosClinica, transferirPropriedade } from "@/modules/clinica/infra/clinica.service";
+import { excluirUsuario } from "@/modules/usuarios/infra/usuarios.service";
+import { criarClinicaGratuita, emailUnico, gerarCpf, sinal, terminaEm } from "./fixtures";
 
 /**
  * SAASN-251: ações do operador sobre a clínica, por HTTP e contra o banco real. Prova o que o
@@ -120,6 +122,37 @@ describe("suspensão da clínica pelo operador", () => {
     const registros = await lerAuditoria(clinicaId);
     expect(registros.map((r) => r.acao)).toEqual(["SUSPENDER_CLINICA", "REATIVAR_CLINICA"]);
     expect(registros[0]!.detalhesJson).toEqual({ motivo, antes: { ativa: true }, depois: { ativa: false } });
+  });
+});
+
+describe("gravação que esperava a trava durante a suspensão (revisão do PR #79)", () => {
+  it.each([
+    ["dados da clínica", () => atualizarDadosClinica(clinicaId, proprietarioId, { nome: "Depois da suspensão" })],
+    ["exclusão de usuário", (membroId: string) => excluirUsuario(membroId, clinicaId, { usuarioId: proprietarioId })],
+    ["transferência pelo dono", (membroId: string) => transferirPropriedade(clinicaId, proprietarioId, membroId)],
+  ])("deve recusar com 403 VINCULO_INATIVO: %s", async (_caso, gravar) => {
+    const membroId = await criarMembro("NUTRICIONISTA");
+    const [travada, soltar] = [sinal(), sinal()];
+    const suspensao = prisma.$transaction(async (tx) => {
+      await tx.clinica.update({ where: { id: clinicaId }, data: { ativa: false } });
+      travada.liberar();
+      await soltar.promessa;
+    });
+    await travada.promessa;
+
+    const gravacao = gravar(membroId).then(
+      () => "gravou",
+      (erro: unknown) => erro,
+    );
+    try {
+      expect(await terminaEm(gravacao, 300)).toBe(false);
+    } finally {
+      soltar.liberar();
+      await suspensao;
+    }
+
+    expect(await gravacao).toMatchObject({ statusCode: 403, codigo: "VINCULO_INATIVO" });
+    expect(await lerVinculo(membroId)).toMatchObject({ status: "ATIVO", perfil: "NUTRICIONISTA" });
   });
 });
 

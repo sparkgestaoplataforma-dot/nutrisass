@@ -5,24 +5,12 @@ import {
   type ListarClinicasBackofficeQuery,
 } from "@nutricao/shared";
 import { getOperador } from "@/shared/middlewares/operadorMiddleware";
-import { getIO } from "@/shared/providers/socket";
+import { derrubarSockets } from "@/shared/providers/derrubar-sockets";
 import { caixaNotificacoes } from "@/modules/notificacoes/infra/notificacoes.service";
 import * as clinicasService from "./clinicas-backoffice.service";
 
 function autorDaAcao(req: Request) {
   return { operadorId: getOperador(req).id, ip: req.ip };
-}
-
-/**
- * Derruba os sockets abertos de quem perdeu o acesso, depois do commit: a conexão só confere o
- * vínculo ao abrir. A ação já foi gravada, então uma falha aqui é só logada.
- */
-function derrubarSockets(sala: string) {
-  try {
-    getIO().in(sala).disconnectSockets(true);
-  } catch (erro) {
-    console.error(`[Backoffice] Falha ao derrubar os sockets de ${sala}:`, erro);
-  }
 }
 
 export async function listar(req: Request, res: Response) {

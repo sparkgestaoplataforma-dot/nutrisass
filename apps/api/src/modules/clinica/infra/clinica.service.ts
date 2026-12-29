@@ -245,11 +245,7 @@ export async function transferirPropriedade(clinicaId: string, atorId: string, d
   }
 
   await comTravaDaClinica(clinicaId, async (tx) => {
-    const ator = await tx.clinicaUsuario.findUnique({
-      where: chaveVinculo(clinicaId, atorId),
-      select: { perfil: true, status: true },
-    });
-    if (ator?.status !== 'ATIVO' || ator.perfil !== 'PROPRIETARIO') {
+    if ((await relerPerfilDoAtor(tx, clinicaId, atorId)) !== 'PROPRIETARIO') {
       throw new AppError('Apenas o proprietário pode transferir a propriedade da clínica', 403);
     }
 
