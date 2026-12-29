@@ -11,7 +11,12 @@ import {
 } from '@nutricao/shared';
 import { emitirSessao } from '@/modules/auth/application/sessao';
 import { garantirCpfDisponivelParaUsuario } from '@/modules/usuarios/infra/usuarios.service';
-import { comTravaDaClinica, relerPerfilDoAtor } from '@/modules/vinculos/infra/vinculos.service';
+import {
+  comTravaDaClinica,
+  garantirClinicaTravada,
+  relerPerfilDoAtor,
+  type TransacaoTravada,
+} from '@/modules/vinculos/infra/vinculos.service';
 import { criarAssinaturaPadrao } from '@/modules/assinaturas/infra/assinaturas.service';
 
 type TipoClinica = 'CLINICA' | 'AUTONOMO';
@@ -182,47 +187,73 @@ export async function alterarModoClinica(params: {
   };
 }
 
+/** Vínculo de um usuário com a clínica, pela chave única. */
+const chaveVinculo = (clinicaId: string, usuarioId: string) => ({ clinicaId_usuarioId: { clinicaId, usuarioId } });
+
 /**
- * Transferência de propriedade pelo próprio proprietário (SAASN-202): o destino, um
- * ADMIN ou NUTRICIONISTA com vínculo ATIVO nesta clínica, vira PROPRIETARIO e o ator
- * vira ADMIN. A transferência pelo Operador da Plataforma (F3.3) reaproveita este service.
+ * Troca o PROPRIETARIO da clínica (SAASN-251): o destino, um ADMIN ou NUTRICIONISTA com
+ * vínculo ATIVO nela, vira PROPRIETARIO e o dono atual vira ADMIN. Não confere quem pede:
+ * isso é de quem chama (o próprio dono em `transferirPropriedade`, o operador no backoffice).
+ * Exige a clínica já travada: duas transferências simultâneas não passam juntas.
+ */
+export async function transferirPropriedadeNaTransacao(
+  tx: TransacaoTravada,
+  clinicaId: string,
+  destinoUsuarioId: string,
+) {
+  garantirClinicaTravada(tx, clinicaId);
+
+  // No máximo um por clínica (índice `clinica_usuario_um_proprietario`).
+  const dono = await tx.clinicaUsuario.findFirst({
+    where: { clinicaId, perfil: 'PROPRIETARIO' },
+    select: { usuarioId: true },
+  });
+  if (!dono) throw new AppError('A clínica não tem proprietário', 409);
+  if (dono.usuarioId === destinoUsuarioId) {
+    throw new AppError('Este usuário já é o proprietário da clínica', 409);
+  }
+
+  // 404 sem distinguir "não existe" de "é de outra clínica" ou "foi excluído".
+  const destino = await tx.clinicaUsuario.findUnique({
+    where: chaveVinculo(clinicaId, destinoUsuarioId),
+    select: { perfil: true, status: true },
+  });
+  if (destino?.status !== 'ATIVO') {
+    throw new AppError('Usuário não encontrado', 404);
+  }
+  if (!(PERFIS_RECEBEM_PROPRIEDADE as readonly string[]).includes(destino.perfil)) {
+    throw new AppError('A propriedade só pode ser transferida para um ADMIN ou NUTRICIONISTA da clínica', 400);
+  }
+
+  // Nesta ordem: o índice único parcial `clinica_usuario_um_proprietario` admite um
+  // só PROPRIETARIO por clínica, então o antigo dono deixa o perfil antes do destino.
+  await tx.clinicaUsuario.update({ where: chaveVinculo(clinicaId, dono.usuarioId), data: { perfil: 'ADMIN' } });
+  await tx.clinicaUsuario.update({ where: chaveVinculo(clinicaId, destinoUsuarioId), data: { perfil: 'PROPRIETARIO' } });
+
+  return { proprietarioAnteriorId: dono.usuarioId, perfilAnteriorDoDestino: destino.perfil };
+}
+
+/**
+ * Transferência de propriedade pelo próprio proprietário (SAASN-202): o ator vira ADMIN.
  *
  * Roda com a clínica bloqueada (`comTravaDaClinica`) e confere de novo, já com a trava, que
- * o ator ainda é o proprietário: duas transferências simultâneas não passam juntas.
+ * o ator ainda é o proprietário.
  */
 export async function transferirPropriedade(clinicaId: string, atorId: string, destinoUsuarioId: string) {
   if (destinoUsuarioId === atorId) {
     throw new AppError('Você já é o proprietário desta clínica', 400);
   }
 
-  const chave = (usuarioId: string) => ({ clinicaId_usuarioId: { clinicaId, usuarioId } });
-
   await comTravaDaClinica(clinicaId, async (tx) => {
-
     const ator = await tx.clinicaUsuario.findUnique({
-      where: chave(atorId),
+      where: chaveVinculo(clinicaId, atorId),
       select: { perfil: true, status: true },
     });
     if (ator?.status !== 'ATIVO' || ator.perfil !== 'PROPRIETARIO') {
       throw new AppError('Apenas o proprietário pode transferir a propriedade da clínica', 403);
     }
 
-    // 404 sem distinguir "não existe" de "é de outra clínica" ou "foi excluído".
-    const destino = await tx.clinicaUsuario.findUnique({
-      where: chave(destinoUsuarioId),
-      select: { perfil: true, status: true },
-    });
-    if (destino?.status !== 'ATIVO') {
-      throw new AppError('Usuário não encontrado', 404);
-    }
-    if (!(PERFIS_RECEBEM_PROPRIEDADE as readonly string[]).includes(destino.perfil)) {
-      throw new AppError('A propriedade só pode ser transferida para um ADMIN ou NUTRICIONISTA da clínica', 400);
-    }
-
-    // Nesta ordem: o índice único parcial `clinica_usuario_um_proprietario` admite um
-    // só PROPRIETARIO por clínica, então o antigo dono deixa o perfil antes do destino.
-    await tx.clinicaUsuario.update({ where: chave(atorId), data: { perfil: 'ADMIN' } });
-    await tx.clinicaUsuario.update({ where: chave(destinoUsuarioId), data: { perfil: 'PROPRIETARIO' } });
+    await transferirPropriedadeNaTransacao(tx, clinicaId, destinoUsuarioId);
   });
 
   return { proprietarioId: destinoUsuarioId, perfil: 'ADMIN' as const };

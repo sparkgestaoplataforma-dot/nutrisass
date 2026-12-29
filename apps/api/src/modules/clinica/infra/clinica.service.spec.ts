@@ -263,6 +263,13 @@ describe('Clinica Service (TDD - Clean Architecture)', () => {
         return vinculo ? { ...vinculo } : null;
       }) as never);
 
+      // Leitura do dono atual (`transferirPropriedadeNaTransacao`, SAASN-251).
+      prismaMock.clinicaUsuario.findFirst.mockImplementation((async (args: unknown) => {
+        expect(args).toMatchObject({ where: { clinicaId, perfil: 'PROPRIETARIO' } });
+        const dono = [...vinculos].find(([, v]) => v.perfil === 'PROPRIETARIO');
+        return dono ? { usuarioId: dono[0] } : null;
+      }) as never);
+
       prismaMock.clinicaUsuario.update.mockImplementation((async (
         args: ChaveVinculo & { data: { perfil: string } },
       ) => {
