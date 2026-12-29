@@ -31,7 +31,7 @@ Convenções que valem para todas as tasks:
 | :--- | :--- | :--- |
 | D1 | Preços | Gratuito R$ 0; **Plus R$ 39,90**; **Pro R$ 109,90**. Plus e Pro ativos (venda manual); add-ons com `ativo = false` até o gateway. Preço dos add-ons em aberto (A2). |
 | D2 | Pacotes de assento | `+5` por unidade, sem teto. ⚠️ Futuro: quantidade exata com desconto por volume e pacotes editáveis pelo operador (A1). |
-| D3 | Cortesia soma ou substitui | **Substitui** por chave, a mais recente vence. `validoAte` com data ou nulo (indeterminada). |
+| D3 | Cortesia soma ou substitui | Vale o **maior** entre o plano e a cortesia mais recente, por chave (revisto em 2026-12-28, SAASN-248; antes, substituía). `validoAte` com data ou nulo (indeterminada). |
 | D4 | Proprietário no modo AUTONOMO | Resolvido pelo perfil `PROPRIETARIO`: no AUTONOMO é o único vínculo. |
 | D5 | Clínicas acima da cota | Não há clínicas em produção. Reduções futuras não causadas pela clínica têm **período de adaptação de 60 dias** (F3.8). Cancelamento/inadimplência: downgrade suave sem prazo extra (F4.3). |
 | D6 | "Contratar" antes do gateway | Abre o WhatsApp comercial; ativação manual. |

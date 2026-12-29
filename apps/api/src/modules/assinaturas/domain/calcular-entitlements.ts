@@ -70,6 +70,11 @@ function valorPorChave<K extends string, V>(chave: K, fontes: (Partial<Record<K,
   return padrao;
 }
 
+/** `null` = ilimitado, o maior de todos. */
+function maiorCota(a: number | null, b: number | null): number | null {
+  return a === null || b === null ? null : Math.max(a, b);
+}
+
 function cortesiaVigente(cortesia: CortesiaParaLimites, agora: Date): boolean {
   return cortesia.validoAte === null || cortesia.validoAte.getTime() > agora.getTime();
 }
@@ -80,8 +85,9 @@ function cortesiaVigente(cortesia: CortesiaParaLimites, agora: Date): boolean {
  *    plano, F3.4). `ATIVA`, `EM_TOLERANCIA` e `CANCELAMENTO_AGENDADO` → plano contratado.
  *    Falha fechada por chave: chave inválida ou ausente no plano → valor do plano GRATUITO
  *    do catálogo → `COTAS_GRATUITAS` / `false`.
- * 2. Cortesias vigentes substituem o valor do PLANO por chave; a mais recente vence
- *    (`criadoEm`, desempate pelo `id`).
+ * 2. Cortesia: em cada chave, vale o maior entre o PLANO e a cortesia vigente mais recente
+ *    (`criadoEm`, desempate pelo `id`). `null` é o maior e recurso ligado vence: a cortesia
+ *    nunca reduz o plano, nem depois de a clínica contratar um maior (SAASN-248).
  * 3. Adicionais somam por cima, em qualquer plano e mesmo com cortesia na mesma chave: o
  *    que a clínica paga nunca é tirado por uma cortesia. Pacote soma
  *    `incremento × quantidade`; ilimitado (`null`) vence qualquer soma; recurso liberado liga.
@@ -100,9 +106,18 @@ export function calcularEntitlements(entrada: EntradaCalculoLimites): LimitesCli
   const vigentes = entrada.cortesias
     .filter((c) => cortesiaVigente(c, agora))
     .sort((a, b) => a.criadoEm.getTime() - b.criadoEm.getTime() || a.id.localeCompare(b.id));
+  const cotasCortesia: Partial<CotasClinica> = {};
+  const recursosCortesia: Partial<RecursosClinica> = {};
   for (const cortesia of vigentes) {
-    Object.assign(cotas, semIndefinidos(cortesia.cotas));
-    Object.assign(recursos, semIndefinidos(cortesia.recursos));
+    Object.assign(cotasCortesia, semIndefinidos(cortesia.cotas));
+    Object.assign(recursosCortesia, semIndefinidos(cortesia.recursos));
+  }
+  for (const chave of Object.values(CHAVES_COTA)) {
+    const daCortesia = cotasCortesia[chave];
+    if (daCortesia !== undefined) cotas[chave] = maiorCota(cotas[chave], daCortesia);
+  }
+  for (const chave of Object.values(CHAVES_RECURSO)) {
+    recursos[chave] = recursos[chave] || recursosCortesia[chave] === true;
   }
 
   for (const { efeito, quantidade, multiplicavel } of entrada.adicionais) {
