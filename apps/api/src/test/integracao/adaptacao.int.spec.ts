@@ -123,6 +123,17 @@ describe("adaptação e downgrade suave no banco", () => {
     expect(await c.periodos()).toEqual(abertos);
   });
 
+  it("deve manter o prazo quando a clínica sobe para um plano com o mesmo limite de assentos", async () => {
+    const c = await cenario();
+    await c.trocar(PLATAFORMA);
+    const abertos = await c.periodos();
+
+    await c.trocar({ planoCodigo: "PLUS", motivo: "PEDIDO_DA_CLINICA" });
+
+    expect(await c.ativos()).toHaveLength(4);
+    expect(await c.periodos()).toEqual(abertos);
+  });
+
   it("deve tirar o excedente e encerrar o período quando a clínica deixa de pagar, mesmo com o limite igual", async () => {
     const c = await cenario();
     // PLUS e Gratuito têm o mesmo limite de assentos: a segunda troca não reduz nada.

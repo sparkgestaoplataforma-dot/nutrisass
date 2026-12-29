@@ -484,12 +484,40 @@ describe("trocarAssinatura — downgrade suave e adaptação (SAASN-254)", () =>
     expect(encerrarAdaptacao).not.toHaveBeenCalled();
     expect(avaliarAdaptacao).toHaveBeenCalledTimes(1);
 
-    await pedir(2);
-    expect(aplicarDowngradeSuave).toHaveBeenCalledTimes(1);
     await pedir(1, { adicionais: [] });
-    expect(aplicarDowngradeSuave).toHaveBeenCalledTimes(2);
+    expect(aplicarDowngradeSuave).toHaveBeenCalledTimes(1);
     await pedir(1, { planoCodigo: "GRATUITO" });
-    expect(aplicarDowngradeSuave).toHaveBeenCalledTimes(3);
+    expect(aplicarDowngradeSuave).toHaveBeenCalledTimes(2);
+  });
+
+  it("a pedido da clínica, deve manter o prazo quando ela só contrata mais", async () => {
+    const pacote = { codigo: "PACOTE_PROFISSIONAIS", quantidade: 2 };
+    const pedir = (pedido: Partial<TrocarAssinaturaInput>) =>
+      trocar({ diaVencimento: 10, motivo: "PEDIDO_DA_CLINICA", ...pedido });
+
+    // Plano mais caro com o mesmo limite de assentos, como do Gratuito para o PLUS.
+    noBanco(GRATUITA);
+    await pedir({ planoCodigo: "PRO" });
+    // Mais do mesmo adicional, e um adicional a mais.
+    noBanco({ ...PRO_ATIVA, adicionais: [{ ...pacote, preco: 1990 }] });
+    await pedir({ adicionais: [{ ...pacote, quantidade: 3 }] });
+    noBanco(PRO_ATIVA);
+    await pedir({ adicionais: [pacote] });
+    expect(aplicarDowngradeSuave).not.toHaveBeenCalled();
+    expect(avaliarAdaptacao).toHaveBeenCalledTimes(3);
+
+    // Trocar um pelo outro ou diminuir a quantidade é reduzir.
+    noBanco({ ...PRO_ATIVA, adicionais: [{ ...pacote, preco: 1990 }] });
+    await pedir({ adicionais: [{ ...pacote, quantidade: 1 }] });
+    expect(aplicarDowngradeSuave).toHaveBeenCalledTimes(1);
+  });
+
+  it("a pedido da clínica, um plano mais caro com menos assentos tira o excedente na hora", async () => {
+    mudarLimites("ANTIGO", "GRATUITO"); // depois da troca, os limites caem de 2 para 1
+
+    await trocar({ planoCodigo: "PRO", diaVencimento: 10, motivo: "PEDIDO_DA_CLINICA" });
+
+    expect(aplicarDowngradeSuave).toHaveBeenCalledTimes(1);
   });
 
   it("a pedido da clínica, o adicional que o plano já inclui não conta como mudança de contrato", async () => {

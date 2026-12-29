@@ -73,7 +73,7 @@ async function lerAssinaturaAtual(tx: TransacaoTravada, clinicaId: string) {
       fimCicloAtual: true,
       toleranciaAte: true,
       atualizadoEm: true,
-      plano: { select: { codigo: true } },
+      plano: { select: { codigo: true, precoCentavos: true } },
     },
   });
   if (!assinatura) return null;
@@ -99,9 +99,15 @@ type AssinaturaAtual = Awaited<ReturnType<typeof lerAssinaturaAtual>>;
  * Plano que vale hoje e o preço dele. O status manda, como no motor de limites: `GRATUITO` (ou
  * sem assinatura) é o Gratuito a R$ 0, mesmo que o `planoId` gravado aponte para um plano pago.
  */
-function planoVigente(atual: AssinaturaAtual): { codigo: string; precoCentavos: number } {
-  if (!atual || atual.status === StatusAssinatura.GRATUITO) return { codigo: CODIGO_PLANO_GRATUITO, precoCentavos: 0 };
-  return { codigo: atual.plano.codigo, precoCentavos: atual.precoContratadoCentavos };
+function planoVigente(atual: AssinaturaAtual): { codigo: string; precoCentavos: number; precoCatalogoCentavos: number } {
+  if (!atual || atual.status === StatusAssinatura.GRATUITO) {
+    return { codigo: CODIGO_PLANO_GRATUITO, precoCentavos: 0, precoCatalogoCentavos: 0 };
+  }
+  return {
+    codigo: atual.plano.codigo,
+    precoCentavos: atual.precoContratadoCentavos,
+    precoCatalogoCentavos: atual.plano.precoCentavos,
+  };
 }
 
 /** Plano pedido e o preço a gravar: o enviado, o já contratado ou o do catálogo, nesta ordem. */
@@ -127,6 +133,7 @@ async function resolverPlano(tx: TransacaoTravada, clinicaId: string, pedido: Tr
   return {
     id: plano.id,
     precoCentavos,
+    precoCatalogoCentavos: plano.precoCentavos,
     ...paraPlano(plano, clinicaId),
   };
 }
@@ -212,42 +219,36 @@ async function gravarAdicionais(tx: TransacaoTravada, assinaturaId: string, adic
 type ItemContratado = { codigo: string; quantidade: number };
 
 /**
- * Se o plano ou os adicionais (quais e quantos) mudam. Preço e vencimento não contam, nem a saída
- * do adicional redundante: quem o retira é o sistema, não a clínica.
+ * Se a clínica passa a contratar menos: plano que não é mais caro no catálogo, ou adicional
+ * retirado ou em menor quantidade. O preço contratado e o vencimento não contam, nem a saída do
+ * adicional redundante: quem o retira é o sistema, não a clínica.
  */
-function mudouContratacao(
+function reduziuContratacao(
   atual: AssinaturaAtual,
-  planoCodigo: string,
+  plano: { codigo: string; precoCatalogoCentavos: number },
   adicionais: readonly ItemContratado[],
   redundantes: readonly ItemContratado[],
 ): boolean {
-  const antes = (atual?.adicionais ?? []).filter((a) => !redundantes.some((r) => r.codigo === a.codigo));
-  return (
-    planoVigente(atual).codigo !== planoCodigo ||
-    antes.length !== adicionais.length ||
-    adicionais.some((a) => antes.find((b) => b.codigo === a.codigo)?.quantidade !== a.quantidade)
-  );
-}
-
-/**
- * Se a mudança vem da própria clínica: o excedente sai na hora, sem os 60 dias. O pedido que só
- * muda preço ou vencimento não encurta o prazo já dado pela plataforma.
- */
-function causadaPelaClinica(motivo: MotivoTrocaAssinatura, mudouContrato: boolean): boolean {
-  if (motivo === MotivoTrocaAssinatura.FALTA_DE_PAGAMENTO) return true;
-  return motivo === MotivoTrocaAssinatura.PEDIDO_DA_CLINICA && mudouContrato;
+  const vigente = planoVigente(atual);
+  if (plano.codigo !== vigente.codigo && plano.precoCatalogoCentavos <= vigente.precoCatalogoCentavos) return true;
+  return (atual?.adicionais ?? []).some((antes) => {
+    if (redundantes.some((r) => r.codigo === antes.codigo)) return false;
+    return (adicionais.find((a) => a.codigo === antes.codigo)?.quantidade ?? 0) < antes.quantidade;
+  });
 }
 
 /**
  * Ajusta a equipe ao limite recém-gravado (SAASN-254, regra 05 §4). Compara os limites efetivos,
- * com cortesias e adicionais. Na mudança causada pela clínica o excedente sai mesmo que esta troca não reduza
- * assentos: PLUS e Gratuito têm o mesmo limite, e quem deixa de pagar não herda os 60 dias de uma
- * redução anterior da plataforma. A troca que só aumenta o limite nunca tira ninguém.
+ * com cortesias e adicionais. O excedente sai na hora por falta de pagamento ou quando a clínica
+ * pede para reduzir, mesmo que o limite não mude: PLUS e Gratuito têm o mesmo, e quem deixa de
+ * pagar não herda os 60 dias de uma redução anterior da plataforma. O pedido que só contrata mais
+ * mantém o prazo, e a troca que só aumenta o limite nunca tira ninguém.
  */
 async function ajustarAssentos(
   tx: TransacaoTravada,
   clinicaId: string,
-  daClinica: boolean,
+  motivo: MotivoTrocaAssinatura,
+  reduziuContrato: boolean,
   cotasAntes: CotasClinica,
 ): Promise<{ inativados: VinculoAlterado[]; reativados: VinculoAlterado[] }> {
   const agora = new Date();
@@ -255,7 +256,8 @@ async function ajustarAssentos(
   const { aumentou, reduziu } = mudancaDeAssentos(cotasAntes, cotas);
 
   const soAumentou = aumentou && !reduziu;
-  const semPrazo = !soAumentou && daClinica;
+  const pediuReducao = motivo === MotivoTrocaAssinatura.PEDIDO_DA_CLINICA && (reduziuContrato || reduziu);
+  const semPrazo = !soAumentou && (motivo === MotivoTrocaAssinatura.FALTA_DE_PAGAMENTO || pediuReducao);
   const inativados = semPrazo ? await aplicarDowngradeSuave(tx, clinicaId, agora) : [];
   const reativados = aumentou ? await reativarVinculosDeDowngrade(tx, clinicaId) : [];
   if (semPrazo) {
@@ -357,9 +359,8 @@ export async function trocarAssinatura(
       select: { id: true },
     });
     await gravarAdicionais(tx, assinaturaId, adicionais);
-    const mudouContrato = mudouContratacao(atual, plano.codigo, adicionais, redundantes);
-    const daClinica = causadaPelaClinica(pedido.motivo, mudouContrato);
-    const { inativados, reativados } = await ajustarAssentos(tx, clinicaId, daClinica, cotasAntes);
+    const reduziuContrato = reduziuContratacao(atual, plano, adicionais, redundantes);
+    const { inativados, reativados } = await ajustarAssentos(tx, clinicaId, pedido.motivo, reduziuContrato, cotasAntes);
 
     await registrarAuditoria(tx, {
       operadorId: autor.operadorId,
