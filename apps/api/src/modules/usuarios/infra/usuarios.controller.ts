@@ -1,6 +1,8 @@
 import { Request, Response } from "express";
 import type { RedefinirSenhaInput, VerifyEmailInput } from "@nutricao/shared";
 import { getClinicaId, getUsuarioAutenticado, getUsuarioId } from "@/shared/middlewares/auth";
+import { derrubarSockets } from "@/shared/providers/derrubar-sockets";
+import { caixaNotificacoes } from "@/modules/notificacoes/infra/notificacoes.service";
 import * as service from "./usuarios.service.js";
 
 export async function meuPerfil(req: Request, res: Response) {
@@ -49,6 +51,7 @@ export async function excluir(req: Request<{ id: string }>, res: Response) {
   const { clinicaId, userId } = getUsuarioAutenticado(req);
   const { id } = req.params;
   const resultado = await service.excluirUsuario(id, clinicaId, { usuarioId: userId });
+  derrubarSockets(caixaNotificacoes(id, clinicaId));
   return res.json({ success: true, ...resultado });
 }
 
