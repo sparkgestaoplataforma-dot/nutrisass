@@ -480,7 +480,7 @@ Resolver, para uma clínica, o objeto efetivo `LimitesClinica` (plano + add-ons 
 - `calcularEntitlements({ plano, planoGratuito, status, adicionais, cortesias, agora }): LimitesClinica`
   1. Base: `status === GRATUITO` → plano `GRATUITO` + add-ons ativos (add-on vale em **qualquer** plano, inclusive o Gratuito); `ATIVA`, `EM_TOLERANCIA`, `CANCELAMENTO_AGENDADO` → plano contratado + add-ons (inclusive os com `removerNoFimDoCiclo`, que valem até o fim do ciclo).
   2. Add-ons: cota numérica **soma** `efeito × quantidade`; efeito `null` torna a cota ilimitada; `null` + número = `null`. Feature `true` liga.
-  3. Cortesias com `validoAte` nulo ou futuro: **substituem** por chave, a mais recente vence.
+  3. Cortesias com `validoAte` nulo ou futuro: por chave, vale o **maior** entre o plano e a mais recente (revisto na SAASN-248; antes, substituía).
   4. Chave ausente em tudo → valor de `COTAS_GRATUITAS` / `false` (falha fechada).
 - `obterEntitlements(clinicaId)`: lê `entitlements:${clinicaId}` no Redis; no *miss*, consulta assinatura + plano + add-ons + cortesias **filtrando por `clinicaId`**, valida os JSONs com os schemas da F1.1, calcula e grava com TTL = `min(300s, segundos até o validoAte mais próximo)`. Sem Redis (testes/dev), calcula sempre.
 - Clínica sem assinatura: loga aviso e responde como `GRATUITO`.
@@ -494,7 +494,7 @@ Resolver, para uma clínica, o objeto efetivo `LimitesClinica` (plano + add-ons 
 - [ ] `deve aplicar add-ons também no status GRATUITO`
 - [ ] `deve somar pacotes multiplicáveis (quantidade 2 de +5 → 1 + 10)`
 - [ ] `deve tornar a cota ilimitada quando um add-on define null`
-- [ ] `deve aplicar cortesia vigente substituindo o valor do plano`
+- [ ] `deve aplicar cortesia vigente que aumenta o valor do plano` (revisto na SAASN-248)
 - [ ] `deve tratar cortesia com validoAte nulo como indeterminada`
 - [ ] `deve ignorar cortesia com validoAte no passado`
 - [ ] `deve manter os benefícios em EM_TOLERANCIA e CANCELAMENTO_AGENDADO`

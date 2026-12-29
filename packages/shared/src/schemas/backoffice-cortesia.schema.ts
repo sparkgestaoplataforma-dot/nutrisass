@@ -29,11 +29,15 @@ export function fimDoDiaEmBrasilia(dia: string): Date {
   return new Date(`${dia}T23:59:59-03:00`);
 }
 
+/** Teto do prazo. Sem ele, 9999-12-31 vira o ano 10000 em UTC, que não volta do banco como data. */
+const ULTIMO_DIA = "2099-12-31";
+
 /** Último dia da cortesia, `AAAA-MM-DD`. Hoje vale: ainda não terminou. */
 const validoAteSchema = z
   .string()
   .date("Data inválida")
-  .refine((dia) => fimDoDiaEmBrasilia(dia).getTime() > Date.now(), "A data já passou");
+  .refine((dia) => fimDoDiaEmBrasilia(dia).getTime() > Date.now(), "A data já passou")
+  .refine((dia) => dia <= ULTIMO_DIA, "Use uma data até 31/12/2099, ou deixe sem prazo");
 
 const quantasChaves = (objeto: object | undefined) =>
   Object.values(objeto ?? {}).filter((valor) => valor !== undefined).length;

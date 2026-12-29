@@ -77,6 +77,10 @@ describe("payload válido", () => {
     expect(service.encerrarCortesia).toHaveBeenCalledWith(CLINICA, CORTESIA, { motivo }, AUTOR);
   });
 
+  it("deve aceitar o último dia permitido", async () => {
+    expect(await chamar("POST", LISTA, { cotas: { max_secretarias: 3 }, motivo, validoAte: "2099-12-31" })).toBe(201);
+  });
+
   it("deve aceitar o dia de hoje: a cortesia vale até o fim dele", async () => {
     expect(await chamar("POST", LISTA, { cotas: { max_secretarias: 3 }, motivo, validoAte: dia(0) })).toBe(201);
   });
@@ -90,6 +94,8 @@ describe("payload inválido responde 422", () => {
     ["com recurso desconhecido", { recursos: { inventado: true } }],
     ["com cota negativa", { cotas: { max_secretarias: -1 } }],
     ["com data passada", { validoAte: dia(-1) }],
+    ["com data depois de 2099", { validoAte: "2100-01-01" }],
+    ["com data que não cabe em ISO 8601", { validoAte: "9999-12-31" }],
     ["com data que não existe", { validoAte: "2027-02-30" }],
     ["com data e hora", { validoAte: "2099-01-01T10:00:00.000Z" }],
     ["sem motivo", { motivo: undefined }],
@@ -104,6 +110,7 @@ describe("payload inválido responde 422", () => {
   it("alterar vazio, com data passada ou mudando valores, e encerrar sem motivo", async () => {
     expect(await chamar("PATCH", ITEM, {})).toBe(422);
     expect(await chamar("PATCH", ITEM, { validoAte: dia(-1) })).toBe(422);
+    expect(await chamar("PATCH", ITEM, { validoAte: "9999-12-31" })).toBe(422);
     expect(await chamar("PATCH", ITEM, { cotas: { max_secretarias: 9 } })).toBe(422);
     expect(await chamar("POST", `${ITEM}/encerrar`, {})).toBe(422);
     expect(service.alterarCortesia).not.toHaveBeenCalled();
