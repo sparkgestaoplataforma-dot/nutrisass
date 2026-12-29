@@ -211,9 +211,17 @@ async function gravarAdicionais(tx: TransacaoTravada, assinaturaId: string, adic
 
 type ItemContratado = { codigo: string; quantidade: number };
 
-/** Se o plano ou os adicionais (quais e quantos) mudam. Preço e vencimento não contam. */
-function mudouContratacao(atual: AssinaturaAtual, planoCodigo: string, adicionais: readonly ItemContratado[]): boolean {
-  const antes = atual?.adicionais ?? [];
+/**
+ * Se o plano ou os adicionais (quais e quantos) mudam. Preço e vencimento não contam, nem a saída
+ * do adicional redundante: quem o retira é o sistema, não a clínica.
+ */
+function mudouContratacao(
+  atual: AssinaturaAtual,
+  planoCodigo: string,
+  adicionais: readonly ItemContratado[],
+  redundantes: readonly ItemContratado[],
+): boolean {
+  const antes = (atual?.adicionais ?? []).filter((a) => !redundantes.some((r) => r.codigo === a.codigo));
   return (
     planoVigente(atual).codigo !== planoCodigo ||
     antes.length !== adicionais.length ||
@@ -349,7 +357,8 @@ export async function trocarAssinatura(
       select: { id: true },
     });
     await gravarAdicionais(tx, assinaturaId, adicionais);
-    const daClinica = causadaPelaClinica(pedido.motivo, mudouContratacao(atual, plano.codigo, adicionais));
+    const mudouContrato = mudouContratacao(atual, plano.codigo, adicionais, redundantes);
+    const daClinica = causadaPelaClinica(pedido.motivo, mudouContrato);
     const { inativados, reativados } = await ajustarAssentos(tx, clinicaId, daClinica, cotasAntes);
 
     await registrarAuditoria(tx, {

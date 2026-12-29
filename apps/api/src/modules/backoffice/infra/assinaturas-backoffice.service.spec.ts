@@ -492,6 +492,21 @@ describe("trocarAssinatura — downgrade suave e adaptação (SAASN-254)", () =>
     expect(aplicarDowngradeSuave).toHaveBeenCalledTimes(3);
   });
 
+  it("a pedido da clínica, o adicional que o plano já inclui não conta como mudança de contrato", async () => {
+    const templates = { codigo: "TEMPLATES_ILIMITADOS", quantidade: 1 };
+    const pedir = () => trocar({ diaVencimento: 12, motivo: "PEDIDO_DA_CLINICA", adicionais: [templates] });
+
+    // Contratado antes de o plano passar a incluí-lo: a troca o retira, mas o pedido é o mesmo.
+    noBanco({ ...PRO_ATIVA, adicionais: [{ ...templates, preco: 990 }] });
+    await pedir();
+    // Já retirado numa troca anterior e enviado de novo.
+    noBanco(PRO_ATIVA);
+    await pedir();
+
+    expect(aplicarDowngradeSuave).not.toHaveBeenCalled();
+    expect(avaliarAdaptacao).toHaveBeenCalledTimes(2);
+  });
+
   it("deve auditar só os ids dos vínculos e derrubar os sockets de quem saiu depois do commit", async () => {
     mudarLimites("PRO", "GRATUITO");
     vi.mocked(aplicarDowngradeSuave).mockResolvedValue([SAIU]);
