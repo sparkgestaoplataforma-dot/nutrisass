@@ -2,8 +2,8 @@ import type { Prisma } from "@/shared/providers/prisma";
 import { garantirClinicaTravada, type TransacaoTravada } from "@/modules/vinculos/infra/vinculos.service";
 import type { AvisosEnviados } from "@/modules/assinaturas/domain/avisos-adaptacao";
 import {
+  assentosQueAumentaram,
   CHAVES_ASSENTO,
-  mudancaDeAssentos,
   selecionarExcedentes,
   selecionarReativaveis,
   type CotasDeAssento,
@@ -42,6 +42,13 @@ export interface PeriodoAberto extends AvisosEnviados {
   fimEm: Date;
   excedentes: ExcedentesDeAssento;
 }
+
+const NENHUM_AVISO = {
+  avisoInicioEm: null,
+  aviso30Em: null,
+  aviso7Em: null,
+  aviso1Em: null,
+} as const satisfies AvisosEnviados;
 
 const selectPeriodo = {
   id: true,
@@ -94,10 +101,16 @@ export async function aplicarDowngradeSuave(
 }
 
 /**
- * Reativa quem saiu por downgrade, do vínculo mais antigo para o mais recente, até a cota. Nunca
- * reverte uma inativação `MANUAL`, e o modo Autônomo não tem equipe a reativar. Devolve quem voltou.
+ * Reativa quem saiu por downgrade, do vínculo mais antigo para o mais recente, até a cota, e só na
+ * categoria cujo limite subiu desde `cotasAntes`: mais secretárias não devolvem o acesso de um
+ * profissional clínico. Nunca reverte uma inativação `MANUAL`, e o modo Autônomo não tem equipe a
+ * reativar. Devolve quem voltou.
  */
-export async function reativarVinculosDeDowngrade(tx: TransacaoTravada, clinicaId: string): Promise<VinculoAlterado[]> {
+export async function reativarVinculosDeDowngrade(
+  tx: TransacaoTravada,
+  clinicaId: string,
+  cotasAntes: CotasDeAssento,
+): Promise<VinculoAlterado[]> {
   garantirClinicaTravada(tx, clinicaId);
   const clinica = await tx.clinica.findUnique({ where: { id: clinicaId }, select: { tipo: true } });
   if (clinica?.tipo !== "CLINICA") return [];
@@ -107,7 +120,7 @@ export async function reativarVinculosDeDowngrade(tx: TransacaoTravada, clinicaI
   const { cotas } = await lerEntitlementsNaTransacao(tx, clinicaId);
   const ativos = await buscarVinculos(tx, clinicaId, { status: "ATIVO" });
 
-  const reativados = CHAVES_ASSENTO.flatMap((chave) => {
+  const reativados = assentosQueAumentaram(cotasAntes, cotas).flatMap((chave) => {
     const daCategoria = (v: (typeof ativos)[number]) => chaveCotaDoPerfil(v.perfil) === chave;
     return selecionarReativaveis(inativados.filter(daCategoria), ativos.filter(daCategoria).length, cotas[chave]);
   }).map(paraAlterado);
@@ -136,8 +149,10 @@ export async function encerrarAdaptacao(
 
 /**
  * Abre 60 dias se há assento excedente e nenhum período aberto; encerra como `REGULARIZADO` se
- * não há mais excedente. O prazo já aberto não recomeça. Modelo, questionário ou alimento acima da
- * cota não abre período: continua utilizável para sempre. Devolve o período que ficou aberto.
+ * não há mais excedente. O prazo já aberto só recomeça se o excedente crescer (SAASN-256): os avisos
+ * enviados contavam menos gente. Só a plataforma causa isso, porque acima da cota a clínica não
+ * acrescenta ninguém. Modelo, questionário ou alimento acima da cota não abre período: continua
+ * utilizável para sempre. Devolve o período que ficou aberto.
  */
 export async function avaliarAdaptacao(
   tx: TransacaoTravada,
@@ -150,29 +165,51 @@ export async function avaliarAdaptacao(
     await encerrarAdaptacao(tx, clinicaId, "REGULARIZADO", agora);
     return null;
   }
+  const excedentes = Object.fromEntries(categorias.map((c) => [c.chave, c.vinculos.length])) as ExcedentesDeAssento;
+  const colunas = {
+    profissionaisExcedentes: excedentes.max_profissionais_clinicos,
+    secretariasExcedentes: excedentes.max_secretarias,
+  };
   const aberto = await tx.periodoAdaptacaoClinica.findFirst({
     where: { clinicaId, encerradoEm: null },
-    select: selectPeriodo,
+    select: { ...selectPeriodo, profissionaisExcedentes: true, secretariasExcedentes: true },
   });
-  const periodo =
-    aberto ??
-    (await tx.periodoAdaptacaoClinica.create({
-      data: { clinicaId, inicioEm: agora, fimEm: fimDoPrazo(agora) },
+  if (!aberto) {
+    const criado = await tx.periodoAdaptacaoClinica.create({
+      data: { clinicaId, inicioEm: agora, fimEm: fimDoPrazo(agora), ...colunas },
       select: selectPeriodo,
-    }));
-  const excedentes = Object.fromEntries(categorias.map((c) => [c.chave, c.vinculos.length])) as ExcedentesDeAssento;
+    });
+    return { ...criado, excedentes };
+  }
+
+  const { profissionaisExcedentes, secretariasExcedentes, ...periodo } = aberto;
+  const antes: ExcedentesDeAssento = {
+    max_profissionais_clinicos: profissionaisExcedentes,
+    max_secretarias: secretariasExcedentes,
+  };
+  if (CHAVES_ASSENTO.some((chave) => excedentes[chave] > antes[chave])) {
+    return { ...periodo, ...(await recomecarPrazo(tx, clinicaId, agora, colunas)), excedentes };
+  }
+  if (CHAVES_ASSENTO.some((chave) => excedentes[chave] < antes[chave])) {
+    await tx.periodoAdaptacaoClinica.updateMany({ where: { clinicaId, encerradoEm: null }, data: colunas });
+  }
   return { ...periodo, excedentes };
 }
 
 /**
- * Dá 60 dias a partir de agora ao período aberto. Só para o prazo que venceu sem nenhum aviso
- * entregue (SAASN-256): ninguém perde acesso sem ter sido avisado. Devolve o novo fim.
+ * Dá 60 dias a partir de agora ao período aberto, com todos os avisos por mandar (SAASN-256): quando
+ * o excedente cresce ou quando o aviso de início não saiu a tempo. Devolve o que mudou no período.
  */
-export async function recomecarPrazo(tx: TransacaoTravada, clinicaId: string, agora: Date): Promise<Date> {
+export async function recomecarPrazo(
+  tx: TransacaoTravada,
+  clinicaId: string,
+  agora: Date,
+  excedente: { profissionaisExcedentes?: number; secretariasExcedentes?: number } = {},
+): Promise<Pick<PeriodoAberto, "fimEm"> & AvisosEnviados> {
   garantirClinicaTravada(tx, clinicaId);
-  const fimEm = fimDoPrazo(agora);
-  await tx.periodoAdaptacaoClinica.updateMany({ where: { clinicaId, encerradoEm: null }, data: { fimEm } });
-  return fimEm;
+  const prazo = { inicioEm: agora, fimEm: fimDoPrazo(agora), ...NENHUM_AVISO };
+  await tx.periodoAdaptacaoClinica.updateMany({ where: { clinicaId, encerradoEm: null }, data: { ...prazo, ...excedente } });
+  return prazo;
 }
 
 /**
@@ -188,8 +225,8 @@ export async function ajustarAoAumentoDeLimite(
   agora: Date,
 ): Promise<VinculoAlterado[]> {
   const { cotas } = await lerEntitlementsNaTransacao(tx, clinicaId);
-  if (!mudancaDeAssentos(cotasAntes, cotas).aumentou) return [];
-  const reativados = await reativarVinculosDeDowngrade(tx, clinicaId);
+  if (assentosQueAumentaram(cotasAntes, cotas).length === 0) return [];
+  const reativados = await reativarVinculosDeDowngrade(tx, clinicaId, cotasAntes);
   await avaliarAdaptacao(tx, clinicaId, agora);
   return reativados;
 }

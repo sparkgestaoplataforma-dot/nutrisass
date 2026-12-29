@@ -39,12 +39,10 @@ const periodo = (dias: number, avisos: Partial<PeriodoAberto> = {}): PeriodoAber
 let erros: ReturnType<typeof vi.spyOn>;
 const logs = () => erros.mock.calls.flat().map(String).join("\n");
 
-/** Clínicas não suspensas, devolvidas em lotes pelo cursor. */
+/** Clínicas não suspensas, em ordem de id e em lotes. */
 function comClinicas(...ids: string[]) {
-  prismaMock.clinica.findMany.mockImplementation((({ take, cursor }: any) => {
-    const inicio = cursor ? ids.indexOf(cursor.id) + 1 : 0;
-    return Promise.resolve(ids.slice(inicio, inicio + take).map((id) => ({ id })));
-  }) as never);
+  prismaMock.clinica.findMany.mockImplementation((({ take, where }: any) =>
+    Promise.resolve(ids.filter((id) => !where.id || id > where.id.gt).slice(0, take).map((id) => ({ id })))) as never);
 }
 
 beforeEach(() => {
@@ -61,14 +59,14 @@ afterEach(() => erros.mockRestore());
 
 describe("executarRotinaDeAdaptacao", () => {
   it("deve percorrer só as clínicas não suspensas, em lotes, até a última", async () => {
-    const ids = Array.from({ length: 250 }, (_, i) => `c${i}`);
+    const ids = Array.from({ length: 250 }, (_, i) => `c${String(i).padStart(3, "0")}`);
     comClinicas(...ids);
     vi.mocked(avaliarAdaptacao).mockResolvedValue(null);
 
     expect(await executarRotinaDeAdaptacao(HOJE)).toEqual({ clinicas: 250, falhas: 0 });
 
     expect(vi.mocked(avaliarAdaptacao).mock.calls.map(([, id]) => id)).toEqual(ids);
-    for (const [args] of prismaMock.clinica.findMany.mock.calls) expect(args!.where).toEqual({ ativa: true });
+    for (const [args] of prismaMock.clinica.findMany.mock.calls) expect(args!.where).toMatchObject({ ativa: true });
     expect(prismaMock.clinica.findMany.mock.calls.length).toBeGreaterThan(1);
     expect(enviarEmail).not.toHaveBeenCalled();
   });
@@ -97,7 +95,7 @@ describe("executarRotinaDeAdaptacao", () => {
     expect(await executarRotinaDeAdaptacao(HOJE)).toEqual({ clinicas: 1, falhas: 0 });
 
     expect(enviarEmail).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ para: "dona@clinica.test", chaveIdempotencia: "adaptacao:p1:INICIO" }),
+      expect.objectContaining({ para: "dona@clinica.test", chaveIdempotencia: "adaptacao:p1:INICIO:2027-02-27" }),
       TipoEmail.PERIODO_ADAPTACAO,
     );
     expect(prismaMock.clinicaUsuario.findFirst.mock.calls[0]![0]!.where).toEqual({
@@ -112,7 +110,7 @@ describe("executarRotinaDeAdaptacao", () => {
   });
 
   it("deve mandar só o aviso mais urgente depois de dias parado", async () => {
-    vi.mocked(avaliarAdaptacao).mockResolvedValue(periodo(5));
+    vi.mocked(avaliarAdaptacao).mockResolvedValue(periodo(5, { avisoInicioEm: daqui(-55) }));
 
     await executarRotinaDeAdaptacao(HOJE);
 
@@ -149,7 +147,7 @@ describe("executarRotinaDeAdaptacao", () => {
   });
 
   it("deve aplicar o downgrade no dia seguinte ao fim e derrubar o cache e os sockets depois do commit", async () => {
-    vi.mocked(avaliarAdaptacao).mockResolvedValue(periodo(-1, { aviso1Em: daqui(-2) }));
+    vi.mocked(avaliarAdaptacao).mockResolvedValue(periodo(-1, { avisoInicioEm: daqui(-61) }));
     vi.mocked(aplicarDowngradeSuave).mockResolvedValue([{ id: "v1", usuarioId: "u1" }]);
 
     expect(await executarRotinaDeAdaptacao(HOJE)).toEqual({ clinicas: 1, falhas: 0 });
@@ -162,23 +160,28 @@ describe("executarRotinaDeAdaptacao", () => {
   });
 
   it("não deve aplicar o downgrade no último dia, que o e-mail promete inteiro", async () => {
-    vi.mocked(avaliarAdaptacao).mockResolvedValue(periodo(0, { aviso1Em: daqui(-1) }));
+    vi.mocked(avaliarAdaptacao).mockResolvedValue(periodo(0, { avisoInicioEm: daqui(-60), aviso1Em: daqui(-1) }));
 
     await executarRotinaDeAdaptacao(HOJE);
 
     expect(aplicarDowngradeSuave).not.toHaveBeenCalled();
   });
 
-  it("não deve aplicar o downgrade sem nenhum aviso entregue: recomeça o prazo e avisa", async () => {
-    vi.mocked(avaliarAdaptacao).mockResolvedValue(periodo(-3));
-    vi.mocked(recomecarPrazo).mockResolvedValue(daqui(60));
+  it.each([
+    ["o prazo venceu", periodo(-3)],
+    ["faltam 30 dias ou menos", periodo(30)],
+    // Só acontece com período gravado antes desta regra: o de início é sempre o primeiro.
+    ["só o da véspera chegou", periodo(-1, { aviso1Em: daqui(-2) })],
+  ])("sem o aviso de início, quando %s, deve recomeçar o prazo e avisar, sem tirar ninguém", async (_caso, aberto) => {
+    vi.mocked(avaliarAdaptacao).mockResolvedValue(aberto);
+    vi.mocked(recomecarPrazo).mockResolvedValue({ fimEm: daqui(60), ...NUNCA_AVISADO });
 
     expect(await executarRotinaDeAdaptacao(HOJE)).toEqual({ clinicas: 1, falhas: 0 });
 
     expect(aplicarDowngradeSuave).not.toHaveBeenCalled();
     expect(recomecarPrazo).toHaveBeenCalledWith(prismaMock, "c1", HOJE);
     expect(vi.mocked(enviarEmail).mock.calls[0]![0]).toMatchObject({
-      chaveIdempotencia: "adaptacao:p1:INICIO",
+      chaveIdempotencia: "adaptacao:p1:INICIO:2027-02-27",
       texto: expect.stringContaining("27/02/2027"),
     });
     expect(logs()).toContain("c1");

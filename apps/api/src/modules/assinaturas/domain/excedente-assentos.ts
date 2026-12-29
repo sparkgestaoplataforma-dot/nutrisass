@@ -45,11 +45,18 @@ export function selecionarReativaveis<V extends VinculoAssento>(
   return [...inativados].sort(porAntiguidade).slice(0, vagas);
 }
 
+const valorDoLimite = (limite: number | null) => limite ?? Infinity;
+
+/** Categorias de assento cujo limite subiu: só elas trazem alguém de volta. */
+export function assentosQueAumentaram(antes: CotasDeAssento, depois: CotasDeAssento) {
+  return CHAVES_ASSENTO.filter((c) => valorDoLimite(depois[c]) > valorDoLimite(antes[c]));
+}
+
 /** Se algum limite de assento subiu ou desceu. Os dois podem acontecer na mesma troca. */
 export function mudancaDeAssentos(antes: CotasDeAssento, depois: CotasDeAssento): { aumentou: boolean; reduziu: boolean } {
-  const valor = (limite: number | null) => limite ?? Infinity;
   return {
-    aumentou: CHAVES_ASSENTO.some((c) => valor(depois[c]) > valor(antes[c])),
-    reduziu: CHAVES_ASSENTO.some((c) => valor(depois[c]) < valor(antes[c])),
+    aumentou: assentosQueAumentaram(antes, depois).length > 0,
+    // Subir de `depois` para `antes` é ter descido.
+    reduziu: assentosQueAumentaram(depois, antes).length > 0,
   };
 }

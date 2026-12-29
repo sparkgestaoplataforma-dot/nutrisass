@@ -7,7 +7,7 @@ import {
   avisoDevido,
   COLUNA_DO_AVISO,
   diasRestantes,
-  foiAvisado,
+  perdeuOInicio,
   type AvisoAdaptacao,
 } from "@/modules/assinaturas/domain/avisos-adaptacao";
 import { emailPeriodoAdaptacao } from "@/modules/assinaturas/infra/adaptacao.emails";
@@ -56,17 +56,18 @@ function ajustarPeriodo(clinicaId: string, agora: Date): Promise<Pendencias> {
     let periodo = await avaliarAdaptacao(tx, clinicaId, agora);
     if (!periodo) return nada;
 
-    if (diasRestantes(agora, periodo.fimEm) < 0) {
-      if (foiAvisado(periodo)) {
-        const inativados = await aplicarDowngradeSuave(tx, clinicaId, agora);
-        await encerrarAdaptacao(tx, clinicaId, "DOWNGRADE_APLICADO", agora);
-        return { inativados, pendente: null };
-      }
-      console.error(`[Adaptação] Clínica ${clinicaId}: o prazo venceu sem nenhum aviso entregue e recomeça hoje.`);
-      periodo = { ...periodo, fimEm: await recomecarPrazo(tx, clinicaId, agora) };
+    let dias = diasRestantes(agora, periodo.fimEm);
+    if (perdeuOInicio(dias, periodo)) {
+      console.error(`[Adaptação] Clínica ${clinicaId}: o aviso de início não saiu a tempo, e o prazo recomeça hoje.`);
+      periodo = { ...periodo, ...(await recomecarPrazo(tx, clinicaId, agora)) };
+      dias = diasRestantes(agora, periodo.fimEm);
+    }
+    if (dias < 0) {
+      const inativados = await aplicarDowngradeSuave(tx, clinicaId, agora);
+      await encerrarAdaptacao(tx, clinicaId, "DOWNGRADE_APLICADO", agora);
+      return { inativados, pendente: null };
     }
 
-    const dias = diasRestantes(agora, periodo.fimEm);
     const aviso = avisoDevido(dias, periodo);
     if (!aviso) return nada;
     const vinculo = await tx.clinicaUsuario.findFirst({
@@ -93,7 +94,8 @@ async function avisar(clinicaId: string, pendente: AvisoPendente, agora: Date): 
       fimEm: periodo.fimEm,
       dias,
       link: `${env.APP_WEB_URL}/configuracoes`,
-      chaveIdempotencia: `adaptacao:${periodo.id}:${aviso}`,
+      // Com a data final: quando o prazo recomeça, o provedor recusaria a chave antiga com outro texto.
+      chaveIdempotencia: `adaptacao:${periodo.id}:${aviso}:${periodo.fimEm.toISOString().slice(0, 10)}`,
     }),
     TipoEmail.PERIODO_ADAPTACAO,
   );
@@ -123,11 +125,11 @@ export async function executarRotinaDeAdaptacao(agora = new Date()): Promise<{ c
   let ultima: string | undefined;
   for (;;) {
     const lote = await prisma.clinica.findMany({
-      where: { ativa: true },
+      // Pelo valor do id, e não por `cursor`: se a última do lote fosse suspensa, a seguinte seria pulada.
+      where: { ativa: true, ...(ultima && { id: { gt: ultima } }) },
       select: { id: true },
       orderBy: { id: "asc" },
       take: LOTE_DE_CLINICAS,
-      ...(ultima && { cursor: { id: ultima }, skip: 1 }),
     });
     for (const { id } of lote) {
       try {

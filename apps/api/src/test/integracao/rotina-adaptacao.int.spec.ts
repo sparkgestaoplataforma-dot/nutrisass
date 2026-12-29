@@ -75,8 +75,8 @@ async function cenario(profissionais = 3) {
     antigo,
     recente,
     /** Edita só o limite de profissionais do plano, pelo catálogo. */
-    limitar: async (max: number | null) => {
-      const cotas = { ...dados.cotas, max_profissionais_clinicos: max } as CotasClinica;
+    limitar: async (max: number | null, outras: Partial<CotasClinica> = {}) => {
+      const cotas = { ...dados.cotas, max_profissionais_clinicos: max, ...outras } as CotasClinica;
       plano = await editarPlano(plano.id, { ...dados, cotas, atualizadoEm: plano.atualizadoEm }, autor);
     },
     downgrade: () => comTravaDaClinica(clinicaId, (tx) => aplicarDowngradeSuave(tx, clinicaId)),
@@ -134,7 +134,7 @@ describe("rotina diária do período de adaptação", () => {
     expect(avisos()).toHaveLength(4);
   });
 
-  it("deve reenviar no dia seguinte o aviso que falhou, e não tirar ninguém sem nenhum aviso entregue", async () => {
+  it("deve reenviar no dia seguinte o aviso que falhou, e não tirar ninguém sem o aviso de início", async () => {
     const c = await cenario();
     await c.limitar(1);
     vi.mocked(enviarEmail).mockResolvedValue(false);
@@ -147,6 +147,59 @@ describe("rotina diária do período de adaptação", () => {
     vi.mocked(enviarEmail).mockResolvedValue(true);
     expect(await executarRotinaDeAdaptacao(noDia(62))).toEqual({ clinicas: 1, falhas: 0 });
     expect(await c.periodos()).toMatchObject([{ avisoInicioEm: noDia(62) }]);
+  });
+
+  it("deve recomeçar os 60 dias e os avisos quando uma segunda redução aumenta o excedente", async () => {
+    const c = await cenario();
+    await c.limitar(2);
+    for (const dia of [0, 30, 53, 59]) await executarRotinaDeAdaptacao(noDia(dia));
+
+    await c.limitar(1);
+    await executarRotinaDeAdaptacao(noDia(60));
+    await executarRotinaDeAdaptacao(noDia(61));
+
+    expect(await c.ativos()).toHaveLength(3);
+    expect(avisos()).toEqual(["INICIO", "DIAS_30", "DIAS_7", "DIAS_1", "INICIO"]);
+    const [primeiro, ultimo] = [vi.mocked(enviarEmail).mock.calls[0]![0], vi.mocked(enviarEmail).mock.lastCall![0]];
+    expect(ultimo.texto).toContain("2 profissionais clínicos");
+    // Chave repetida faria o provedor recusar o e-mail novo.
+    expect(ultimo.chaveIdempotencia).not.toBe(primeiro.chaveIdempotencia);
+    expect(await c.periodos()).toMatchObject([{ inicioEm: noDia(60), fimEm: noDia(120), profissionaisExcedentes: 2 }]);
+  });
+
+  it("deve recomeçar o prazo se o aviso de início não saiu a tempo, e só tirar alguém 60 dias depois dele", async () => {
+    const c = await cenario();
+    await c.limitar(1);
+    vi.mocked(enviarEmail).mockResolvedValue(false);
+    await executarRotinaDeAdaptacao(DIA_0);
+    vi.mocked(enviarEmail).mockResolvedValue(true);
+
+    // O job ficou parado e voltou na véspera do fim.
+    for (const dia of [59, 61, 89, 112, 118, 119]) await executarRotinaDeAdaptacao(noDia(dia));
+    expect(await c.ativos()).toHaveLength(3);
+    expect(avisos()).toEqual(["INICIO", "INICIO", "DIAS_30", "DIAS_7", "DIAS_1"]);
+
+    await executarRotinaDeAdaptacao(noDia(120));
+    expect(await c.ativos()).toEqual([c.proprietarioId]);
+  });
+
+  it("não deve pular a clínica seguinte quando a última do lote é suspensa durante a execução", async () => {
+    await prisma.clinica.createMany({ data: Array.from({ length: 101 }, () => ({ nome: "Lote", tipo: "CLINICA" as const })) });
+    const ids = (await prisma.clinica.findMany({ where: { ativa: true }, orderBy: { id: "asc" }, select: { id: true } })).map((c) => c.id);
+    const travou = sinal();
+    const terminar = sinal();
+    const suspensao = comTravaDaClinica(ids[99]!, async (tx) => {
+      travou.liberar();
+      await terminar.promessa;
+      await tx.clinica.update({ where: { id: ids[99]! }, data: { ativa: false } });
+    });
+    await travou.promessa;
+    const rotina = executarRotinaDeAdaptacao(DIA_0);
+    expect(await terminaEm(rotina, 1500)).toBe(false);
+    terminar.liberar();
+    await suspensao;
+
+    expect(await rotina).toEqual({ clinicas: 101, falhas: 0 });
   });
 
   it("deve esperar na fila da clínica enquanto um assertQuota a trava", async () => {
@@ -224,6 +277,21 @@ describe("aumento de limite de assentos", () => {
 
     expect(await c.periodos()).toMatchObject([{ desfecho: "REGULARIZADO" }]);
     expect(await c.ativos()).toHaveLength(3);
+  });
+
+  it("aumentar só as secretárias não deve reativar profissional clínico na vaga que o dono abriu", async () => {
+    const c = await cenario();
+    await c.limitar(2);
+    await c.downgrade();
+    await prisma.clinicaUsuario.update({
+      where: { clinicaId_usuarioId: { clinicaId: c.clinicaId, usuarioId: c.antigo } },
+      data: { status: "INATIVO", motivoInativacao: "MANUAL", inativadoEm: new Date() },
+    });
+
+    await concederCortesia(c.clinicaId, { cotas: { max_secretarias: 5 }, motivo }, autor);
+    await c.limitar(2, { max_secretarias: 9 });
+
+    expect(await c.ativos()).toEqual([c.proprietarioId]);
   });
 
   it("não deve reativar ninguém quando a vaga abriu sem aumento do limite efetivo", async () => {

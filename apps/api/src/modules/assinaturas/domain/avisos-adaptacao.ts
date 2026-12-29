@@ -28,16 +28,24 @@ export function diasRestantes(agora: Date, fimEm: Date): number {
   return diaEmBrasilia(fimEm) - diaEmBrasilia(agora);
 }
 
+/** O aviso mais urgente a esta distância do fim. */
+function avisoDoDia(dias: number): AvisoAdaptacao {
+  return dias <= 1 ? "DIAS_1" : dias <= 7 ? "DIAS_7" : dias <= 30 ? "DIAS_30" : "INICIO";
+}
+
 /**
  * O aviso a mandar hoje, ou `null` se já foi. Só o mais urgente: depois de dias parado, o job não
  * manda os que ficaram para trás.
  */
 export function avisoDevido(dias: number, enviados: AvisosEnviados): AvisoAdaptacao | null {
-  const aviso = dias <= 1 ? "DIAS_1" : dias <= 7 ? "DIAS_7" : dias <= 30 ? "DIAS_30" : "INICIO";
+  const aviso = avisoDoDia(dias);
   return enviados[COLUNA_DO_AVISO[aviso]] === null ? aviso : null;
 }
 
-/** Se o proprietário recebeu algum aviso. Qualquer um serve: todos dizem o excedente e a data final. */
-export function foiAvisado(enviados: AvisosEnviados): boolean {
-  return Object.values(COLUNA_DO_AVISO).some((coluna) => enviados[coluna] !== null);
+/**
+ * Se já passou a hora do aviso de início e ele não saiu. O prazo então recomeça: o primeiro aviso é
+ * sempre o de início, e ninguém perde acesso sem ele.
+ */
+export function perdeuOInicio(dias: number, enviados: AvisosEnviados): boolean {
+  return enviados.avisoInicioEm === null && avisoDoDia(dias) !== "INICIO";
 }

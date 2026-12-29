@@ -259,7 +259,7 @@ async function ajustarAssentos(
   const pediuReducao = motivo === MotivoTrocaAssinatura.PEDIDO_DA_CLINICA && (reduziuContrato || reduziu);
   const semPrazo = !soAumentou && (motivo === MotivoTrocaAssinatura.FALTA_DE_PAGAMENTO || pediuReducao);
   const inativados = semPrazo ? await aplicarDowngradeSuave(tx, clinicaId, agora) : [];
-  const reativados = aumentou ? await reativarVinculosDeDowngrade(tx, clinicaId) : [];
+  const reativados = aumentou ? await reativarVinculosDeDowngrade(tx, clinicaId, cotasAntes) : [];
   if (semPrazo) {
     await encerrarAdaptacao(tx, clinicaId, inativados.length > 0 ? "DOWNGRADE_APLICADO" : "REGULARIZADO", agora);
   } else {

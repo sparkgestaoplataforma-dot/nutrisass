@@ -58,9 +58,10 @@
 5. **Job diário (SAASN-256)**: `apps/api/src/jobs/periodo-adaptacao.job.ts` (`npm run job:adaptacao`, sobre o build), agendado no cron do Railway às 6h de Brasília; não há agendador dentro da API. Percorre as clínicas não suspensas, cada uma no próprio `comTravaDaClinica`:
    - Abre o período de quem ficou acima do limite (catálogo, cortesia vencida ou encerrada) e encerra o de quem se ajustou.
    - Manda só o aviso mais urgente ainda não entregue; a coluna do aviso só é gravada se o envio deu certo. Os dias são os do calendário de Brasília, e o último dia vale inteiro: o downgrade sai no dia seguinte.
-   - **Ninguém perde acesso sem ter sido avisado**: se o prazo venceu sem nenhum aviso entregue, ele recomeça com 60 dias.
+   - **Ninguém perde acesso sem ter sido avisado**: o primeiro aviso é sempre o de início. Se ele não saiu e faltam 30 dias ou menos, os 60 dias recomeçam.
+   - **O excedente cresceu com o prazo aberto** (nova redução da plataforma): os 60 dias e os avisos recomeçam, porque os e-mails enviados contavam menos gente. Se diminuiu, o prazo segue. `avaliarAdaptacao` compara com o último excedente gravado no período.
    - Os sockets são do processo da API: fora dela, use `pedirDerrubadaDeSockets` (Redis) no lugar de `derrubarSockets`.
-6. **Aumento de limite fora do `PUT` da assinatura (SAASN-256)**: conceder ou encerrar cortesia e editar o plano no catálogo chamam `ajustarAoAumentoDeLimite` na hora, com os limites efetivos de antes da mudança. Só o aumento do limite efetivo reativa: vaga aberta porque alguém saiu, ou aumento já coberto por uma cortesia maior, não traz ninguém de volta. No catálogo, cada clínica roda na própria trava, depois do commit do plano; a que falhar vai para o log e não é retomada.
+6. **Aumento de limite fora do `PUT` da assinatura (SAASN-256)**: conceder ou encerrar cortesia e editar o plano no catálogo chamam `ajustarAoAumentoDeLimite` na hora, com os limites efetivos de antes da mudança. Só o aumento do limite efetivo reativa, e só na categoria de assento que subiu (vale também para o `PUT`): vaga aberta porque alguém saiu, ou aumento já coberto por uma cortesia maior, não traz ninguém de volta. No catálogo, cada clínica roda na própria trava, depois do commit do plano; a que falhar vai para o log e não é retomada.
 
 ## 5. Painel do Operador da Plataforma (`/backoffice`, Fase 3) e Fronteira LGPD
 - **Segurança separada**:

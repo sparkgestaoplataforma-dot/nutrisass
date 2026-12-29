@@ -94,7 +94,7 @@ npm run build
 npm run job:adaptacao --workspace=@nutricao/api
 ```
 
-Em produção, quem agenda é o cron do Railway, uma vez por dia às 6h de Brasília (`0 9 * * *`, em UTC). O serviço precisa das mesmas `NODE_ENV`, `DATABASE_URL`, `REDIS_URL`, `RESEND_API_KEY`, `EMAIL_REMETENTE` e `APP_WEB_URL` da API: sem o Resend nenhum aviso sai, e sem aviso ninguém é inativado.
+Em produção, quem agenda é o cron do Railway, uma vez por dia às 6h de Brasília (`0 9 * * *`, em UTC). O serviço precisa das mesmas `NODE_ENV`, `DATABASE_URL`, `REDIS_URL`, `RESEND_API_KEY`, `EMAIL_REMETENTE` e `APP_WEB_URL` da API: se faltar alguma, o job não roda, diz qual é e sai com código 1. Só com `NODE_ENV=development` basta o banco, e os e-mails vão para `apps/api/.emails/`.
 
 ### Rodar
 
