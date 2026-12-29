@@ -140,4 +140,29 @@ export async function redisGetDel(key: string): Promise<string | null> {
   }
 }
 
+/** Publica no canal. Sem ninguém ouvindo, a mensagem se perde. */
+export async function redisPublicar(canal: string, mensagem: string): Promise<void> {
+  if (!redis) return;
+  try {
+    await redis.publish(canal, mensagem);
+  } catch (err) {
+    console.error(`[Redis] Erro ao PUBLISH "${canal}":`, err instanceof Error ? err.message : err);
+  }
+}
+
+/**
+ * Ouve o canal enquanto o processo viver. Usa conexão própria, porque a que assina um canal não
+ * aceita outros comandos, e insiste na reconexão: desistir deixaria o canal mudo até reiniciar.
+ */
+export function redisAssinar(canal: string, aoReceber: (mensagem: string) => void): void {
+  if (!redis) return;
+  const assinante = redis.duplicate({
+    maxRetriesPerRequest: null,
+    retryStrategy: (tentativas) => Math.min(tentativas * 500, 30_000),
+  });
+  assinante.on('error', (err) => console.error(`[Redis] Erro no canal "${canal}":`, err.message));
+  assinante.on('message', (_canal, mensagem) => aoReceber(mensagem));
+  assinante.subscribe(canal).catch((err) => console.error(`[Redis] Erro ao assinar "${canal}":`, err.message));
+}
+
 export { redis };

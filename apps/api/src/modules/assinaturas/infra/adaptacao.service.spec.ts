@@ -5,10 +5,12 @@ import type { PrismaClient } from "../../../../prisma/generated/client";
 import { lerEntitlementsNaTransacao } from "@/modules/assinaturas/infra/entitlements.service";
 import { comoTransacaoTravada } from "@/test/transacao-travada";
 import {
+  ajustarAoAumentoDeLimite,
   aplicarDowngradeSuave,
   avaliarAdaptacao,
   encerrarAdaptacao,
   reativarVinculosDeDowngrade,
+  recomecarPrazo,
 } from "./adaptacao.service";
 
 vi.mock("@/modules/assinaturas/infra/entitlements.service", () => ({ lerEntitlementsNaTransacao: vi.fn() }));
@@ -225,6 +227,70 @@ describe("avaliarAdaptacao (SAASN-254)", () => {
 
     await avaliarAdaptacao(tx, CLINICA, AGORA);
 
+    expect(txMock.periodoAdaptacaoClinica.create).not.toHaveBeenCalled();
+  });
+});
+
+describe("avaliarAdaptacao: o período que devolve (SAASN-256)", () => {
+  const AVISOS = { avisoInicioEm: AGORA, aviso30Em: null, aviso7Em: null, aviso1Em: null };
+  const excedentes = { max_profissionais_clinicos: 2, max_secretarias: 1 };
+
+  it("deve devolver o período recém-aberto e o já aberto, com o excedente por categoria", async () => {
+    comCotas({ max_profissionais_clinicos: 2, max_secretarias: 1 });
+    const novo = { id: "p-novo", fimEm: EM_60_DIAS, ...AVISOS, avisoInicioEm: null };
+    txMock.periodoAdaptacaoClinica.findFirst.mockResolvedValueOnce(null);
+    txMock.periodoAdaptacaoClinica.create.mockResolvedValue(novo as never);
+    expect(await avaliarAdaptacao(tx, CLINICA, AGORA)).toEqual({ ...novo, excedentes });
+
+    const aberto = { id: "p-1", fimEm: AGORA, ...AVISOS };
+    txMock.periodoAdaptacaoClinica.findFirst.mockResolvedValueOnce(aberto as never);
+    expect(await avaliarAdaptacao(tx, CLINICA, AGORA)).toEqual({ ...aberto, excedentes });
+  });
+
+  it("deve devolver null quando a equipe cabe no limite", async () => {
+    comCotas({ max_profissionais_clinicos: 4, max_secretarias: 2 });
+
+    expect(await avaliarAdaptacao(tx, CLINICA, AGORA)).toBeNull();
+  });
+});
+
+describe("recomecarPrazo (SAASN-256)", () => {
+  it("deve dar 60 dias a partir de agora só ao período aberto da clínica travada", async () => {
+    expect(await recomecarPrazo(tx, CLINICA, AGORA)).toEqual(EM_60_DIAS);
+
+    expect(txMock.periodoAdaptacaoClinica.updateMany).toHaveBeenCalledWith({
+      where: { clinicaId: CLINICA, encerradoEm: null },
+      data: { fimEm: EM_60_DIAS },
+    });
+    await expect(recomecarPrazo(tx, "clinica-2", AGORA)).rejects.toThrow(/transação travou clinica-1/);
+  });
+});
+
+describe("ajustarAoAumentoDeLimite (SAASN-256)", () => {
+  const cotas = (parcial: Partial<CotasClinica>): CotasClinica => ({ ...COTAS_GRATUITAS, ...parcial });
+  beforeEach(() => {
+    vinculos = [vinculo("dono", "PROPRIETARIO", 1), vinculo("nutri-1", "NUTRICIONISTA", 2, inativo("DOWNGRADE_PLANO"))];
+  });
+
+  it("deve reativar até a cota e encerrar o período quando o limite de assentos sobe", async () => {
+    comCotas({ max_profissionais_clinicos: 2 });
+
+    const reativados = await ajustarAoAumentoDeLimite(tx, CLINICA, cotas({ max_profissionais_clinicos: 1 }), AGORA);
+
+    expect(reativados).toEqual([{ id: "nutri-1", usuarioId: "u-nutri-1" }]);
+    expect(txMock.periodoAdaptacaoClinica.updateMany.mock.calls[0]![0].data).toMatchObject({ desfecho: "REGULARIZADO" });
+  });
+
+  it.each([
+    ["a vaga abriu sem aumento de limite", { max_profissionais_clinicos: 5 }],
+    ["o limite caiu", { max_profissionais_clinicos: 9 }],
+    ["só outra cota subiu", { max_profissionais_clinicos: 5, max_questionarios: 0 }],
+  ])("não deve reativar ninguém nem mexer no período quando %s", async (_caso, antes) => {
+    comCotas({ max_profissionais_clinicos: 5 });
+
+    expect(await ajustarAoAumentoDeLimite(tx, CLINICA, cotas(antes), AGORA)).toEqual([]);
+    expect(ativos()).toEqual(["dono"]);
+    expect(txMock.periodoAdaptacaoClinica.updateMany).not.toHaveBeenCalled();
     expect(txMock.periodoAdaptacaoClinica.create).not.toHaveBeenCalled();
   });
 });

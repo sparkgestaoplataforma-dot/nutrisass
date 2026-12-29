@@ -85,6 +85,17 @@ npm run backoffice:operador --workspace=@nutricao/api -- reativar <email>
 
 O comando mostra em qual banco vai gravar (`DATABASE_URL` do shell ou do `apps/api/.env`) e pede a senha sem mostrá-la na tela. Nunca passe a senha na linha de comando. Em produção, defina antes o `JWT_BACKOFFICE_SECRET`, diferente do `JWT_SECRET`: sem ele a API não sobe.
 
+### Job diário do período de adaptação
+
+Avisa o proprietário da clínica que ficou acima do limite de assentos e, no fim dos 60 dias, aplica o downgrade suave (regra 05, §4). Roda uma vez, sobre o build, e termina sozinho; sai com código 1 se alguma clínica falhou:
+
+```bash
+npm run build
+npm run job:adaptacao --workspace=@nutricao/api
+```
+
+Em produção, quem agenda é o cron do Railway, uma vez por dia às 6h de Brasília (`0 9 * * *`, em UTC). O serviço precisa das mesmas `NODE_ENV`, `DATABASE_URL`, `REDIS_URL`, `RESEND_API_KEY`, `EMAIL_REMETENTE` e `APP_WEB_URL` da API: sem o Resend nenhum aviso sai, e sem aviso ninguém é inativado.
+
 ### Rodar
 
 ```bash

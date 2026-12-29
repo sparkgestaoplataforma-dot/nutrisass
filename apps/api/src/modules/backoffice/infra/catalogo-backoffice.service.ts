@@ -15,16 +15,22 @@ import { prisma, type Prisma } from "@/shared/providers/prisma";
 import { AppError } from "@/shared/middlewares/errorHandler";
 import { isViolacaoUnicidade } from "@/shared/utils/prisma-errors";
 import { CODIGO_PLANO_GRATUITO } from "@/modules/assinaturas/domain/calcular-entitlements";
-import { invalidarEntitlementsDeVarias } from "@/modules/assinaturas/infra/entitlements.service";
+import { CHAVES_ASSENTO } from "@/modules/assinaturas/domain/excedente-assentos";
+import { ajustarAoAumentoDeLimite } from "@/modules/assinaturas/infra/adaptacao.service";
+import {
+  invalidarEntitlementsDeVarias,
+  lerEntitlementsNaTransacao,
+} from "@/modules/assinaturas/infra/entitlements.service";
 import { ACOES_BACKOFFICE } from "@/modules/backoffice/domain/acoes";
+import { comTravaDaClinica } from "@/modules/vinculos/infra/vinculos.service";
 import { registrarAuditoria } from "./auditoria";
 
 /**
  * Catálogo de planos e adicionais no painel do operador (SAASN-246, F3.4a).
  *
  * - Preço tem *grandfathering*: o valor contratado fica na assinatura, e nada daqui o toca.
- * - Limite não tem: vale na hora para quem já está no plano. Quem ficar acima da cota não perde
- *   equipe aqui (período de adaptação, F3.8).
+ * - Limite não tem: vale na hora para quem já está no plano. Se sobe, quem saiu por downgrade volta
+ *   na hora; se cai, ninguém perde equipe aqui: o job diário abre os 60 dias (SAASN-256).
  * - LGPD (regra 05 §5): sai só o número de contratações, nunca quais clínicas.
  */
 
@@ -188,9 +194,12 @@ export async function criarAdicional(dados: CriarAdicionalInput, autor: AutorDaA
   });
 }
 
+/** Clínicas que a edição do plano alcança. O Gratuito é o piso do motor: alcança todas. */
+const clinicasDoPlano = (plano: { id: string; codigo: string }): Prisma.ClinicaWhereInput =>
+  plano.codigo === CODIGO_PLANO_GRATUITO ? {} : { assinatura: { planoId: plano.id } };
+
 /**
- * Depois do commit: os limites novos valem já na próxima leitura. O Gratuito é o piso do motor
- * (chave inválida de qualquer plano cai nele), então invalida todas as clínicas.
+ * Depois do commit: os limites novos valem já na próxima leitura.
  *
  * Não lança: a edição já foi gravada, e um erro aqui faria o operador repeti-la e receber 409. Sem
  * a invalidação, o cache vence sozinho em até 300s.
@@ -198,7 +207,7 @@ export async function criarAdicional(dados: CriarAdicionalInput, autor: AutorDaA
 async function invalidarClinicasDoPlano(plano: { id: string; codigo: string }): Promise<void> {
   try {
     const clinicas = await prisma.clinica.findMany({
-      where: plano.codigo === CODIGO_PLANO_GRATUITO ? {} : { assinatura: { planoId: plano.id } },
+      where: clinicasDoPlano(plano),
       select: { id: true },
     });
     await invalidarEntitlementsDeVarias(clinicas.map((clinica) => clinica.id));
@@ -210,10 +219,69 @@ async function invalidarClinicasDoPlano(plano: { id: string; codigo: string }): 
   }
 }
 
+/** Se o limite de assentos mudou no plano. O efeito em cada clínica é conferido com ela travada. */
+function mudouAssentos(antes: Prisma.JsonValue, depois: Prisma.JsonValue): boolean {
+  const cotas = (json: Prisma.JsonValue) => (json ?? {}) as Prisma.JsonObject;
+  return CHAVES_ASSENTO.some((chave) => cotas(antes)[chave] !== cotas(depois)[chave]);
+}
+
+/**
+ * Depois do commit: onde o limite efetivo de assentos subiu, quem saiu por downgrade volta na hora
+ * (decisão do Jeffson, 2026-12-29). Passa só pelas clínicas com alguém a reativar ou com período
+ * aberto, uma trava por vez, e audita cada reativação com o operador que editou o plano.
+ *
+ * Não lança, pelo mesmo motivo de `invalidarClinicasDoPlano`. A clínica que falhar vai para o log e
+ * não é retomada: o proprietário pode recadastrar quem ficou de fora.
+ */
+async function reativarEquipesDoPlano(anterior: PlanoLido, plano: PlanoLido, autor: AutorDaAcao): Promise<void> {
+  if (!mudouAssentos(anterior.cotasJson, plano.cotasJson)) return;
+  const logar = (onde: string, erro: unknown) =>
+    console.error(
+      `[Catálogo] Plano ${plano.codigo} gravado, mas a equipe não foi reativada ${onde}:`,
+      erro instanceof Error ? erro.name : "erro desconhecido",
+    );
+
+  let clinicas: { id: string }[];
+  try {
+    clinicas = await prisma.clinica.findMany({
+      where: {
+        ...clinicasDoPlano(plano),
+        OR: [
+          { vinculosUsuarios: { some: { status: "INATIVO", motivoInativacao: "DOWNGRADE_PLANO" } } },
+          { periodosAdaptacao: { some: { encerradoEm: null } } },
+        ],
+      },
+      select: { id: true },
+    });
+  } catch (erro) {
+    logar("em nenhuma clínica", erro);
+    return;
+  }
+
+  for (const { id: clinicaId } of clinicas) {
+    try {
+      await comTravaDaClinica(clinicaId, async (tx) => {
+        const { cotas: cotasAntes } = await lerEntitlementsNaTransacao(tx, clinicaId, anterior);
+        const reativados = await ajustarAoAumentoDeLimite(tx, clinicaId, cotasAntes, new Date());
+        if (reativados.length === 0) return;
+        await registrarAuditoria(tx, {
+          ...autor,
+          acao: ACOES_BACKOFFICE.REATIVAR_EQUIPE_POR_PLANO,
+          alvoTipo: "Clinica",
+          alvoId: clinicaId,
+          detalhes: { planoId: plano.id, codigo: plano.codigo, vinculosReativados: reativados.map((v) => v.id) },
+        });
+      });
+    } catch (erro) {
+      logar(`na clínica ${clinicaId}`, erro);
+    }
+  }
+}
+
 export async function editarPlano(id: string, dados: EditarPlanoInput, autor: AutorDaAcao): Promise<PlanoBackoffice> {
   const colunas = colunasDoPlano(dados);
 
-  const plano = await prisma.$transaction(async (tx) => {
+  const { anterior, plano } = await prisma.$transaction(async (tx) => {
     // Trava a linha: a versão conferida é a que será gravada. `NO KEY` não segura quem contrata o plano.
     await tx.$queryRaw`SELECT "id" FROM "planos" WHERE "id" = ${id} FOR NO KEY UPDATE`;
     const atual = await tx.plano.findUnique({ where: { id }, select: SELECT_PLANO });
@@ -229,10 +297,11 @@ export async function editarPlano(id: string, dados: EditarPlanoInput, autor: Au
       alvoId: id,
       detalhes: { codigo: atual.codigo, antes: valoresAtuais(colunas, atual), depois: colunas },
     });
-    return gravado;
+    return { anterior: atual, plano: gravado };
   });
 
   await invalidarClinicasDoPlano(plano);
+  await reativarEquipesDoPlano(anterior, plano, autor);
   return paraPlano(plano);
 }
 

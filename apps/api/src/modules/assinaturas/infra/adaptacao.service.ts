@@ -1,9 +1,12 @@
 import type { Prisma } from "@/shared/providers/prisma";
 import { garantirClinicaTravada, type TransacaoTravada } from "@/modules/vinculos/infra/vinculos.service";
+import type { AvisosEnviados } from "@/modules/assinaturas/domain/avisos-adaptacao";
 import {
   CHAVES_ASSENTO,
+  mudancaDeAssentos,
   selecionarExcedentes,
   selecionarReativaveis,
+  type CotasDeAssento,
 } from "@/modules/assinaturas/domain/excedente-assentos";
 import { chaveCotaDoPerfil } from "@/modules/assinaturas/infra/contadores-uso";
 import { lerEntitlementsNaTransacao } from "@/modules/assinaturas/infra/entitlements.service";
@@ -20,6 +23,8 @@ import { lerEntitlementsNaTransacao } from "@/modules/assinaturas/infra/entitlem
 const DIAS_DE_ADAPTACAO = 60;
 const DIA_EM_MS = 24 * 60 * 60 * 1000;
 
+const fimDoPrazo = (inicio: Date) => new Date(inicio.getTime() + DIAS_DE_ADAPTACAO * DIA_EM_MS);
+
 type DesfechoAdaptacao = "REGULARIZADO" | "DOWNGRADE_APLICADO";
 
 /** Vínculo alterado: só ids, para a auditoria e para derrubar os sockets. */
@@ -27,6 +32,25 @@ export interface VinculoAlterado {
   id: string;
   usuarioId: string;
 }
+
+/** Quantos vínculos passam do limite em cada categoria de assento. */
+export type ExcedentesDeAssento = Record<(typeof CHAVES_ASSENTO)[number], number>;
+
+/** Período aberto da clínica, com o excedente que o mantém aberto. */
+export interface PeriodoAberto extends AvisosEnviados {
+  id: string;
+  fimEm: Date;
+  excedentes: ExcedentesDeAssento;
+}
+
+const selectPeriodo = {
+  id: true,
+  fimEm: true,
+  avisoInicioEm: true,
+  aviso30Em: true,
+  aviso7Em: true,
+  aviso1Em: true,
+} as const satisfies Prisma.PeriodoAdaptacaoClinicaSelect;
 
 const selectAssento = { id: true, usuarioId: true, perfil: true, criadoEm: true } as const;
 
@@ -36,16 +60,17 @@ function buscarVinculos(tx: TransacaoTravada, clinicaId: string, situacao: Prism
 
 const paraAlterado = ({ id, usuarioId }: VinculoAlterado): VinculoAlterado => ({ id, usuarioId });
 
-/** Vínculos acima do limite nas duas categorias de assento, na ordem em que sairiam. */
-async function buscarExcedentes(tx: TransacaoTravada, clinicaId: string): Promise<VinculoAlterado[]> {
+/** Vínculos acima do limite em cada categoria de assento, na ordem em que sairiam. */
+async function buscarExcedentes(tx: TransacaoTravada, clinicaId: string) {
   const { cotas } = await lerEntitlementsNaTransacao(tx, clinicaId);
   const ativos = await buscarVinculos(tx, clinicaId, { status: "ATIVO" });
-  return CHAVES_ASSENTO.flatMap((chave) =>
-    selecionarExcedentes(
+  return CHAVES_ASSENTO.map((chave) => ({
+    chave,
+    vinculos: selecionarExcedentes(
       ativos.filter((v) => chaveCotaDoPerfil(v.perfil) === chave),
       cotas[chave],
-    ),
-  ).map(paraAlterado);
+    ).map(paraAlterado),
+  }));
 }
 
 /**
@@ -58,7 +83,7 @@ export async function aplicarDowngradeSuave(
   agora = new Date(),
 ): Promise<VinculoAlterado[]> {
   garantirClinicaTravada(tx, clinicaId);
-  const excedentes = await buscarExcedentes(tx, clinicaId);
+  const excedentes = (await buscarExcedentes(tx, clinicaId)).flatMap((categoria) => categoria.vinculos);
   if (excedentes.length > 0) {
     await tx.clinicaUsuario.updateMany({
       where: { clinicaId, id: { in: excedentes.map((v) => v.id) } },
@@ -112,22 +137,59 @@ export async function encerrarAdaptacao(
 /**
  * Abre 60 dias se há assento excedente e nenhum período aberto; encerra como `REGULARIZADO` se
  * não há mais excedente. O prazo já aberto não recomeça. Modelo, questionário ou alimento acima da
- * cota não abre período: continua utilizável para sempre.
+ * cota não abre período: continua utilizável para sempre. Devolve o período que ficou aberto.
  */
-export async function avaliarAdaptacao(tx: TransacaoTravada, clinicaId: string, agora: Date): Promise<void> {
+export async function avaliarAdaptacao(
+  tx: TransacaoTravada,
+  clinicaId: string,
+  agora: Date,
+): Promise<PeriodoAberto | null> {
   garantirClinicaTravada(tx, clinicaId);
-  const excedentes = await buscarExcedentes(tx, clinicaId);
-  if (excedentes.length === 0) {
+  const categorias = await buscarExcedentes(tx, clinicaId);
+  if (categorias.every(({ vinculos }) => vinculos.length === 0)) {
     await encerrarAdaptacao(tx, clinicaId, "REGULARIZADO", agora);
-    return;
+    return null;
   }
   const aberto = await tx.periodoAdaptacaoClinica.findFirst({
     where: { clinicaId, encerradoEm: null },
-    select: { id: true },
+    select: selectPeriodo,
   });
-  if (aberto) return;
-  await tx.periodoAdaptacaoClinica.create({
-    data: { clinicaId, inicioEm: agora, fimEm: new Date(agora.getTime() + DIAS_DE_ADAPTACAO * DIA_EM_MS) },
-    select: { id: true },
-  });
+  const periodo =
+    aberto ??
+    (await tx.periodoAdaptacaoClinica.create({
+      data: { clinicaId, inicioEm: agora, fimEm: fimDoPrazo(agora) },
+      select: selectPeriodo,
+    }));
+  const excedentes = Object.fromEntries(categorias.map((c) => [c.chave, c.vinculos.length])) as ExcedentesDeAssento;
+  return { ...periodo, excedentes };
+}
+
+/**
+ * Dá 60 dias a partir de agora ao período aberto. Só para o prazo que venceu sem nenhum aviso
+ * entregue (SAASN-256): ninguém perde acesso sem ter sido avisado. Devolve o novo fim.
+ */
+export async function recomecarPrazo(tx: TransacaoTravada, clinicaId: string, agora: Date): Promise<Date> {
+  garantirClinicaTravada(tx, clinicaId);
+  const fimEm = fimDoPrazo(agora);
+  await tx.periodoAdaptacaoClinica.updateMany({ where: { clinicaId, encerradoEm: null }, data: { fimEm } });
+  return fimEm;
+}
+
+/**
+ * Ajusta a equipe quando o limite de assentos subiu por cortesia ou pelo catálogo (SAASN-256):
+ * reativa quem saiu por downgrade e reavalia o período. Sem aumento não faz nada: a vaga que abriu
+ * porque alguém saiu não traz ninguém de volta, e a redução é detectada pelo job diário.
+ * `cotasAntes` são os limites efetivos anteriores à mudança. Devolve quem voltou.
+ */
+export async function ajustarAoAumentoDeLimite(
+  tx: TransacaoTravada,
+  clinicaId: string,
+  cotasAntes: CotasDeAssento,
+  agora: Date,
+): Promise<VinculoAlterado[]> {
+  const { cotas } = await lerEntitlementsNaTransacao(tx, clinicaId);
+  if (!mudancaDeAssentos(cotasAntes, cotas).aumentou) return [];
+  const reativados = await reativarVinculosDeDowngrade(tx, clinicaId);
+  await avaliarAdaptacao(tx, clinicaId, agora);
+  return reativados;
 }

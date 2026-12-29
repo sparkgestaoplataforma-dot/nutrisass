@@ -7,7 +7,8 @@ import {
 } from "@nutricao/shared";
 import { prisma, type Prisma } from "@/shared/providers/prisma";
 import { AppError } from "@/shared/middlewares/errorHandler";
-import { invalidarEntitlements } from "@/modules/assinaturas/infra/entitlements.service";
+import { ajustarAoAumentoDeLimite } from "@/modules/assinaturas/infra/adaptacao.service";
+import { invalidarEntitlements, lerEntitlementsNaTransacao } from "@/modules/assinaturas/infra/entitlements.service";
 import { ACOES_BACKOFFICE } from "@/modules/backoffice/domain/acoes";
 import { comTravaDaClinica, type TransacaoTravada } from "@/modules/vinculos/infra/vinculos.service";
 import { registrarAuditoria } from "./auditoria";
@@ -18,6 +19,8 @@ import { registrarAuditoria } from "./auditoria";
  * - Os valores de uma cortesia não mudam: cria-se outra, e a mais recente vence (regra 05 §1).
  * - Encerrar grava `validoAte = agora`. A linha nunca é apagada: é o histórico.
  * - Toda escrita roda com a clínica travada e descarta o cache dos limites depois do commit.
+ * - Conceder e encerrar podem aumentar o limite de assentos; quem saiu por downgrade volta na mesma
+ *   transação (SAASN-256). A redução fica para o job diário, que abre o período de adaptação.
  */
 
 /** Quem fez a ação, para a auditoria. */
@@ -81,6 +84,7 @@ export async function concederCortesia(
   const cortesia = await comTravaDaClinica(clinicaId, async (tx) => {
     // Com a clínica travada: entre duas concessões simultâneas, a última a gravar é a mais recente.
     const agora = new Date();
+    const { cotas: cotasAntes } = await lerEntitlementsNaTransacao(tx, clinicaId);
     const criada = await tx.cortesiaClinica.create({
       data: {
         clinicaId,
@@ -93,6 +97,7 @@ export async function concederCortesia(
       },
       select: SELECT_CORTESIA,
     });
+    const reativados = await ajustarAoAumentoDeLimite(tx, clinicaId, cotasAntes, agora);
     await registrarAuditoria(tx, {
       ...autor,
       acao: ACOES_BACKOFFICE.CONCEDER_CORTESIA,
@@ -103,6 +108,7 @@ export async function concederCortesia(
         motivo,
         antes: null,
         depois: { cotas: cotas ?? null, recursos: recursos ?? null, validoAte: paraIso(criada.validoAte) },
+        vinculosReativados: reativados.map((v) => v.id),
       },
     });
     return paraCortesia(criada, agora);
@@ -158,7 +164,10 @@ export async function alterarCortesia(
   return cortesia;
 }
 
-/** Encerra na hora. Quem ficar acima da cota não perde nada aqui (período de adaptação, F3.8). */
+/**
+ * Encerra na hora. Quem ficar acima da cota não perde nada aqui: o job diário abre os 60 dias. O
+ * limite também pode subir, quando a cortesia anterior era maior e volta a valer.
+ */
 export async function encerrarCortesia(
   clinicaId: string,
   cortesiaId: string,
@@ -168,12 +177,14 @@ export async function encerrarCortesia(
   const cortesia = await comTravaDaClinica(clinicaId, async (tx) => {
     const agora = new Date();
     const atual = await lerVigente(tx, clinicaId, cortesiaId, agora);
+    const { cotas: cotasAntes } = await lerEntitlementsNaTransacao(tx, clinicaId);
 
     const encerrada = await tx.cortesiaClinica.update({
       where: { id: cortesiaId, clinicaId },
       data: { validoAte: agora },
       select: SELECT_CORTESIA,
     });
+    const reativados = await ajustarAoAumentoDeLimite(tx, clinicaId, cotasAntes, agora);
     await registrarAuditoria(tx, {
       ...autor,
       acao: ACOES_BACKOFFICE.ENCERRAR_CORTESIA,
@@ -184,6 +195,7 @@ export async function encerrarCortesia(
         motivo,
         antes: { validoAte: paraIso(atual.validoAte) },
         depois: { validoAte: agora.toISOString() },
+        vinculosReativados: reativados.map((v) => v.id),
       },
     });
     return paraCortesia(encerrada, agora);
