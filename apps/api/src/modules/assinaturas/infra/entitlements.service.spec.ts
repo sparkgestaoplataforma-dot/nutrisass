@@ -6,7 +6,12 @@ import type { Prisma } from "@/shared/providers/prisma";
 import { prismaMock } from "@/shared/providers/__mocks__/prisma";
 import { comoTransacaoTravada } from "@/test/transacao-travada";
 import { redisDel, redisGet, redisSetComValidade } from "@/shared/providers/redis";
-import { invalidarEntitlements, lerEntitlementsNaTransacao, obterEntitlements } from "./entitlements.service";
+import {
+  invalidarEntitlements,
+  invalidarEntitlementsDeVarias,
+  lerEntitlementsNaTransacao,
+  obterEntitlements,
+} from "./entitlements.service";
 
 vi.mock("@/shared/providers/redis", () => ({
   redisGet: vi.fn(),
@@ -357,6 +362,17 @@ describe("entitlements.service (SAASN-207)", () => {
       await invalidarEntitlements(CLINICA);
 
       expect(redisDel).toHaveBeenCalledWith(CHAVE);
+    });
+  });
+
+  describe("invalidarEntitlementsDeVarias (SAASN-246)", () => {
+    it("deve apagar o cache de cada clínica, também além de um lote", async () => {
+      const ids = Array.from({ length: 450 }, (_, i) => `clinica-${i}`);
+      vi.mocked(redisDel).mockClear();
+
+      await invalidarEntitlementsDeVarias(ids);
+
+      expect(vi.mocked(redisDel).mock.calls.map(([chave]) => chave)).toEqual(ids.map((id) => `entitlements:${id}`));
     });
   });
 });
