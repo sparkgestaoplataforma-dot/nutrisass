@@ -3,6 +3,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { isAxiosError } from 'axios';
 import { EmptyState } from '@/components/Loading/EmptyState';
 import { BackofficeProtectedRoute } from './BackofficeProtectedRoute';
+import { ClinicaDetalhePage } from './Clinicas/ClinicaDetalhePage';
+import { ClinicasPage } from './Clinicas/ClinicasPage';
 import { BackofficeLayout } from './Layout/BackofficeLayout';
 import { BackofficeLoginPage } from './Login/BackofficeLoginPage';
 
@@ -18,7 +20,7 @@ const backofficeQueryClient = new QueryClient({
   },
 });
 
-/** As telas de conteúdo entram na F3.7 (SAASN-252, 253 e 255), no lugar deste estado vazio. */
+/** As telas que faltam entram na F3.7 (SAASN-252 e 253), no lugar deste estado vazio. */
 function EmConstrucao({ titulo }: { titulo: string }) {
   return <EmptyState title={titulo} description="Esta tela ainda não está disponível." />;
 }
@@ -31,7 +33,8 @@ export function BackofficeApp() {
 
         <Route element={<BackofficeProtectedRoute />}>
           <Route element={<BackofficeLayout />}>
-            <Route path="clinicas" element={<EmConstrucao titulo="Clínicas" />} />
+            <Route path="clinicas" element={<ClinicasPage />} />
+            <Route path="clinicas/:clinicaId" element={<ClinicaDetalhePage />} />
             <Route path="catalogo" element={<EmConstrucao titulo="Catálogo" />} />
             <Route path="dashboard" element={<EmConstrucao titulo="Dashboard" />} />
             <Route path="*" element={<Navigate to="/backoffice/clinicas" replace />} />

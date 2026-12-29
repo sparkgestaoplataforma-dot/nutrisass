@@ -1,0 +1,209 @@
+@use '../../../styles/variables' as *;
+@use '../../../styles/mixins' as *;
+
+.pagina {
+  @include flex-col;
+  gap: $space-5;
+
+  h1 { @include heading-xl; }
+  h2 { @include heading-lg; }
+}
+
+.filtros {
+  display: flex;
+  flex-wrap: wrap;
+  gap: $space-3;
+
+  input,
+  select {
+    @include input-base;
+    width: auto;
+  }
+
+  .busca { flex: 1 1 260px; }
+}
+
+.atualizando { opacity: 0.6; }
+
+.tabelaContainer {
+  @include card;
+  overflow-x: auto;
+}
+
+.tabela {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: $font-size-sm;
+  color: $gray-700;
+
+  th {
+    @include label;
+    text-align: left;
+    white-space: nowrap;
+  }
+
+  th,
+  td {
+    padding: $space-3 $space-4;
+    border-bottom: 1px solid $gray-100;
+  }
+
+  tbody tr:last-child td { border-bottom: none; }
+
+  small {
+    display: block;
+    margin-top: $space-1;
+    color: $gray-500;
+  }
+}
+
+.link {
+  align-self: flex-start;
+  font-weight: $font-weight-semibold;
+  color: $primary-dark;
+
+  &:hover { text-decoration: underline; }
+}
+
+.seloAtivo { @include badge($primary-light, $primary-dark); }
+.seloInativo { @include badge(#fee2e2, #b91c1c); }
+
+.paginacao {
+  @include flex-between;
+  flex-wrap: wrap;
+  gap: $space-3;
+  margin-top: $space-4;
+  font-size: $font-size-sm;
+  color: $gray-600;
+
+  div {
+    display: flex;
+    align-items: center;
+    gap: $space-3;
+  }
+
+  button { @include btn-ghost; }
+}
+
+.cabecalho {
+  @include flex-between;
+  flex-wrap: wrap;
+  gap: $space-3;
+
+  > div {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: $space-3;
+  }
+}
+
+.secao {
+  @include card;
+  @include flex-col;
+  gap: $space-4;
+  padding: $space-5;
+}
+
+.dados {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: $space-4;
+
+  dt { @include label; }
+
+  dd {
+    margin: $space-1 0 0;
+    font-size: $font-size-base;
+    color: $gray-800;
+    overflow-wrap: anywhere;
+  }
+}
+
+.colunas {
+  display: grid;
+  gap: $space-5;
+
+  @media (min-width: $breakpoint-lg) {
+    grid-template-columns: 1fr 1fr;
+    align-items: start;
+  }
+}
+
+.lista {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+
+  li {
+    @include flex-between;
+    gap: $space-4;
+    padding: $space-2 0;
+    border-bottom: 1px solid $gray-100;
+    font-size: $font-size-sm;
+    color: $gray-700;
+
+    &:last-child { border-bottom: none; }
+    > span:last-child { flex-shrink: 0; font-weight: $font-weight-semibold; }
+  }
+}
+
+.botao { @include btn-ghost; }
+.botaoPrimario { @include btn; }
+.botaoPerigo { @include btn($danger); }
+
+.fundoModal {
+  @include flex-center;
+  position: fixed;
+  inset: 0;
+  z-index: $z-modal;
+  padding: $space-4;
+  background: rgba($gray-950, 0.6);
+}
+
+.modal {
+  @include flex-col;
+  gap: $space-4;
+  width: 100%;
+  max-width: 480px;
+  max-height: 100%;
+  padding: $space-6;
+  overflow-y: auto;
+  border-radius: $radius-xl;
+  background: $white;
+  box-shadow: $shadow-xl;
+
+  p { @include text-sm; }
+}
+
+.campo {
+  @include flex-col;
+  gap: $space-1;
+
+  label {
+    font-size: $font-size-sm;
+    font-weight: $font-weight-medium;
+    color: $gray-700;
+  }
+
+  select,
+  textarea { @include input-base; }
+}
+
+.erroCampo {
+  font-size: $font-size-xs;
+  color: $danger;
+}
+
+.modal .erroApi {
+  padding: $space-3;
+  border-radius: $radius-md;
+  background: #fef2f2;
+  color: #b91c1c;
+}
+
+.acoesModal {
+  display: flex;
+  justify-content: flex-end;
+  gap: $space-3;
+}
