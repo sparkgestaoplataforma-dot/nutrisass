@@ -1192,6 +1192,7 @@ describe("usuarios.service (contrato atual sobre vínculos ClinicaUsuario)", () 
       await solicitarRedefinicaoSenha(EMAIL);
 
       expect(enviarEmail).toHaveBeenCalledOnce();
+      expect(vi.mocked(enviarEmail).mock.calls[0]![1]).toBe("REDEFINICAO_SENHA");
       const mensagem = ultimaMensagem();
       expect(mensagem.para).toBe(EMAIL);
       expect(mensagem.texto).toContain(`expira em ${VALIDADE_REDEFINICAO_MINUTOS} minutos`);

@@ -3,6 +3,7 @@ import {
   normalizarCpf,
   PERFIS_CLINICOS,
   perfisGeridosPor,
+  TipoEmail,
   type CreateUsuarioInput,
   type Perfil,
   type UpdateMeuPerfilInput,
@@ -503,6 +504,7 @@ export async function solicitarRedefinicaoSenha(email: string): Promise<void> {
         validadeMinutos: VALIDADE_REDEFINICAO_MINUTOS,
         chaveIdempotencia: `redefinir-senha/${hash}`,
       }),
+      TipoEmail.REDEFINICAO_SENHA,
     ));
 
   if (!enviado) {

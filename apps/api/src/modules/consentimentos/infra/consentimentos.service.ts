@@ -1,6 +1,7 @@
 import jwt from "jsonwebtoken";
 import {
   normalizarCpf,
+  TipoEmail,
   type DecidirConsentimentoInput,
   type DecisaoConsentimentoResponse,
   type RevogarConsentimentoInput,
@@ -264,6 +265,7 @@ export async function enviarSolicitacaoPorEmail(dados: {
       expiraEm: dados.expiraEm,
       chaveIdempotencia: `consentimento-solicitacao/${dados.aceiteId}`,
     }),
+    TipoEmail.CONSENTIMENTO,
   );
 }
 
@@ -477,6 +479,7 @@ async function enviarLinkRevogacao(aceiteId: string, link: string): Promise<void
       link,
       chaveIdempotencia: `consentimento-revogacao/${aceiteId}`,
     }),
+    TipoEmail.REVOGACAO_CONSENTIMENTO,
   );
 }
 

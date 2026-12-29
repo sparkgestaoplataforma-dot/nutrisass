@@ -995,3 +995,17 @@ model BackofficeAuditLog {
   @@index([alvoTipo, alvoId])
   @@map("backoffice_audit_logs")
 }
+
+/// E-mails enviados por mês e tipo (SAASN-249). Só contadores: nunca destinatário, clínica ou
+/// conteúdo. Conta a partir do deploy; não há histórico anterior.
+model UsoEmailMensal {
+  /// Mês em Brasília, `AAAA-MM`.
+  competencia String
+  /// `TipoEmail` de `@nutricao/shared`.
+  tipo        String
+  enviados    Int    @default(0)
+  falhas      Int    @default(0)
+
+  @@id([competencia, tipo])
+  @@map("uso_email_mensal")
+}
