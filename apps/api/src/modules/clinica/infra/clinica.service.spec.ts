@@ -32,7 +32,7 @@ describe('Clinica Service (TDD - Clean Architecture)', () => {
         fn(prismaMock)) as never);
       prismaMock.plano.findUnique.mockResolvedValue({ id: 'plano-gratuito' } as never);
       // Vínculo do ator relido depois da trava (SAASN-214).
-      prismaMock.clinicaUsuario.findUnique.mockResolvedValue({ perfil: 'PROPRIETARIO', status: 'ATIVO' } as never);
+      prismaMock.clinicaUsuario.findUnique.mockResolvedValue({ perfil: 'PROPRIETARIO', status: 'ATIVO', clinica: { ativa: true } } as never);
     });
 
     it.each(['CLINICA', 'AUTONOMO'] as const)(
@@ -106,7 +106,7 @@ describe('Clinica Service (TDD - Clean Architecture)', () => {
 
   describe('perfil do ator relido depois da trava da clínica (SAASN-214)', () => {
     const vinculoDoAtor = (perfil: string, status = 'ATIVO') =>
-      prismaMock.clinicaUsuario.findUnique.mockResolvedValue({ perfil, status } as never);
+      prismaMock.clinicaUsuario.findUnique.mockResolvedValue({ perfil, status, clinica: { ativa: true } } as never);
 
     beforeEach(() => {
       prismaMock.$transaction.mockImplementation((async (fn: (tx: typeof prismaMock) => unknown) =>
@@ -260,7 +260,14 @@ describe('Clinica Service (TDD - Clean Architecture)', () => {
 
       prismaMock.clinicaUsuario.findUnique.mockImplementation((async (args: ChaveVinculo) => {
         const vinculo = vinculos.get(doOutroLado(args));
-        return vinculo ? { ...vinculo } : null;
+        return vinculo ? { ...vinculo, clinica: { ativa: true } } : null;
+      }) as never);
+
+      // Leitura do dono atual (`transferirPropriedadeNaTransacao`, SAASN-251).
+      prismaMock.clinicaUsuario.findFirst.mockImplementation((async (args: unknown) => {
+        expect(args).toMatchObject({ where: { clinicaId, perfil: 'PROPRIETARIO' } });
+        const dono = [...vinculos].find(([, v]) => v.perfil === 'PROPRIETARIO');
+        return dono ? { usuarioId: dono[0] } : null;
       }) as never);
 
       prismaMock.clinicaUsuario.update.mockImplementation((async (

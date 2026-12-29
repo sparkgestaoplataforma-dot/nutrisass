@@ -1,18 +1,11 @@
-import axios, { isAxiosError } from 'axios';
-import type { ApiResponse } from '@nutricao/shared';
+import axios from 'axios';
 import { useAuthStore } from '@/stores/authStore';
+import { apiBaseUrl } from '@/services/apiBaseUrl';
 import { queryClient } from '@/services/queryClient';
 import { descartarDadosDaClinica, ehContextoDeClinicaIndisponivel } from '@/utils/sessao';
 
-/** Mensagem de erro devolvida pela API (`{ success: false, message }`), ou o texto padrão. */
-export function mensagemErroApi(error: unknown, padrao: string): string {
-  if (isAxiosError<ApiResponse>(error)) return error.response?.data?.message ?? padrao;
-  return padrao;
-}
-
-export const apiBaseUrl = import.meta.env.VITE_API_URL
-  ? `${import.meta.env.VITE_API_URL}/api`
-  : '/api';
+export { apiBaseUrl } from '@/services/apiBaseUrl';
+export { mensagemErroApi } from '@/services/mensagemErroApi';
 
 export const api = axios.create({
   baseURL: apiBaseUrl,

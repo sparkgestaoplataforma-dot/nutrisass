@@ -1,0 +1,107 @@
+@use '../../../styles/variables' as *;
+@use '../../../styles/mixins' as *;
+
+// Barra escura de propósito: deixa claro que não é o sistema das clínicas.
+.layout {
+  display: flex;
+  min-height: 100vh;
+  background: $gray-50;
+
+  @media (max-width: $breakpoint-md) {
+    flex-direction: column;
+  }
+}
+
+.sidebar {
+  @include flex-col;
+  position: sticky;
+  top: 0;
+  flex-shrink: 0;
+  width: $sidebar-width;
+  height: 100vh;
+  padding: $space-5 $space-3;
+  gap: $space-5;
+  overflow-y: auto;
+  background: $gray-900;
+  color: $white;
+
+  @media (max-width: $breakpoint-md) {
+    position: static;
+    width: 100%;
+    height: auto;
+    padding: $space-3;
+    gap: $space-3;
+  }
+}
+
+.titulo {
+  padding: 0 $space-3;
+  font-size: $font-size-md;
+  font-weight: $font-weight-bold;
+}
+
+.nav {
+  @include flex-col;
+  flex: 1;
+  gap: $space-1;
+
+  @media (max-width: $breakpoint-md) {
+    flex-direction: row;
+    overflow-x: auto;
+  }
+}
+
+.navItem {
+  display: flex;
+  align-items: center;
+  gap: $space-3;
+  padding: $space-2 $space-3;
+  border: none;
+  border-radius: $radius-md;
+  background: none;
+  font-family: inherit;
+  font-size: $font-size-sm;
+  font-weight: $font-weight-medium;
+  color: $gray-300;
+  cursor: pointer;
+  transition: background $transition-smooth, color $transition-smooth;
+
+  svg {
+    flex-shrink: 0;
+  }
+
+  &:hover,
+  &.active {
+    background: $gray-700;
+    color: $white;
+  }
+}
+
+.operador {
+  @include flex-col;
+  gap: $space-2;
+  padding-top: $space-3;
+  border-top: 1px solid $gray-700;
+
+  @media (max-width: $breakpoint-md) {
+    @include flex-between;
+    flex-direction: row;
+  }
+}
+
+.operadorNome {
+  @include truncate;
+  padding: 0 $space-3;
+  font-size: $font-size-sm;
+  font-weight: $font-weight-semibold;
+}
+
+.content {
+  flex: 1;
+  min-width: 0;
+  padding: $space-6;
+
+  @media (max-width: $breakpoint-md) {
+    padding: $space-4;
+  }
+}

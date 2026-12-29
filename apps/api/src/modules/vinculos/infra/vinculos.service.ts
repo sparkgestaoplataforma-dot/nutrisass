@@ -167,8 +167,9 @@ export function comTravaDaClinica<T>(
  * Perfil do ator relido com a clínica já travada (SAASN-214). O perfil da sessão
  * (`req.user.perfil`) é lido pelo authMiddleware antes da trava: se uma transferência de
  * propriedade terminar enquanto a requisição espera, ele já está velho. Toda decisão de
- * permissão tomada com a clínica travada usa este perfil. Vínculo ausente ou não ATIVO → 403
- * `VINCULO_INATIVO`, o mesmo do authMiddleware: a tela volta para a seleção de clínica.
+ * permissão tomada com a clínica travada usa este perfil. Vínculo ausente ou não ATIVO, ou
+ * clínica suspensa enquanto a requisição esperava (SAASN-251) → 403 `VINCULO_INATIVO`, o mesmo
+ * do authMiddleware: a tela volta para a seleção de clínica.
  */
 export async function relerPerfilDoAtor(
   tx: Prisma.TransactionClient,
@@ -177,9 +178,9 @@ export async function relerPerfilDoAtor(
 ): Promise<Perfil> {
   const vinculo = await tx.clinicaUsuario.findUnique({
     where: { clinicaId_usuarioId: { clinicaId, usuarioId } },
-    select: { perfil: true, status: true },
+    select: { perfil: true, status: true, clinica: { select: { ativa: true } } },
   });
-  if (vinculo?.status !== "ATIVO") {
+  if (vinculo?.status !== "ATIVO" || vinculo.clinica.ativa === false) {
     throw new AppError(
       "Seu acesso a esta clínica foi encerrado. Selecione outra clínica.",
       403,
