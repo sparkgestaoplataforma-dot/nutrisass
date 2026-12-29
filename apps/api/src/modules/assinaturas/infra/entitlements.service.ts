@@ -211,3 +211,13 @@ export async function lerEntitlementsNaTransacao(tx: TransacaoTravada, clinicaId
 export async function invalidarEntitlements(clinicaId: string): Promise<void> {
   await redisDel(chaveCache(clinicaId));
 }
+
+/** Clínicas invalidadas ao mesmo tempo: não enfileira milhares de comandos de uma vez no Redis. */
+const LOTE_DE_INVALIDACAO = 200;
+
+/** `invalidarEntitlements` de várias clínicas, em lotes. Para mudança no catálogo, que vale para todas de um plano. */
+export async function invalidarEntitlementsDeVarias(clinicaIds: string[]): Promise<void> {
+  for (let i = 0; i < clinicaIds.length; i += LOTE_DE_INVALIDACAO) {
+    await Promise.all(clinicaIds.slice(i, i + LOTE_DE_INVALIDACAO).map(invalidarEntitlements));
+  }
+}
