@@ -2,12 +2,27 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TrocarAssinaturaInput } from "@nutricao/shared";
 import { prismaMock } from "@/shared/providers/__mocks__/prisma";
 import { invalidarEntitlements } from "@/modules/assinaturas/infra/entitlements.service";
+import {
+  aplicarDowngradeSuave,
+  avaliarAdaptacao,
+  encerrarAdaptacao,
+  reativarVinculosDeDowngrade,
+} from "@/modules/assinaturas/infra/adaptacao.service";
+import { derrubarSockets } from "@/shared/providers/derrubar-sockets";
 import { obterAssinatura, trocarAssinatura } from "./assinaturas-backoffice.service";
 
 vi.mock("@/modules/assinaturas/infra/entitlements.service", async (original) => ({
   ...(await original<typeof import("@/modules/assinaturas/infra/entitlements.service")>()),
   invalidarEntitlements: vi.fn(),
 }));
+// As regras de quem sai e quem volta têm spec própria; aqui, só qual delas a troca chama.
+vi.mock("@/modules/assinaturas/infra/adaptacao.service", () => ({
+  aplicarDowngradeSuave: vi.fn(),
+  avaliarAdaptacao: vi.fn(),
+  encerrarAdaptacao: vi.fn(),
+  reativarVinculosDeDowngrade: vi.fn(),
+}));
+vi.mock("@/shared/providers/derrubar-sockets", () => ({ derrubarSockets: vi.fn() }));
 
 const CLINICA = "11111111-1111-4111-8111-111111111111";
 const VERSAO = new Date("2026-12-01T12:00:00.000Z");
@@ -84,6 +99,11 @@ const auditado = () => prismaMock.backofficeAuditLog.create.mock.calls[0]![0].da
 beforeEach(() => {
   vi.useFakeTimers({ now: AGORA, toFake: ["Date"] });
   vi.mocked(invalidarEntitlements).mockReset();
+  vi.mocked(derrubarSockets).mockReset();
+  vi.mocked(aplicarDowngradeSuave).mockReset().mockResolvedValue([]);
+  vi.mocked(reativarVinculosDeDowngrade).mockReset().mockResolvedValue([]);
+  vi.mocked(avaliarAdaptacao).mockReset();
+  vi.mocked(encerrarAdaptacao).mockReset();
   prismaMock.$transaction.mockImplementation((async (fn: any) => fn(prismaMock)) as never);
   prismaMock.$queryRaw.mockResolvedValue([{ id: CLINICA }]);
   prismaMock.clinica.findUnique.mockResolvedValue({ assinatura: { atualizadoEm: VERSAO } } as never);
@@ -364,7 +384,7 @@ describe("trocarAssinatura — concorrência, auditoria e resposta (SAASN-247)",
     expect(invalidarEntitlements).not.toHaveBeenCalled();
   });
 
-  it("deve informar os assentos acima do limite por categoria, sem inativar ninguém", async () => {
+  it("deve informar os assentos que continuam acima do limite, por categoria", async () => {
     // A releitura dos limites acha a assinatura já no Gratuito: 1 profissional e 1 secretária.
     prismaMock.clinicaUsuario.count.mockImplementation(((args: any) =>
       Promise.resolve(args.where.perfil === "SECRETARIA" ? 1 : 4)) as never);
@@ -372,7 +392,127 @@ describe("trocarAssinatura — concorrência, auditoria e resposta (SAASN-247)",
     const resposta = await trocar({ planoCodigo: "GRATUITO" });
 
     expect(resposta.assentosExcedentes).toEqual({ max_profissionais_clinicos: 3, max_secretarias: 0 });
-    expect(prismaMock.clinicaUsuario.updateMany).not.toHaveBeenCalled();
+  });
+});
+
+describe("trocarAssinatura — downgrade suave e adaptação (SAASN-254)", () => {
+  const SAIU = { id: "v-1", usuarioId: "u-1" };
+  const VOLTOU = { id: "v-2", usuarioId: "u-2" };
+
+  /** Os limites lidos antes da gravação são os do plano `de`; depois dela, os do `para`. */
+  function mudarLimites(de: string, para: string) {
+    const doPlano = (plano: string) => (plano === "GRATUITO" ? GRATUITA : { ...PRO_ATIVA, plano });
+    noBanco(doPlano(de));
+    prismaMock.assinaturaClinica.upsert.mockImplementation((() => {
+      noBanco(doPlano(para));
+      return Promise.resolve({ id: "ass-1" });
+    }) as never);
+  }
+
+  it.each(["PEDIDO_DA_CLINICA", "FALTA_DE_PAGAMENTO"] as const)(
+    "deve inativar na hora e encerrar o período na redução por %s",
+    async (motivo) => {
+      mudarLimites("PRO", "GRATUITO");
+      vi.mocked(aplicarDowngradeSuave).mockResolvedValue([SAIU]);
+
+      await trocar({ planoCodigo: "GRATUITO", motivo });
+
+      expect(aplicarDowngradeSuave).toHaveBeenCalledWith(prismaMock, CLINICA, AGORA);
+      expect(vi.mocked(aplicarDowngradeSuave).mock.invocationCallOrder[0]!).toBeGreaterThan(
+        prismaMock.assinaturaAdicional.deleteMany.mock.invocationCallOrder[0]!,
+      );
+      expect(encerrarAdaptacao).toHaveBeenCalledWith(prismaMock, CLINICA, "DOWNGRADE_APLICADO", AGORA);
+      expect(avaliarAdaptacao).not.toHaveBeenCalled();
+      expect(reativarVinculosDeDowngrade).not.toHaveBeenCalled();
+    },
+  );
+
+  it("deve encerrar o período como REGULARIZADO quando a redução não tira ninguém", async () => {
+    mudarLimites("PRO", "GRATUITO");
+
+    await trocar({ planoCodigo: "GRATUITO", motivo: "PEDIDO_DA_CLINICA" });
+
+    expect(encerrarAdaptacao).toHaveBeenCalledWith(prismaMock, CLINICA, "REGULARIZADO", AGORA);
+  });
+
+  it.each(["DECISAO_DA_PLATAFORMA", "CONTRATACAO"] as const)(
+    "deve só avaliar a adaptação na redução por %s",
+    async (motivo) => {
+      mudarLimites("PRO", "GRATUITO");
+
+      await trocar({ planoCodigo: "GRATUITO", motivo });
+
+      expect(avaliarAdaptacao).toHaveBeenCalledWith(prismaMock, CLINICA, AGORA);
+      expect(aplicarDowngradeSuave).not.toHaveBeenCalled();
+      expect(encerrarAdaptacao).not.toHaveBeenCalled();
+    },
+  );
+
+  it("deve reativar e depois avaliar quando o limite aumenta, qualquer que seja o motivo", async () => {
+    mudarLimites("GRATUITO", "PRO");
+
+    await trocar({ diaVencimento: 10, motivo: "PEDIDO_DA_CLINICA" });
+
+    expect(aplicarDowngradeSuave).not.toHaveBeenCalled();
+    expect(reativarVinculosDeDowngrade).toHaveBeenCalledWith(prismaMock, CLINICA);
+    expect(vi.mocked(reativarVinculosDeDowngrade).mock.invocationCallOrder[0]!).toBeLessThan(
+      vi.mocked(avaliarAdaptacao).mock.invocationCallOrder[0]!,
+    );
+  });
+
+  it("sem mudança no limite, deve tirar o excedente só nos motivos sem prazo e não reativar ninguém", async () => {
+    mudarLimites("PRO", "PRO");
+
+    await trocar({ diaVencimento: 12, motivo: "DECISAO_DA_PLATAFORMA" });
+    expect(aplicarDowngradeSuave).not.toHaveBeenCalled();
+    expect(avaliarAdaptacao).toHaveBeenCalledTimes(1);
+
+    await trocar({ diaVencimento: 10, motivo: "FALTA_DE_PAGAMENTO" });
+    expect(aplicarDowngradeSuave).toHaveBeenCalledTimes(1);
+    expect(avaliarAdaptacao).toHaveBeenCalledTimes(1);
+    expect(reativarVinculosDeDowngrade).not.toHaveBeenCalled();
+  });
+
+  it("a pedido da clínica, deve manter o prazo se só o preço ou o vencimento mudou", async () => {
+    const pacote = { codigo: "PACOTE_PROFISSIONAIS", quantidade: 1 };
+    noBanco({ ...PRO_ATIVA, adicionais: [{ ...pacote, preco: 1990 }] });
+    const pedir = (quantidade: number, resto: Partial<TrocarAssinaturaInput> = {}) =>
+      trocar({ diaVencimento: 10, motivo: "PEDIDO_DA_CLINICA", adicionais: [{ ...pacote, quantidade }], ...resto });
+
+    await pedir(1, { diaVencimento: 12, precoContratadoCentavos: 7000 });
+    expect(aplicarDowngradeSuave).not.toHaveBeenCalled();
+    expect(encerrarAdaptacao).not.toHaveBeenCalled();
+    expect(avaliarAdaptacao).toHaveBeenCalledTimes(1);
+
+    await pedir(2);
+    expect(aplicarDowngradeSuave).toHaveBeenCalledTimes(1);
+    await pedir(1, { adicionais: [] });
+    expect(aplicarDowngradeSuave).toHaveBeenCalledTimes(2);
+    await pedir(1, { planoCodigo: "GRATUITO" });
+    expect(aplicarDowngradeSuave).toHaveBeenCalledTimes(3);
+  });
+
+  it("deve auditar só os ids dos vínculos e derrubar os sockets de quem saiu depois do commit", async () => {
+    mudarLimites("PRO", "GRATUITO");
+    vi.mocked(aplicarDowngradeSuave).mockResolvedValue([SAIU]);
+    prismaMock.$transaction.mockImplementation((async (fn: any) => {
+      const valor = await fn(prismaMock);
+      expect(derrubarSockets).not.toHaveBeenCalled();
+      return valor;
+    }) as never);
+
+    await trocar({ planoCodigo: "GRATUITO", motivo: "PEDIDO_DA_CLINICA" });
+
+    expect(auditado().detalhesJson).toMatchObject({ vinculosInativados: ["v-1"], vinculosReativados: [] });
+    expect(vi.mocked(derrubarSockets).mock.calls).toEqual([[`usuario:u-1:clinica:${CLINICA}`]]);
+
+    prismaMock.backofficeAuditLog.create.mockClear();
+    prismaMock.$transaction.mockImplementation((async (fn: any) => fn(prismaMock)) as never);
+    mudarLimites("GRATUITO", "PRO");
+    vi.mocked(reativarVinculosDeDowngrade).mockResolvedValue([VOLTOU]);
+    await trocar({ diaVencimento: 10 });
+    expect(auditado().detalhesJson).toMatchObject({ vinculosInativados: [], vinculosReativados: ["v-2"] });
+    expect(derrubarSockets).toHaveBeenCalledTimes(1);
   });
 });
 
