@@ -25,7 +25,8 @@ export function ClinicasPage() {
         />
       );
     }
-    if (!data) return <SkeletonTable />;
+    // A lista vazia do filtro anterior não diz nada sobre o filtro que está carregando.
+    if (!data || (isPlaceholderData && data.total === 0)) return <SkeletonTable />;
     if (data.total === 0) return <EmptyState title="Nenhuma clínica encontrada" />;
     return (
       <div className={isPlaceholderData ? styles.atualizando : undefined} aria-busy={isPlaceholderData}>

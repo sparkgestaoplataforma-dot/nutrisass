@@ -13,7 +13,7 @@ interface Props {
   onFechar: () => void;
 }
 
-function textosDaAcao(acao: AcaoClinica, nomeClinica: string) {
+function textosDaAcao(acao: AcaoClinica, { nome: nomeClinica, ativa }: ClinicaDetalheBackoffice) {
   switch (acao.tipo) {
     case 'SUSPENDER_CLINICA':
       return {
@@ -30,7 +30,9 @@ function textosDaAcao(acao: AcaoClinica, nomeClinica: string) {
     case 'REATIVAR_VINCULO':
       return {
         titulo: 'Reativar usuário',
-        descricao: `${acao.membro.nome} volta a ter acesso a ${nomeClinica} e ocupa uma vaga do plano.`,
+        descricao: ativa
+          ? `${acao.membro.nome} volta a ter acesso a ${nomeClinica} e ocupa uma vaga do plano.`
+          : `${acao.membro.nome} volta a ocupar uma vaga do plano. ${nomeClinica} está suspensa: só terá acesso quando a clínica for reativada.`,
       };
     case 'TRANSFERIR_PROPRIEDADE':
       return {
@@ -67,7 +69,7 @@ export function ModalAcaoClinica({ clinica, acao, onFechar }: Props) {
 
   return (
     <ModalComMotivo
-      {...textosDaAcao(acao, clinica.nome)}
+      {...textosDaAcao(acao, clinica)}
       perigo={acao.tipo === 'SUSPENDER_CLINICA' || acao.tipo === 'INATIVAR_VINCULO'}
       pendente={isPending}
       erro={error}

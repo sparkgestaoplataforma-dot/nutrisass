@@ -34,15 +34,29 @@ type AoEscolherAcao = (acao: AcaoClinica) => void;
 
 export function ClinicaDetalhePage() {
   const { clinicaId = '' } = useParams();
+  // Outra clínica é outra tela: um modal aberto não pode passar de uma para a outra.
+  return <DetalheDaClinica key={clinicaId} clinicaId={clinicaId} />;
+}
+
+function DetalheDaClinica({ clinicaId }: { clinicaId: string }) {
   const { state } = useLocation();
-  const { data: clinica, error, refetch } = useClinica(clinicaId);
+  const { data: clinica, error, isFetching, refetch } = useClinica(clinicaId);
   const [acao, setAcao] = useState<AcaoClinica | null>(null);
 
   function conteudo() {
-    // Com a clínica já na tela, uma releitura que falha não a esconde.
+    // Com a clínica já na tela, uma releitura que falha não a esconde: avisa, porque uma ação pode
+    // ter sido gravada sem aparecer aqui.
     if (clinica) {
       return (
         <>
+          {error && (
+            <div className={styles.aviso} role="alert">
+              <p>Não foi possível atualizar a clínica. Os dados abaixo podem estar desatualizados.</p>
+              <button type="button" className={styles.botao} onClick={() => refetch()} disabled={isFetching}>
+                Tentar novamente
+              </button>
+            </div>
+          )}
           <Cabecalho clinica={clinica} onAcao={setAcao} />
           <Cadastro clinica={clinica} />
           <Uso clinica={clinica} />

@@ -7,6 +7,7 @@ import type { ClinicaDetalheBackoffice } from '@nutricao/shared';
 vi.mock('@/services/backoffice', () => ({ detalharClinica: vi.fn() }));
 
 import { ClinicaDetalhePage } from './ClinicaDetalhePage';
+import { ModalAcaoClinica } from './ModalAcaoClinica';
 import { chaveClinica } from './useClinicas';
 
 const CLINICA: ClinicaDetalheBackoffice = {
@@ -46,9 +47,12 @@ const CLINICA: ClinicaDetalheBackoffice = {
   },
 };
 
-function render(clinica: Partial<ClinicaDetalheBackoffice> = {}): string {
+function render(clinica: Partial<ClinicaDetalheBackoffice> = {}, erroNaReleitura?: Error): string {
   const cliente = new QueryClient();
   cliente.setQueryData(chaveClinica('c1'), { ...CLINICA, ...clinica });
+  if (erroNaReleitura) {
+    cliente.getQueryCache().find({ queryKey: chaveClinica('c1') })!.setState({ status: 'error', error: erroNaReleitura });
+  }
   const rota = createElement(Route, { path: '/clinicas/:clinicaId', element: createElement(ClinicaDetalhePage) });
   return renderToStaticMarkup(
     createElement(
@@ -93,5 +97,34 @@ describe('ClinicaDetalhePage (SAASN-255)', () => {
   it('só oferece a transferência quando há quem possa receber', () => {
     expect(render()).toContain('Transferir propriedade</button>');
     expect(render({ equipe: CLINICA.equipe.slice(0, 1) })).not.toContain('Transferir propriedade');
+  });
+
+  it('avisa que os dados podem estar desatualizados quando a releitura falha, sem esconder a clínica', () => {
+    const html = render({}, new Error('rede'));
+    expect(html).toContain('Clínica Viva');
+    expect(html).toContain('podem estar desatualizados');
+    expect(html).toContain('Tentar novamente');
+    expect(render()).not.toContain('desatualizados');
+  });
+});
+
+describe('ModalAcaoClinica: reativar usuário (SAASN-255)', () => {
+  const textoDoModal = (ativa: boolean) =>
+    renderToStaticMarkup(
+      createElement(
+        QueryClientProvider,
+        { client: new QueryClient() },
+        createElement(ModalAcaoClinica, {
+          clinica: { ...CLINICA, ativa },
+          acao: { tipo: 'REATIVAR_VINCULO', membro: CLINICA.equipe[2] },
+          onFechar: () => {},
+        }),
+      ),
+    );
+
+  it('só promete o acesso na hora se a clínica estiver ativa', () => {
+    expect(textoDoModal(true)).toContain('Caio volta a ter acesso a Clínica Viva');
+    expect(textoDoModal(false)).not.toContain('Caio volta a ter acesso');
+    expect(textoDoModal(false)).toContain('só terá acesso quando a clínica for reativada');
   });
 });

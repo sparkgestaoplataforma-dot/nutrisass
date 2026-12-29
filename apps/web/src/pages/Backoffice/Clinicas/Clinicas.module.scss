@@ -120,6 +120,17 @@
   }
 }
 
+.aviso {
+  @include flex-between;
+  flex-wrap: wrap;
+  gap: $space-3;
+  padding: $space-3 $space-4;
+  border-radius: $radius-md;
+  background: $warning-light;
+  font-size: $font-size-sm;
+  color: #92400e;
+}
+
 .colunas {
   display: grid;
   gap: $space-5;
