@@ -87,6 +87,7 @@ A vitrine tem **3 planos** e o **Pro é a âncora de preço** (o antigo VIP saiu
 | Dados clínicos (`clinicalGuard`) | ✅ | ✅ | ✅ | ❌ |
 | Pacientes: cadastrar e editar a ficha | ✅ | ✅ | ✅ | ✅ |
 | Pacientes: excluir (encerrar o vínculo) e anonimizar a ficha (LGPD) | ✅ | ✅ | ❌ | ❌ |
+| Alimentos: ver e liberar vagas presas em planos de pacientes inativos | ✅ | ✅ | ❌ | ❌ |
 
 - **Ninguém** mexe no vínculo do proprietário (inativar, excluir, trocar perfil). Ele mesmo só edita os próprios dados pessoais; o perfil só muda por **transferência**.
 - A regra da `SECRETARIA` não muda (SAASN-175): só cria e edita usuários `SECRETARIA`, nunca concede perfil clínico nem edita um usuário clínico.

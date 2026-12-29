@@ -1374,7 +1374,7 @@ describe("autorização clínica (HTTP)", () => {
         expect(res.status).toBe(200);
         expect(db.clinicaPaciente.update).toHaveBeenCalledWith({
           where: { clinicaId_pacienteId: { clinicaId: CLINICA_A, pacienteId: PACIENTE_ID } },
-          data: { status: "INATIVO" },
+          data: { status: "INATIVO", inativadoEm: expect.any(Date) },
         });
         expect(db.paciente.delete).not.toHaveBeenCalled();
       },
@@ -1805,6 +1805,93 @@ describe("alimentos da clínica: escrita restrita a perfis clínicos (SAASN-183)
     mockValue(db.alimento.findMany, []);
     const res = await call("GET", "/api/alimentos", tokenFor("SECRETARIA", "CLINICA"));
     expect(res.status).toBe(200);
+  });
+});
+
+/**
+ * Vagas presas da cota de alimentos (SAASN-241): a lista traz nomes de pacientes excluídos, então
+ * segue o grupo de `GET /pacientes/inativos` (PROPRIETARIO e ADMIN, ou modo AUTONOMO).
+ */
+describe("vagas presas de alimentos: só PROPRIETARIO e ADMIN (SAASN-241)", () => {
+  const LIBERAR = `/api/alimentos/${RECURSO_ID}/liberar-vaga`;
+  const PRESAS = "/api/alimentos/vagas-presas";
+  const alimentoPreso = {
+    id: RECURSO_ID,
+    nome: "Pão da casa",
+    ativo: false,
+    calorias: 250,
+    proteinas: 8,
+    carboidratos: 50,
+    gorduras: 3,
+    planosAlimentos: [
+      {
+        id: "item",
+        quantidade: 100,
+        calorias: 250,
+        proteinas: 8,
+        carboidratos: 50,
+        gorduras: 3,
+        medidaCaseira: null,
+        opcaoRefeicao: {
+          planoRefeicao: {
+            planoAlimentar: {
+              clinicaId: CLINICA_A,
+              isTemplate: false,
+              paciente: {
+                id: PACIENTE_ID,
+                vinculos: [
+                  { nome: "Maria", status: "INATIVO", inativadoEm: new Date("2026-01-01"), anonimizadoEm: null },
+                ],
+              },
+            },
+          },
+        },
+      },
+    ],
+  };
+
+  beforeEach(() => {
+    db.$transaction.mockImplementation(async (callback: any) => callback(prismaMock));
+    db.alimento.findMany.mockImplementation(async (args: any) =>
+      clinicaIdOf(args?.where) === CLINICA_A ? [alimentoPreso] : [],
+    );
+    mockOwned(db.alimento.findFirst, alimentoPreso);
+  });
+
+  it.each([
+    ["GET", PRESAS],
+    ["POST", LIBERAR],
+  ])("%s %s: 401 sem token e 403 para NUTRICIONISTA/SECRETARIA em CLINICA, sem tocar o banco", async (method, path) => {
+    expect((await call(method, path)).status).toBe(401);
+    for (const perfil of ["NUTRICIONISTA", "SECRETARIA"] as const) {
+      expect((await call(method, path, tokenFor(perfil, "CLINICA"))).status).toBe(403);
+    }
+    expect(db.alimento.findMany).not.toHaveBeenCalled();
+    expect(db.alimento.findFirst).not.toHaveBeenCalled();
+    expect(db.alimento.delete).not.toHaveBeenCalled();
+  });
+
+  it.each<[Perfil, TipoClinica]>([
+    ["PROPRIETARIO", "CLINICA"],
+    ["ADMIN", "CLINICA"],
+    ["NUTRICIONISTA", "AUTONOMO"],
+  ])("permite %s em %s listar e liberar", async (perfil, tipoClinica) => {
+    const lista = await call("GET", PRESAS, tokenFor(perfil, tipoClinica));
+    expect(lista.status).toBe(200);
+    expect(lista.body.data).toEqual([
+      { alimentoId: RECURSO_ID, nome: "Pão da casa", pacientes: ["Maria"], podeLiberar: true, liberavelEm: null },
+    ]);
+
+    expect((await call("POST", LIBERAR, tokenFor(perfil, tipoClinica))).status).toBe(200);
+    expect(db.alimento.delete).toHaveBeenCalledWith({ where: { id: RECURSO_ID } });
+  });
+
+  it("outra clínica não vê a vaga e recebe 404 ao liberar, sem gravar nada", async () => {
+    const token = tokenFor("ADMIN", "CLINICA", CLINICA_B);
+    expect((await call("GET", PRESAS, token)).body.data).toEqual([]);
+    expect((await call("POST", LIBERAR, token)).status).toBe(404);
+    expect(db.planoAlimento.updateMany).not.toHaveBeenCalled();
+    expect(db.alimento.delete).not.toHaveBeenCalled();
   });
 });
 

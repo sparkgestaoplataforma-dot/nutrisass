@@ -338,11 +338,13 @@ export async function vincularPacienteExistente(
   if (!identidade) throw new AppError("Paciente não encontrado", 404);
   const pacienteId = identidade.id;
 
-  // Re-vínculo de uma ficha anonimizada: a nova ficha substitui tudo e a marca sai.
+  // Re-vínculo de uma ficha anonimizada: a nova ficha substitui tudo e a marca sai. A data de
+  // inativação também: se o paciente for inativado de novo, a carência recomeça (SAASN-241).
   const ficha = {
     ...montarFichaCompleta(input),
     convenioId,
     status: "ATIVO" as const,
+    inativadoEm: null,
     anonimizadoEm: null,
     anonimizadoPorUsuarioId: null,
   };
@@ -473,7 +475,7 @@ export async function encerrarVinculoPaciente(id: string, clinicaId: string) {
 
   await prisma.clinicaPaciente.update({
     where: chaveVinculo(id, clinicaId),
-    data: { status: "INATIVO" },
+    data: { status: "INATIVO", inativadoEm: new Date() },
   });
 }
 
@@ -515,7 +517,7 @@ export async function anonimizarFichaPaciente(
 
     const vinculo = await tx.clinicaPaciente.findUnique({
       where: chaveVinculo(pacienteId, clinicaId),
-      select: { status: true, anonimizadoEm: true },
+      select: { status: true, inativadoEm: true, anonimizadoEm: true },
     });
     if (!vinculo) throw new AppError("Paciente não encontrado", 404);
     if (vinculo.anonimizadoEm) throw new AppError("A ficha deste paciente já foi anonimizada", 409);
@@ -541,6 +543,7 @@ export async function anonimizarFichaPaciente(
         validadeCarteira: null,
         convenioId: null,
         status: "INATIVO",
+        inativadoEm: vinculo.inativadoEm ?? agora,
         anonimizadoEm: agora,
         anonimizadoPorUsuarioId: usuarioId,
       },

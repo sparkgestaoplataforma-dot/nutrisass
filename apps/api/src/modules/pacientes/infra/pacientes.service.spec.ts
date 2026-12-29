@@ -447,6 +447,7 @@ describe("pacientes.service", () => {
         data: expect.objectContaining({
           status: "ATIVO",
           nome: "Maria (ficha da clínica 1)",
+          inativadoEm: null,
           anonimizadoEm: null,
           anonimizadoPorUsuarioId: null,
         }),
@@ -620,7 +621,8 @@ describe("pacientes.service", () => {
 
       expect(prismaMock.clinicaPaciente.update).toHaveBeenCalledWith({
         where: chaveVinculo(),
-        data: { status: "INATIVO" },
+        // A data inicia a carência para liberar a vaga de alimento presa (SAASN-241).
+        data: { status: "INATIVO", inativadoEm: expect.any(Date) },
       });
       expect(prismaMock.paciente.delete).not.toHaveBeenCalled();
       expect(prismaMock.clinicaPaciente.delete).not.toHaveBeenCalled();
@@ -705,6 +707,7 @@ describe("pacientes.service", () => {
           validadeCarteira: null,
           convenioId: null,
           status: "INATIVO",
+          inativadoEm: expect.any(Date),
           anonimizadoEm: expect.any(Date),
           anonimizadoPorUsuarioId: USUARIO,
         },
@@ -751,12 +754,14 @@ describe("pacientes.service", () => {
       expect(prismaMock.planoAlimentar.deleteMany).not.toHaveBeenCalled();
     });
 
-    it("também anonimiza um vínculo já encerrado (INATIVO)", async () => {
-      vinculoParaAnonimizar("INATIVO");
+    it("também anonimiza um vínculo já encerrado (INATIVO), mantendo a data da inativação", async () => {
+      const inativadoEm = new Date("2026-11-20");
+      prismaMock.clinicaPaciente.findUnique.mockResolvedValue({ status: "INATIVO", anonimizadoEm: null, inativadoEm } as never);
 
       await anonimizarFichaPaciente(PACIENTE, CLINICA, USUARIO);
 
       expect(prismaMock.clinicaPaciente.update).toHaveBeenCalledTimes(1);
+      expect(prismaMock.clinicaPaciente.update.mock.calls[0][0].data).toMatchObject({ inativadoEm });
     });
 
     it("responde 404 sem vínculo nesta clínica, sem gravar nada", async () => {

@@ -46,7 +46,7 @@ export type DeclaracaoRota =
 const TODOS = { acesso: "clinica", permitidos: PERFIS } as const;
 /** Dados clínicos e catálogos clínicos (`clinicalGuard` / `roleGuard('ADMIN', 'NUTRICIONISTA')`). */
 const CLINICOS = { acesso: "clinica", permitidos: ["PROPRIETARIO", "ADMIN", "NUTRICIONISTA"] } as const;
-/** Gestão: excluir/anonimizar paciente, convênios (escrita) (`roleGuard('ADMIN')`). */
+/** Gestão: excluir/anonimizar paciente, convênios (escrita), vagas presas (`roleGuard('ADMIN')`). */
 const GESTAO = { acesso: "clinica", permitidos: ["PROPRIETARIO", "ADMIN"] } as const;
 /** Gestão de usuários: listar, criar e editar (`roleGuard('ADMIN', 'SECRETARIA')`). */
 const GESTAO_USUARIOS = { acesso: "clinica", permitidos: ["PROPRIETARIO", "ADMIN", "SECRETARIA"] } as const;
@@ -185,6 +185,9 @@ export const MATRIZ_ROTAS: Record<ChaveRota, DeclaracaoRota> = {
 
   // ----- Alimentos (leitura livre; escrita é catálogo clínico) -----
   "GET /api/alimentos": TODOS,
+  // Traz nomes de pacientes excluídos: mesmo grupo de GET /pacientes/inativos (SAASN-241).
+  "GET /api/alimentos/vagas-presas": GESTAO,
+  "POST /api/alimentos/:id/liberar-vaga": GESTAO,
   "GET /api/alimentos/:id": TODOS,
   "POST /api/alimentos": CLINICOS,
   "PUT /api/alimentos/:id": CLINICOS,
@@ -211,9 +214,11 @@ export const MATRIZ_ROTAS: Record<ChaveRota, DeclaracaoRota> = {
   "POST /api/consentimentos/revogacao/validar": publica("consentimentoRateLimiter"),
   "POST /api/consentimentos/revogar": publica("consentimentoRateLimiter"),
 
-  // ----- Painel do operador da plataforma (SAASN-239) -----
+  // ----- Painel do operador da plataforma (SAASN-239, SAASN-245) -----
   "POST /api/backoffice/auth/login": publica("backofficeLoginRateLimiter"),
   "GET /api/backoffice/auth/me": OPERADOR,
   "GET /api/backoffice/clinicas/:clinicaId/assinatura": OPERADOR,
   "PUT /api/backoffice/clinicas/:clinicaId/assinatura": OPERADOR,
+  "GET /api/backoffice/clinicas": OPERADOR,
+  "GET /api/backoffice/clinicas/:clinicaId": OPERADOR,
 };

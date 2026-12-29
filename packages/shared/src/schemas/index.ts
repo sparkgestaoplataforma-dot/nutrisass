@@ -11,3 +11,4 @@ export * from "./questionario.schema.js";
 export * from "./plano-alimentar.schema.js";
 export * from "./alimento.schema.js";
 export * from "./backoffice-assinatura.schema.js";
+export * from "./backoffice-clinicas.schema.js";
