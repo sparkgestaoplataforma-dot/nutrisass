@@ -5,12 +5,14 @@ import styles from "./Loading.module.scss";
 interface LoadingErrorProps {
   message?: string;
   onRetry?: () => void;
+  retryLabel?: string;
   className?: string;
 }
 
 export function LoadingError({
   message = "Erro ao carregar os dados.",
   onRetry,
+  retryLabel = "Tentar novamente",
   className = "",
 }: LoadingErrorProps) {
   return (
@@ -20,7 +22,7 @@ export function LoadingError({
       {onRetry && (
         <button onClick={onRetry} className={styles.retryButton}>
           <HugeiconsIcon icon={PlayCircleIcon} size={16} />
-          <span>Tentar novamente</span>
+          <span>{retryLabel}</span>
         </button>
       )}
     </div>

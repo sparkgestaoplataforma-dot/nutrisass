@@ -1,19 +1,33 @@
 import {
   CHAVES_COTA,
+  MotivoInativacao,
   StatusAssinatura,
+  type AlterarSituacaoClinicaInput,
+  type AlterarSituacaoVinculoInput,
   type ClinicaBackoffice,
   type ClinicaDetalheBackoffice,
   type ListarClinicasBackofficeQuery,
   type MembroEquipeBackoffice,
   type PaginatedResponse,
+  type SituacaoClinicaBackoffice,
+  type SituacaoVinculoBackoffice,
+  type TransferenciaPropriedadeBackoffice,
+  type TransferirPropriedadeBackofficeInput,
 } from "@nutricao/shared";
 import { prisma, type Prisma } from "@/shared/providers/prisma";
 import { AppError } from "@/shared/middlewares/errorHandler";
 import { CODIGO_PLANO_GRATUITO } from "@/modules/assinaturas/domain/calcular-entitlements";
 import { obterMeusLimites } from "@/modules/assinaturas/infra/assinaturas.service";
+import { assertQuota } from "@/modules/assinaturas/infra/assert-quota";
+import { chaveCotaDoPerfil } from "@/modules/assinaturas/infra/contadores-uso";
+import { ACOES_BACKOFFICE } from "@/modules/backoffice/domain/acoes";
+import { transferirPropriedadeNaTransacao } from "@/modules/clinica/infra/clinica.service";
+import { comTravaDaClinica } from "@/modules/vinculos/infra/vinculos.service";
+import { registrarAuditoria } from "./auditoria";
 
 /**
- * Clínicas no painel do operador (SAASN-245, F3.3a). Só leitura.
+ * Clínicas no painel do operador: leitura (SAASN-245, F3.3a) e ações de suporte (SAASN-251,
+ * F3.3b). Cada ação roda com a clínica travada e grava a auditoria na mesma transação.
  *
  * LGPD (regra 05 §5): todo `select` daqui é fechado. Sai o cadastro da clínica, a assinatura,
  * a equipe e contadores agregados; nunca paciente, registro clínico, aceite de termo, CPF nem
@@ -211,4 +225,138 @@ export async function detalharClinica(clinicaId: string): Promise<ClinicaDetalhe
     },
     limites,
   };
+}
+
+/** Quem fez a ação, para a auditoria. */
+interface AutorDaAcao {
+  operadorId: string;
+  ip?: string;
+}
+
+/**
+ * Suspende ou reativa a clínica inteira. A suspensão vale na requisição seguinte de qualquer
+ * usuário dela (`buscarVinculoUsuarioAtivo` confere `Clinica.ativa`).
+ */
+export async function alterarSituacaoClinica(
+  clinicaId: string,
+  { ativa, motivo }: AlterarSituacaoClinicaInput,
+  autor: AutorDaAcao,
+): Promise<SituacaoClinicaBackoffice> {
+  return comTravaDaClinica(clinicaId, async (tx) => {
+    // A trava já respondeu 404 se a clínica não existe.
+    const atual = await tx.clinica.findUniqueOrThrow({ where: { id: clinicaId }, select: { ativa: true } });
+    if (atual.ativa === ativa) {
+      throw new AppError(ativa ? "A clínica já está ativa" : "A clínica já está suspensa", 409);
+    }
+
+    await tx.clinica.update({ where: { id: clinicaId }, data: { ativa }, select: { id: true } });
+    await registrarAuditoria(tx, {
+      ...autor,
+      acao: ativa ? ACOES_BACKOFFICE.REATIVAR_CLINICA : ACOES_BACKOFFICE.SUSPENDER_CLINICA,
+      alvoTipo: "Clinica",
+      alvoId: clinicaId,
+      detalhes: { motivo, antes: { ativa: atual.ativa }, depois: { ativa } },
+    });
+    return { clinicaId, ativa };
+  });
+}
+
+/**
+ * Inativa ou reativa a pessoa nesta clínica; os vínculos dela com outras não mudam. Reativar
+ * ocupa assento e passa pela cota, sem atalho para o operador: sem vaga, responde 402.
+ */
+export async function alterarSituacaoVinculo(
+  clinicaId: string,
+  usuarioId: string,
+  { status, motivo }: AlterarSituacaoVinculoInput,
+  autor: AutorDaAcao,
+): Promise<SituacaoVinculoBackoffice> {
+  const chave = { clinicaId_usuarioId: { clinicaId, usuarioId } };
+
+  return comTravaDaClinica(clinicaId, async (tx) => {
+    const atual = await tx.clinicaUsuario.findUnique({
+      where: chave,
+      select: {
+        id: true,
+        perfil: true,
+        status: true,
+        motivoInativacao: true,
+        inativadoEm: true,
+        clinica: { select: { tipo: true } },
+      },
+    });
+    // 404 sem distinguir "não existe" de "é de outra clínica".
+    if (!atual) throw new AppError("Usuário não encontrado", 404);
+    if (atual.status === status) {
+      throw new AppError(status === "ATIVO" ? "O usuário já está ativo na clínica" : "O usuário já está inativo na clínica", 409);
+    }
+
+    const inativar = status === "INATIVO";
+    if (inativar && atual.perfil === "PROPRIETARIO") {
+      throw new AppError("O proprietário não pode ser inativado: transfira a propriedade antes", 403);
+    }
+    if (!inativar) {
+      if (atual.clinica.tipo === "AUTONOMO") {
+        throw new AppError("Não é possível reativar usuários no modo Autônomo. Migre para o modo Clínica primeiro.", 400);
+      }
+      await assertQuota(tx, clinicaId, chaveCotaDoPerfil(atual.perfil));
+    }
+
+    // Motivo e data andam com o status: o banco recusa INATIVO sem eles e ATIVO com eles.
+    const motivoInativacao = inativar ? MotivoInativacao.MANUAL : null;
+    const inativadoEm = inativar ? new Date() : null;
+    await tx.clinicaUsuario.update({
+      where: chave,
+      data: { status, motivoInativacao, inativadoEm },
+      select: { id: true },
+    });
+
+    const depois = { status, motivoInativacao, inativadoEm: inativadoEm?.toISOString() ?? null };
+    await registrarAuditoria(tx, {
+      ...autor,
+      acao: inativar ? ACOES_BACKOFFICE.INATIVAR_VINCULO : ACOES_BACKOFFICE.REATIVAR_VINCULO,
+      alvoTipo: "ClinicaUsuario",
+      alvoId: atual.id,
+      detalhes: {
+        motivo,
+        clinicaId,
+        usuarioId,
+        perfil: atual.perfil,
+        antes: {
+          status: atual.status,
+          motivoInativacao: atual.motivoInativacao,
+          inativadoEm: atual.inativadoEm?.toISOString() ?? null,
+        },
+        depois,
+      },
+    });
+    return { usuarioId, perfil: atual.perfil, ...depois };
+  });
+}
+
+/** Transferência pelo operador: não depende de o dono ter acesso, nem de a clínica estar ativa. */
+export async function transferirPropriedade(
+  clinicaId: string,
+  { destinoUsuarioId, motivo }: TransferirPropriedadeBackofficeInput,
+  autor: AutorDaAcao,
+): Promise<TransferenciaPropriedadeBackoffice> {
+  return comTravaDaClinica(clinicaId, async (tx) => {
+    const { proprietarioAnteriorId, perfilAnteriorDoDestino } = await transferirPropriedadeNaTransacao(
+      tx,
+      clinicaId,
+      destinoUsuarioId,
+    );
+    await registrarAuditoria(tx, {
+      ...autor,
+      acao: ACOES_BACKOFFICE.TRANSFERIR_PROPRIEDADE,
+      alvoTipo: "Clinica",
+      alvoId: clinicaId,
+      detalhes: {
+        motivo,
+        antes: { proprietarioId: proprietarioAnteriorId, perfilDoDestino: perfilAnteriorDoDestino },
+        depois: { proprietarioId: destinoUsuarioId, perfilDoAntigoProprietario: "ADMIN" },
+      },
+    });
+    return { proprietarioId: destinoUsuarioId, proprietarioAnteriorId };
+  });
 }

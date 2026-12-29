@@ -13,3 +13,4 @@ export * from "./alimento.schema.js";
 export * from "./backoffice-assinatura.schema.js";
 export * from "./backoffice-clinicas.schema.js";
 export * from "./backoffice-metricas.schema.js";
+export * from "./backoffice-clinicas-acoes.schema.js";
