@@ -130,7 +130,7 @@ flowchart LR
 - Módulo em `apps/api/src/modules/assinaturas/` (o nome `modulos` já pertence às seções de questionários).
 - `featureGuard(chave)` em `apps/api/src/shared/middlewares/featureGuard.ts`: responde `402` com `codigo: 'FEATURE_LOCKED'`.
 - `assertQuota(tx, clinicaId, chave, incremento = 1)` dentro de `comTravaDaClinica` nos `*.service.ts` (a transação que já trava a linha da clínica; SAASN-219), conta o uso atual pelo contador único do módulo `assinaturas` e responde `402` com `codigo: 'QUOTA_EXCEEDED'` quando `uso + incremento > limite`.
-- **Cortesias** (`CortesiaClinica`): concedidas pelo Operador da Plataforma, **substituem** o valor do plano em cada chave (a mais recente vence; ex.: plano dá 2 templates e a cortesia dá 10 → 10). Os add-ons pagos somam por cima da cortesia: ela nunca tira o que a clínica paga (PR #48). Têm `validoAte` com data ou **nulo = indeterminada** (vale até o operador remover).
+- **Cortesias** (`CortesiaClinica`): concedidas pelo Operador da Plataforma, em cada chave vale o **maior** entre o plano e a cortesia mais recente (ex.: plano dá 2 templates e a cortesia dá 10 → 10; plano dá 5 e a cortesia dá 4 → 5; decisão de 2026-12-28, SAASN-248). Os add-ons pagos somam por cima da cortesia: ela nunca tira o que a clínica paga (PR #48). Têm `validoAte` com data ou **nulo = indeterminada** (vale até o operador remover).
 
 ### 3.2. Assinatura, Cobrança e Downgrade Suave
 
