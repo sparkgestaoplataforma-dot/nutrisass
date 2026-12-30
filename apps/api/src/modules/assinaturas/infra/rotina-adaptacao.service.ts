@@ -87,7 +87,10 @@ function ajustarPeriodo(clinicaId: string, agora: Date): Promise<Pendencias> {
   });
 }
 
-/** Envia e só então grava a coluna: o aviso que falhou é tentado de novo na próxima execução. */
+/**
+ * Envia e só então grava a coluna: o aviso que falhou é tentado de novo na próxima execução. Grava só
+ * no prazo que o e-mail anunciou: se ele recomeçou durante o envio, os avisos do novo ainda vão sair.
+ */
 async function avisar(clinicaId: string, pendente: AvisoPendente, agora: Date): Promise<void> {
   const { periodo, aviso, dias, clinicaNome, proprietario } = pendente;
   if (!proprietario) throw new FalhaDaRotina("sem proprietário ativo para avisar");
@@ -100,14 +103,15 @@ async function avisar(clinicaId: string, pendente: AvisoPendente, agora: Date): 
       fimEm: periodo.fimEm,
       dias,
       link: `${env.APP_WEB_URL}/configuracoes`,
-      // Com a data final: quando o prazo recomeça, o provedor recusaria a chave antiga com outro texto.
-      chaveIdempotencia: `adaptacao:${periodo.id}:${aviso}:${periodo.fimEm.toISOString().slice(0, 10)}`,
+      // Com o instante do fim: o prazo pode recomeçar no mesmo dia, e o provedor recusaria a chave
+      // repetida com outro texto.
+      chaveIdempotencia: `adaptacao:${periodo.id}:${aviso}:${periodo.fimEm.toISOString()}`,
     }),
     TipoEmail.PERIODO_ADAPTACAO,
   );
   if (!enviado) throw new FalhaDaRotina(`aviso ${aviso} não enviado`);
   await prisma.periodoAdaptacaoClinica.updateMany({
-    where: { id: periodo.id, clinicaId },
+    where: { id: periodo.id, clinicaId, fimEm: periodo.fimEm, encerradoEm: null },
     data: { [COLUNA_DO_AVISO[aviso]]: agora },
   });
 }

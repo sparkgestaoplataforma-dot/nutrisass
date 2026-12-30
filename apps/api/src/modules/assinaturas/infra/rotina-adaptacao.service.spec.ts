@@ -97,7 +97,7 @@ describe("executarRotinaDeAdaptacao", () => {
     expect(await executarRotinaDeAdaptacao(HOJE)).toEqual({ clinicas: 1, falhas: 0 });
 
     expect(enviarEmail).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ para: "dona@clinica.test", chaveIdempotencia: "adaptacao:p1:INICIO:2027-02-27" }),
+      expect.objectContaining({ para: "dona@clinica.test", chaveIdempotencia: "adaptacao:p1:INICIO:2027-02-27T09:00:00.000Z" }),
       TipoEmail.PERIODO_ADAPTACAO,
     );
     expect(prismaMock.clinicaUsuario.findFirst.mock.calls[0]![0]!.where).toEqual({
@@ -106,7 +106,8 @@ describe("executarRotinaDeAdaptacao", () => {
       status: "ATIVO",
     });
     expect(prismaMock.periodoAdaptacaoClinica.updateMany).toHaveBeenCalledExactlyOnceWith({
-      where: { id: "p1", clinicaId: "c1" },
+      // Só no prazo que o e-mail anunciou: ele pode ter recomeçado durante o envio.
+      where: { id: "p1", clinicaId: "c1", fimEm: daqui(60), encerradoEm: null },
       data: { avisoInicioEm: HOJE },
     });
   });
@@ -183,7 +184,7 @@ describe("executarRotinaDeAdaptacao", () => {
     expect(aplicarDowngradeSuave).not.toHaveBeenCalled();
     expect(recomecarPrazo).toHaveBeenCalledWith(prismaMock, "c1", HOJE);
     expect(vi.mocked(enviarEmail).mock.calls[0]![0]).toMatchObject({
-      chaveIdempotencia: "adaptacao:p1:INICIO:2027-02-27",
+      chaveIdempotencia: "adaptacao:p1:INICIO:2027-02-27T09:00:00.000Z",
       texto: expect.stringContaining("27/02/2027"),
     });
     expect(logs()).toContain("c1");
@@ -200,7 +201,7 @@ describe("executarRotinaDeAdaptacao", () => {
     expect(recomecarPrazo).not.toHaveBeenCalled();
     expect(aplicarDowngradeSuave).not.toHaveBeenCalled();
     expect(vi.mocked(enviarEmail).mock.calls[0]![0]).toMatchObject({
-      chaveIdempotencia: "adaptacao:p1:DIAS_7:2027-01-05",
+      chaveIdempotencia: "adaptacao:p1:DIAS_7:2027-01-05T09:00:00.000Z",
       texto: expect.stringContaining("05/01/2027"),
     });
     expect(logs()).toContain("c1");
