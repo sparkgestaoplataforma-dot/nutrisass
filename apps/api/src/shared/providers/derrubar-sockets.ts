@@ -1,3 +1,4 @@
+import { redisAssinar, redisPublicar } from "@/shared/providers/redis";
 import { getIO } from "@/shared/providers/socket";
 
 /**
@@ -10,4 +11,20 @@ export function derrubarSockets(sala: string): void {
   } catch (erro) {
     console.error(`[Socket] Falha ao derrubar os sockets de ${sala}:`, erro);
   }
+}
+
+/** Canal do Redis com a sala a derrubar. */
+const CANAL_DERRUBAR = "sockets:derrubar";
+
+/**
+ * Para quem roda fora da API, como o job diário (SAASN-256): os sockets são do processo da API, e
+ * este pedido chega a ela pelo Redis. Mesma regra: só depois do commit.
+ */
+export async function pedirDerrubadaDeSockets(sala: string): Promise<void> {
+  await redisPublicar(CANAL_DERRUBAR, sala);
+}
+
+/** Na API, depois do `initSocket`: atende os pedidos dos outros processos. */
+export function ouvirPedidosDeDerrubada(): void {
+  redisAssinar(CANAL_DERRUBAR, derrubarSockets);
 }

@@ -1,7 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { COTAS_GRATUITAS, type EditarAdicionalInput, type EditarPlanoInput } from "@nutricao/shared";
 import { prismaMock } from "@/shared/providers/__mocks__/prisma";
-import { invalidarEntitlementsDeVarias } from "@/modules/assinaturas/infra/entitlements.service";
+import { ajustarAoAumentoDeLimite } from "@/modules/assinaturas/infra/adaptacao.service";
+import {
+  invalidarEntitlementsDeVarias,
+  lerEntitlementsNaTransacao,
+} from "@/modules/assinaturas/infra/entitlements.service";
 import {
   criarAdicional,
   criarPlano,
@@ -11,7 +15,11 @@ import {
 } from "./catalogo-backoffice.service";
 
 /** Catálogo editado pelo operador (SAASN-246, F3.4a). */
-vi.mock("@/modules/assinaturas/infra/entitlements.service", () => ({ invalidarEntitlementsDeVarias: vi.fn() }));
+vi.mock("@/modules/assinaturas/infra/entitlements.service", () => ({
+  invalidarEntitlementsDeVarias: vi.fn(),
+  lerEntitlementsNaTransacao: vi.fn(),
+}));
+vi.mock("@/modules/assinaturas/infra/adaptacao.service", () => ({ ajustarAoAumentoDeLimite: vi.fn() }));
 
 const ID = "11111111-1111-4111-8111-111111111111";
 const AUTOR = { operadorId: "op-1", ip: "10.0.0.1" };
@@ -69,9 +77,12 @@ const edicaoAdicional: EditarAdicionalInput = {
 
 beforeEach(() => {
   vi.mocked(invalidarEntitlementsDeVarias).mockReset().mockResolvedValue(undefined);
+  vi.mocked(ajustarAoAumentoDeLimite).mockReset().mockResolvedValue([]);
+  vi.mocked(lerEntitlementsNaTransacao).mockReset().mockResolvedValue({ cotas: COTAS_GRATUITAS } as never);
   prismaMock.$transaction.mockImplementation((async (fn: (tx: typeof prismaMock) => unknown) => fn(prismaMock)) as never);
   prismaMock.plano.findUnique.mockResolvedValue(planoNoBanco as never);
-  prismaMock.plano.update.mockResolvedValue({ ...planoNoBanco, atualizadoEm: GRAVADO_EM } as never);
+  prismaMock.plano.update.mockImplementation((({ data }: any) =>
+    Promise.resolve({ ...planoNoBanco, ...data, atualizadoEm: GRAVADO_EM })) as never);
   prismaMock.adicional.findUnique.mockResolvedValue(adicionalNoBanco as never);
   prismaMock.adicional.update.mockResolvedValue({ ...adicionalNoBanco, atualizadoEm: GRAVADO_EM } as never);
   prismaMock.clinica.findMany.mockResolvedValue([{ id: "c1" }, { id: "c2" }] as never);
@@ -235,7 +246,8 @@ describe("editarPlano", () => {
     prismaMock.clinica.findMany.mockRejectedValue(new Error("banco fora"));
 
     await expect(editarPlano(ID, edicaoPlano, AUTOR)).resolves.toMatchObject({ atualizadoEm: GRAVADO_EM.toISOString() });
-    expect(erros).toHaveBeenCalledOnce();
+    // Uma vez pelo cache, outra pela reativação: cada etapa falha sozinha.
+    expect(erros).toHaveBeenCalledTimes(2);
     erros.mockRestore();
   });
 
@@ -244,6 +256,59 @@ describe("editarPlano", () => {
 
     await expect(editarPlano(ID, edicaoPlano, AUTOR)).rejects.toThrow("auditoria fora");
     expect(invalidarEntitlementsDeVarias).not.toHaveBeenCalled();
+  });
+});
+
+describe("editarPlano: aumento do limite de assentos (SAASN-256)", () => {
+  const COM_ALGUEM_A_AJUSTAR = {
+    OR: [
+      { vinculosUsuarios: { some: { status: "INATIVO", motivoInativacao: "DOWNGRADE_PLANO" } } },
+      { periodosAdaptacao: { some: { encerradoEm: null } } },
+    ],
+  };
+  const ajustadas = () => vi.mocked(ajustarAoAumentoDeLimite).mock.calls.map(([, clinicaId]) => clinicaId);
+  const reativacoes = () =>
+    prismaMock.backofficeAuditLog.create.mock.calls.map(([a]) => a.data).filter((d) => d.acao === "REATIVAR_EQUIPE_POR_PLANO");
+
+  it("deve ajustar só as clínicas do plano com alguém a voltar, comparando com o plano anterior, e auditar os ids", async () => {
+    vi.mocked(ajustarAoAumentoDeLimite).mockResolvedValueOnce([{ id: "v1", usuarioId: "u1" }]).mockResolvedValueOnce([]);
+
+    await editarPlano(ID, edicaoPlano, AUTOR);
+
+    expect(prismaMock.clinica.findMany).toHaveBeenLastCalledWith({
+      where: { assinatura: { planoId: ID }, ...COM_ALGUEM_A_AJUSTAR },
+      select: { id: true },
+    });
+    expect(lerEntitlementsNaTransacao).toHaveBeenCalledWith(prismaMock, "c1", planoNoBanco);
+    expect(ajustadas()).toEqual(["c1", "c2"]);
+    expect(reativacoes()).toEqual([
+      {
+        ...AUTOR,
+        acao: "REATIVAR_EQUIPE_POR_PLANO",
+        alvoTipo: "Clinica",
+        alvoId: "c1",
+        detalhesJson: { planoId: ID, codigo: "PLUS", vinculosReativados: ["v1"] },
+      },
+    ]);
+  });
+
+  it("não deve procurar clínicas quando nenhum limite de assento muda", async () => {
+    await editarPlano(ID, { ...edicaoPlano, cotas: { ...COTAS_GRATUITAS, max_questionarios: 99 } }, AUTOR);
+
+    expect(prismaMock.clinica.findMany).toHaveBeenCalledOnce();
+    expect(ajustarAoAumentoDeLimite).not.toHaveBeenCalled();
+  });
+
+  it("deve seguir para as outras clínicas e responder com o plano quando uma falha, logando o id dela", async () => {
+    const erros = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    vi.mocked(ajustarAoAumentoDeLimite).mockRejectedValueOnce(new Error("trava expirou")).mockResolvedValueOnce([]);
+
+    await expect(editarPlano(ID, edicaoPlano, AUTOR)).resolves.toMatchObject({ codigo: "PLUS" });
+
+    expect(ajustadas()).toEqual(["c1", "c2"]);
+    expect(erros).toHaveBeenCalledOnce();
+    expect(String(erros.mock.calls[0]![0])).toContain("c1");
+    erros.mockRestore();
   });
 });
 

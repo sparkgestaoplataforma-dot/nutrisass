@@ -454,7 +454,11 @@ describe("trocarAssinatura — downgrade suave e adaptação (SAASN-254)", () =>
     await trocar({ diaVencimento: 10, motivo: "PEDIDO_DA_CLINICA" });
 
     expect(aplicarDowngradeSuave).not.toHaveBeenCalled();
-    expect(reativarVinculosDeDowngrade).toHaveBeenCalledWith(prismaMock, CLINICA);
+    expect(reativarVinculosDeDowngrade).toHaveBeenCalledWith(
+      prismaMock,
+      CLINICA,
+      expect.objectContaining({ max_profissionais_clinicos: 1 }),
+    );
     expect(vi.mocked(reativarVinculosDeDowngrade).mock.invocationCallOrder[0]!).toBeLessThan(
       vi.mocked(avaliarAdaptacao).mock.invocationCallOrder[0]!,
     );

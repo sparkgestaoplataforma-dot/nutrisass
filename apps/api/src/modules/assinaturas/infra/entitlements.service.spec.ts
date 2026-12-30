@@ -337,6 +337,32 @@ describe("entitlements.service (SAASN-207)", () => {
     });
   });
 
+  describe("lerEntitlementsNaTransacao: plano anterior a uma edição do catálogo (SAASN-256)", () => {
+    const comCota = (codigo: string, max_secretarias: number) => ({
+      codigo,
+      cotasJson: { ...COTAS_PLUS, max_secretarias },
+      recursosJson: {},
+    });
+    const secretarias = async (assinatura: Record<string, unknown> | null, anterior: ReturnType<typeof comCota>) => {
+      const tx = mockDeep<PrismaClient>();
+      tx.assinaturaClinica.findUnique.mockResolvedValue(assinatura as never);
+      tx.assinaturaAdicional.findMany.mockResolvedValue([] as never);
+      tx.plano.findUnique.mockResolvedValue(comCota("GRATUITO", 2) as never);
+      tx.cortesiaClinica.findMany.mockResolvedValue([] as never);
+      return (await lerEntitlementsNaTransacao(comoTransacaoTravada(tx, CLINICA), CLINICA, anterior)).cotas.max_secretarias;
+    };
+    const noPlus = () => assinaturaDb({ status: "ATIVA", plano: comCota("PLUS", 7) });
+
+    it("deve calcular com o plano anterior no lugar do gravado, também quando é o Gratuito", async () => {
+      expect(await secretarias(noPlus(), comCota("PLUS", 3))).toBe(3);
+      expect(await secretarias(null, comCota("GRATUITO", 1))).toBe(1);
+    });
+
+    it("deve ignorar o plano anterior se a clínica já está em outro plano", async () => {
+      expect(await secretarias(noPlus(), comCota("PRO", 3))).toBe(7);
+    });
+  });
+
   describe("lerEntitlementsNaTransacao: clínica da trava (SAASN-225)", () => {
     it("deve recusar ler os limites de outra clínica num tx que travou outra, sem consultar o banco", async () => {
       const tx = mockDeep<PrismaClient>();

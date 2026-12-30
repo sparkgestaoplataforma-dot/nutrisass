@@ -109,7 +109,8 @@ describe("adaptação e downgrade suave no banco", () => {
     await c.trocar({ ...PEDIDO, adicionais: [{ codigo: catalogo.codigo, quantidade: 1, precoUnitarioContratadoCentavos: 990 }] });
 
     expect(await c.ativos()).toHaveLength(4);
-    expect(await c.periodos()).toEqual(abertos);
+    expect(abertos).toMatchObject([{ limiteProfissionais: 1 }]);
+    expect(await c.periodos()).toEqual([{ ...abertos[0], limiteProfissionais: 2 }]);
   });
 
   it("deve manter o prazo quando a clínica só pede para mudar o vencimento", async () => {

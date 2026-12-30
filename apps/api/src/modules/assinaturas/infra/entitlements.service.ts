@@ -112,7 +112,13 @@ const selectPlano = { codigo: true, cotasJson: true, recursosJson: true } as con
 /** `PrismaClient` ou o `tx` de uma transação: o cálculo é o mesmo nos dois caminhos. */
 type ClienteBanco = Prisma.TransactionClient;
 
-async function calcularDoBanco(db: ClienteBanco, clinicaId: string, agora: Date) {
+/** Plano como está no banco: código e os dois JSONs ainda não validados. */
+type PlanoDoBanco = Parameters<typeof paraPlano>[0];
+
+async function calcularDoBanco(db: ClienteBanco, clinicaId: string, agora: Date, planoAnterior?: PlanoDoBanco) {
+  const planoValido = (plano: PlanoDoBanco) =>
+    paraPlano(plano.codigo === planoAnterior?.codigo ? planoAnterior : plano, clinicaId);
+
   // Uma query por vez: dentro da trava da clínica `db` é o `tx`, uma única conexão, e o pg
   // recusa query concorrente no mesmo client a partir da 9.0 (SAASN-231). Nada de Promise.all
   // e nada de duas relações no mesmo nível de um select: sem o preview `relationJoins`, o
@@ -154,8 +160,8 @@ async function calcularDoBanco(db: ClienteBanco, clinicaId: string, agora: Date)
   }));
 
   const limites = calcularEntitlements({
-    plano: assinatura ? paraPlano(assinatura.plano, clinicaId) : null,
-    planoGratuito: planoGratuito ? paraPlano(planoGratuito, clinicaId) : null,
+    plano: assinatura ? planoValido(assinatura.plano) : null,
+    planoGratuito: planoGratuito ? planoValido(planoGratuito) : null,
     status: assinatura?.status ?? "GRATUITO",
     toleranciaAte: assinatura?.toleranciaAte ?? null,
     adicionais: adicionais.map((a) => ({
@@ -200,10 +206,17 @@ export async function obterEntitlements(clinicaId: string): Promise<LimitesClini
  * trava de cota (`assertQuota`), que chama depois de `comTravaDaClinica`: o valor reflete o
  * banco no momento da trava, nunca um cálculo antigo guardado no Redis. Recusa a leitura de
  * outra clínica que não a travada pelo `tx` (SAASN-225).
+ *
+ * Com `planoAnterior`, calcula como se o plano de mesmo código ainda fosse aquele: é o limite de
+ * antes de uma edição do catálogo já gravada (SAASN-256).
  */
-export async function lerEntitlementsNaTransacao(tx: TransacaoTravada, clinicaId: string): Promise<LimitesClinica> {
+export async function lerEntitlementsNaTransacao(
+  tx: TransacaoTravada,
+  clinicaId: string,
+  planoAnterior?: PlanoDoBanco,
+): Promise<LimitesClinica> {
   garantirClinicaTravada(tx, clinicaId);
-  const { limites } = await calcularDoBanco(tx, clinicaId, new Date());
+  const { limites } = await calcularDoBanco(tx, clinicaId, new Date(), planoAnterior);
   return limites;
 }
 

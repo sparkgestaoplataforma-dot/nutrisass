@@ -7,6 +7,7 @@ export const TipoEmail = {
   REDEFINICAO_SENHA: "REDEFINICAO_SENHA",
   CONSENTIMENTO: "CONSENTIMENTO",
   REVOGACAO_CONSENTIMENTO: "REVOGACAO_CONSENTIMENTO",
+  PERIODO_ADAPTACAO: "PERIODO_ADAPTACAO",
 } as const;
 
 export type TipoEmail = (typeof TipoEmail)[keyof typeof TipoEmail];

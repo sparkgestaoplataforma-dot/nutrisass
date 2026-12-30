@@ -1,10 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { prismaMock } from "@/shared/providers/__mocks__/prisma";
-import { invalidarEntitlements } from "@/modules/assinaturas/infra/entitlements.service";
+import { ajustarAoAumentoDeLimite } from "@/modules/assinaturas/infra/adaptacao.service";
+import { invalidarEntitlements, lerEntitlementsNaTransacao } from "@/modules/assinaturas/infra/entitlements.service";
 import { alterarCortesia, concederCortesia, encerrarCortesia, listarCortesias } from "./cortesias-backoffice.service";
 
 /** Cortesias dadas pelo operador (SAASN-248, F3.4c). */
-vi.mock("@/modules/assinaturas/infra/entitlements.service", () => ({ invalidarEntitlements: vi.fn() }));
+vi.mock("@/modules/assinaturas/infra/entitlements.service", () => ({
+  invalidarEntitlements: vi.fn(),
+  lerEntitlementsNaTransacao: vi.fn(),
+}));
+vi.mock("@/modules/assinaturas/infra/adaptacao.service", () => ({ ajustarAoAumentoDeLimite: vi.fn() }));
 
 const CLINICA = "11111111-1111-4111-8111-111111111111";
 const CORTESIA = "22222222-2222-4222-8222-222222222222";
@@ -12,6 +17,7 @@ const AUTOR = { operadorId: "op-1", ip: "10.0.0.1" };
 const AGORA = new Date("2026-12-28T15:00:00.000Z");
 const AMANHA = new Date("2026-12-30T02:59:59.000Z");
 const motivo = "Parceria de lançamento";
+const COTAS_ANTES = { max_secretarias: 1 };
 
 const lida = {
   id: CORTESIA,
@@ -26,6 +32,8 @@ const lida = {
 beforeEach(() => {
   vi.useFakeTimers({ now: AGORA, toFake: ["Date"] });
   vi.mocked(invalidarEntitlements).mockReset().mockResolvedValue(undefined);
+  vi.mocked(ajustarAoAumentoDeLimite).mockReset().mockResolvedValue([]);
+  vi.mocked(lerEntitlementsNaTransacao).mockReset().mockResolvedValue({ cotas: COTAS_ANTES } as never);
   prismaMock.$transaction.mockImplementation((async (fn: (tx: typeof prismaMock) => unknown) => fn(prismaMock)) as never);
   prismaMock.$queryRaw.mockResolvedValue([{ id: CLINICA }] as never);
   prismaMock.cortesiaClinica.create.mockImplementation((({ data }: any) => Promise.resolve({ ...lida, ...data })) as never);
@@ -89,6 +97,7 @@ describe("concederCortesia", () => {
         motivo,
         antes: null,
         depois: { cotas: { max_secretarias: 4 }, recursos: null, validoAte: gravado?.toISOString() ?? null },
+        vinculosReativados: [],
       },
     });
     expect(invalidarEntitlements).toHaveBeenCalledWith(CLINICA);
@@ -141,6 +150,24 @@ describe("encerrarCortesia", () => {
       detalhesJson: { motivo: "Fim da parceria", antes: { validoAte: null }, depois: { validoAte: AGORA.toISOString() } },
     });
     expect(invalidarEntitlements).toHaveBeenCalledWith(CLINICA);
+  });
+});
+
+describe("aumento de limite de assentos (SAASN-256)", () => {
+  // Encerrar também aumenta: a cortesia anterior, se for maior e estiver vigente, volta a valer.
+  it.each([
+    ["conceder", "create", () => concederCortesia(CLINICA, { cotas: { max_secretarias: 4 }, motivo }, AUTOR)],
+    ["encerrar", "update", () => encerrarCortesia(CLINICA, CORTESIA, { motivo }, AUTOR)],
+  ] as const)("%s deve comparar com o limite de antes da escrita e auditar os ids de quem voltou", async (_nome, escrita, acao) => {
+    vi.mocked(ajustarAoAumentoDeLimite).mockResolvedValue([{ id: "v1", usuarioId: "u1" }]);
+
+    await acao();
+
+    expect(ajustarAoAumentoDeLimite).toHaveBeenCalledExactlyOnceWith(prismaMock, CLINICA, COTAS_ANTES, AGORA);
+    const ordem = (mock: { mock: { invocationCallOrder: number[] } }) => mock.mock.invocationCallOrder[0]!;
+    expect(ordem(vi.mocked(lerEntitlementsNaTransacao))).toBeLessThan(ordem(prismaMock.cortesiaClinica[escrita]));
+    expect(ordem(prismaMock.cortesiaClinica[escrita])).toBeLessThan(ordem(vi.mocked(ajustarAoAumentoDeLimite)));
+    expect(auditoria()).toMatchObject({ detalhesJson: { vinculosReativados: ["v1"] } });
   });
 });
 
