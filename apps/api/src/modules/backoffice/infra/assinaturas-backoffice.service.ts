@@ -1,9 +1,11 @@
 import {
   CHAVES_COTA,
+  MotivoTrocaAssinatura,
   StatusAssinatura,
   efeitoAdicionalSchema,
   type AssentosExcedentes,
   type AssinaturaBackoffice,
+  type CotasClinica,
   type EfeitoAdicional,
   type TrocaDeAssinatura,
   type TrocarAssinaturaInput,
@@ -12,6 +14,14 @@ import { prisma, type Prisma } from "@/shared/providers/prisma";
 import { AppError } from "@/shared/middlewares/errorHandler";
 import { CODIGO_PLANO_GRATUITO } from "@/modules/assinaturas/domain/calcular-entitlements";
 import { adicionaisRedundantes, calcularCiclo, derivarStatus } from "@/modules/assinaturas/domain/compor-assinatura";
+import { mudancaDeAssentos } from "@/modules/assinaturas/domain/excedente-assentos";
+import {
+  aplicarDowngradeSuave,
+  avaliarAdaptacao,
+  encerrarAdaptacao,
+  reativarVinculosDeDowngrade,
+  type VinculoAlterado,
+} from "@/modules/assinaturas/infra/adaptacao.service";
 import { obterMinhaAssinatura } from "@/modules/assinaturas/infra/catalogo.service";
 import { contarUso } from "@/modules/assinaturas/infra/contadores-uso";
 import {
@@ -20,6 +30,8 @@ import {
   paraPlano,
 } from "@/modules/assinaturas/infra/entitlements.service";
 import { comTravaDaClinica, type TransacaoTravada } from "@/modules/vinculos/infra/vinculos.service";
+import { caixaNotificacoes } from "@/modules/notificacoes/infra/notificacoes.service";
+import { derrubarSockets } from "@/shared/providers/derrubar-sockets";
 import { ACOES_BACKOFFICE } from "@/modules/backoffice/domain/acoes";
 import { registrarAuditoria } from "@/modules/backoffice/infra/auditoria";
 
@@ -61,7 +73,7 @@ async function lerAssinaturaAtual(tx: TransacaoTravada, clinicaId: string) {
       fimCicloAtual: true,
       toleranciaAte: true,
       atualizadoEm: true,
-      plano: { select: { codigo: true } },
+      plano: { select: { codigo: true, precoCentavos: true } },
     },
   });
   if (!assinatura) return null;
@@ -87,9 +99,15 @@ type AssinaturaAtual = Awaited<ReturnType<typeof lerAssinaturaAtual>>;
  * Plano que vale hoje e o preço dele. O status manda, como no motor de limites: `GRATUITO` (ou
  * sem assinatura) é o Gratuito a R$ 0, mesmo que o `planoId` gravado aponte para um plano pago.
  */
-function planoVigente(atual: AssinaturaAtual): { codigo: string; precoCentavos: number } {
-  if (!atual || atual.status === StatusAssinatura.GRATUITO) return { codigo: CODIGO_PLANO_GRATUITO, precoCentavos: 0 };
-  return { codigo: atual.plano.codigo, precoCentavos: atual.precoContratadoCentavos };
+function planoVigente(atual: AssinaturaAtual): { codigo: string; precoCentavos: number; precoCatalogoCentavos: number } {
+  if (!atual || atual.status === StatusAssinatura.GRATUITO) {
+    return { codigo: CODIGO_PLANO_GRATUITO, precoCentavos: 0, precoCatalogoCentavos: 0 };
+  }
+  return {
+    codigo: atual.plano.codigo,
+    precoCentavos: atual.precoContratadoCentavos,
+    precoCatalogoCentavos: atual.plano.precoCentavos,
+  };
 }
 
 /** Plano pedido e o preço a gravar: o enviado, o já contratado ou o do catálogo, nesta ordem. */
@@ -115,6 +133,7 @@ async function resolverPlano(tx: TransacaoTravada, clinicaId: string, pedido: Tr
   return {
     id: plano.id,
     precoCentavos,
+    precoCatalogoCentavos: plano.precoCentavos,
     ...paraPlano(plano, clinicaId),
   };
 }
@@ -197,7 +216,59 @@ async function gravarAdicionais(tx: TransacaoTravada, assinaturaId: string, adic
   }
 }
 
-/** Assentos acima do limite novo, cortesias incluídas. Só informa: ninguém é inativado aqui (F3.8a). */
+type ItemContratado = { codigo: string; quantidade: number };
+
+/**
+ * Se a clínica passa a contratar menos: plano que não é mais caro no catálogo, ou adicional
+ * retirado ou em menor quantidade. O preço contratado e o vencimento não contam, nem a saída do
+ * adicional redundante: quem o retira é o sistema, não a clínica.
+ */
+function reduziuContratacao(
+  atual: AssinaturaAtual,
+  plano: { codigo: string; precoCatalogoCentavos: number },
+  adicionais: readonly ItemContratado[],
+  redundantes: readonly ItemContratado[],
+): boolean {
+  const vigente = planoVigente(atual);
+  if (plano.codigo !== vigente.codigo && plano.precoCatalogoCentavos <= vigente.precoCatalogoCentavos) return true;
+  return (atual?.adicionais ?? []).some((antes) => {
+    if (redundantes.some((r) => r.codigo === antes.codigo)) return false;
+    return (adicionais.find((a) => a.codigo === antes.codigo)?.quantidade ?? 0) < antes.quantidade;
+  });
+}
+
+/**
+ * Ajusta a equipe ao limite recém-gravado (SAASN-254, regra 05 §4). Compara os limites efetivos,
+ * com cortesias e adicionais. O excedente sai na hora por falta de pagamento ou quando a clínica
+ * pede para reduzir, mesmo que o limite não mude: PLUS e Gratuito têm o mesmo, e quem deixa de
+ * pagar não herda os 60 dias de uma redução anterior da plataforma. O pedido que só contrata mais
+ * mantém o prazo, e a troca que só aumenta o limite nunca tira ninguém.
+ */
+async function ajustarAssentos(
+  tx: TransacaoTravada,
+  clinicaId: string,
+  motivo: MotivoTrocaAssinatura,
+  reduziuContrato: boolean,
+  cotasAntes: CotasClinica,
+): Promise<{ inativados: VinculoAlterado[]; reativados: VinculoAlterado[] }> {
+  const agora = new Date();
+  const { cotas } = await lerEntitlementsNaTransacao(tx, clinicaId);
+  const { aumentou, reduziu } = mudancaDeAssentos(cotasAntes, cotas);
+
+  const soAumentou = aumentou && !reduziu;
+  const pediuReducao = motivo === MotivoTrocaAssinatura.PEDIDO_DA_CLINICA && (reduziuContrato || reduziu);
+  const semPrazo = !soAumentou && (motivo === MotivoTrocaAssinatura.FALTA_DE_PAGAMENTO || pediuReducao);
+  const inativados = semPrazo ? await aplicarDowngradeSuave(tx, clinicaId, agora) : [];
+  const reativados = aumentou ? await reativarVinculosDeDowngrade(tx, clinicaId) : [];
+  if (semPrazo) {
+    await encerrarAdaptacao(tx, clinicaId, inativados.length > 0 ? "DOWNGRADE_APLICADO" : "REGULARIZADO", agora);
+  } else {
+    await avaliarAdaptacao(tx, clinicaId, agora);
+  }
+  return { inativados, reativados };
+}
+
+/** Assentos que continuam acima do limite, cortesias incluídas: os que têm prazo para sair. */
 async function contarAssentosExcedentes(tx: TransacaoTravada, clinicaId: string): Promise<AssentosExcedentes> {
   const { cotas } = await lerEntitlementsNaTransacao(tx, clinicaId);
   const excedente = async (chave: keyof AssentosExcedentes) => {
@@ -246,20 +317,22 @@ function paraAuditoria(assinatura: {
 /**
  * Leva a assinatura da clínica ao estado pedido, criando-a se não existir. Assinatura, adicionais
  * e auditoria são gravados juntos, com a clínica travada: a troca entra na fila das criações que
- * contam cota (`assertQuota`). O cache dos limites é descartado depois do commit.
+ * contam cota (`assertQuota`). A equipe é ajustada ao novo limite na mesma transação. O cache dos
+ * limites é descartado, e os sockets de quem saiu, derrubados, depois do commit.
  */
 export async function trocarAssinatura(
   clinicaId: string,
   pedido: TrocarAssinaturaInput,
   autor: { operadorId: string; ip?: string },
 ): Promise<TrocaDeAssinatura> {
-  const resultado = await comTravaDaClinica(clinicaId, async (tx) => {
+  const { inativados, ...resultado } = await comTravaDaClinica(clinicaId, async (tx) => {
     const atual = await lerAssinaturaAtual(tx, clinicaId);
     const versaoPedida = pedido.atualizadoEm === null ? null : new Date(pedido.atualizadoEm).getTime();
     if ((atual?.atualizadoEm.getTime() ?? null) !== versaoPedida) {
       throw new AppError("A assinatura mudou desde que foi aberta. Recarregue e tente de novo.", 409);
     }
 
+    const { cotas: cotasAntes } = await lerEntitlementsNaTransacao(tx, clinicaId);
     const plano = await resolverPlano(tx, clinicaId, pedido, atual);
     const pedidos = await resolverAdicionais(tx, pedido, atual);
     const redundantes = adicionaisRedundantes(plano, pedidos);
@@ -286,6 +359,8 @@ export async function trocarAssinatura(
       select: { id: true },
     });
     await gravarAdicionais(tx, assinaturaId, adicionais);
+    const reduziuContrato = reduziuContratacao(atual, plano, adicionais, redundantes);
+    const { inativados, reativados } = await ajustarAssentos(tx, clinicaId, pedido.motivo, reduziuContrato, cotasAntes);
 
     await registrarAuditoria(tx, {
       operadorId: autor.operadorId,
@@ -308,15 +383,19 @@ export async function trocarAssinatura(
           })),
         }),
         adicionaisRemovidos: redundantes.map((a) => a.codigo),
+        vinculosInativados: inativados.map((v) => v.id),
+        vinculosReativados: reativados.map((v) => v.id),
       },
     });
 
     return {
+      inativados,
       adicionaisRemovidos: redundantes.map(({ codigo, nome }) => ({ codigo, nome })),
       assentosExcedentes: await contarAssentosExcedentes(tx, clinicaId),
     };
   });
 
   await invalidarEntitlements(clinicaId);
+  for (const { usuarioId } of inativados) derrubarSockets(caixaNotificacoes(usuarioId, clinicaId));
   return { assinatura: await obterAssinatura(clinicaId), ...resultado };
 }

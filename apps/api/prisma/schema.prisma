@@ -73,6 +73,13 @@ enum MotivoInativacao {
   DOWNGRADE_PLANO
 }
 
+/// Como terminou um `PeriodoAdaptacaoClinica`. REGULARIZADO: a clínica voltou a caber no
+/// limite; DOWNGRADE_APLICADO: o sistema inativou os assentos excedentes.
+enum DesfechoAdaptacao {
+  REGULARIZADO
+  DOWNGRADE_APLICADO
+}
+
 /// Situação de uma `Fatura` da assinatura.
 enum StatusFatura {
   ABERTA
@@ -136,6 +143,7 @@ model Clinica {
   assinatura            AssinaturaClinica?
   cortesias             CortesiaClinica[]
   faturas               Fatura[]
+  periodosAdaptacao     PeriodoAdaptacaoClinica[]
 
   @@map("clinicas")
 }
@@ -909,6 +917,28 @@ model CortesiaClinica {
   @@index([clinicaId])
   @@index([criadoPorOperadorId])
   @@map("cortesias_clinicas")
+}
+
+/// Prazo de 60 dias para a clínica se ajustar a uma redução de assentos que ela não causou
+/// (SAASN-254, regra 05 §4). Aberto = `encerradoEm` nulo; `encerradoEm` e `desfecho` andam
+/// juntos (CHECK `periodos_adaptacao_clinicas_encerramento_chk`). Só existe um aberto por
+/// clínica (índice único parcial `periodos_adaptacao_clinicas_aberto_key`). Cada `aviso*Em`
+/// é preenchido quando o e-mail correspondente ao proprietário sai (SAASN-256).
+model PeriodoAdaptacaoClinica {
+  id            String             @id @default(uuid())
+  clinicaId     String             @map("clinica_id")
+  clinica       Clinica            @relation(fields: [clinicaId], references: [id], onDelete: Restrict)
+  inicioEm      DateTime           @map("inicio_em")
+  fimEm         DateTime           @map("fim_em")
+  encerradoEm   DateTime?          @map("encerrado_em")
+  desfecho      DesfechoAdaptacao?
+  avisoInicioEm DateTime?          @map("aviso_inicio_em")
+  aviso30Em     DateTime?          @map("aviso_30_em")
+  aviso7Em      DateTime?          @map("aviso_7_em")
+  aviso1Em      DateTime?          @map("aviso_1_em")
+
+  @@index([clinicaId])
+  @@map("periodos_adaptacao_clinicas")
 }
 
 /// Fatura de uma competência (`AAAA-MM`) da assinatura. Os itens detalham plano,

@@ -77,7 +77,7 @@ export interface AssinaturaBackoffice extends MinhaAssinatura {
   atualizadoEm: string | null;
 }
 
-/** Assentos ocupados acima do novo limite, por categoria; 0 = dentro do limite. */
+/** Assentos que continuam acima do limite depois da troca, por categoria; 0 = dentro do limite. */
 export type AssentosExcedentes = Record<
   typeof CHAVES_COTA.MAX_PROFISSIONAIS_CLINICOS | typeof CHAVES_COTA.MAX_SECRETARIAS,
   number

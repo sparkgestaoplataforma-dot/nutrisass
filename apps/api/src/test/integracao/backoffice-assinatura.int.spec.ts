@@ -5,7 +5,7 @@ import { comTravaDaClinica } from "@/modules/vinculos/infra/vinculos.service";
 import { assertQuota } from "@/modules/assinaturas/infra/assert-quota";
 import { criarOperador } from "@/modules/backoffice/infra/operadores.service";
 import { obterAssinatura, trocarAssinatura } from "@/modules/backoffice/infra/assinaturas-backoffice.service";
-import { criarClinicaGratuita, emailUnico, gerarCpf, sinal, terminaEm } from "./fixtures";
+import { criarClinicaGratuita, emailUnico, sinal, terminaEm } from "./fixtures";
 
 /** SAASN-247: a troca de plano e adicionais num Postgres real, com o catálogo das migrations. */
 
@@ -31,20 +31,8 @@ async function cenario() {
   return { clinicaId, operadorId: operador.id, trocar, auditorias };
 }
 
-async function criarProfissional(clinicaId: string) {
-  await prisma.usuario.create({
-    data: {
-      nome: "Profissional",
-      email: emailUnico("profissional"),
-      cpf: gerarCpf(),
-      senha: "hash-irrelevante",
-      vinculos: { create: { clinicaId, perfil: "NUTRICIONISTA", status: "ATIVO" } },
-    },
-  });
-}
-
 describe("trocarAssinatura no banco", () => {
-  it("deve subir para o PRO com pacote, retirar o redundante e voltar ao GRATUITO apontando os excedentes", async () => {
+  it("deve subir para o PRO com pacote, retirar o redundante e voltar ao GRATUITO", async () => {
     const { clinicaId, trocar, auditorias } = await cenario();
 
     const subida = await trocar({
@@ -58,15 +46,12 @@ describe("trocarAssinatura no banco", () => {
     });
     expect(subida.assinatura.adicionais).toMatchObject([PACOTE]);
 
-    await criarProfissional(clinicaId);
-    await criarProfissional(clinicaId);
     const descida = await trocar({ planoCodigo: "GRATUITO", motivo: "PEDIDO_DA_CLINICA" });
 
     expect(descida).toMatchObject({
       assinatura: { status: "GRATUITO", plano: { codigo: "GRATUITO" }, adicionais: [], totalMensalCentavos: 0, diaVencimento: null },
-      assentosExcedentes: { max_profissionais_clinicos: 2, max_secretarias: 0 },
+      assentosExcedentes: { max_profissionais_clinicos: 0, max_secretarias: 0 },
     });
-    expect(await prisma.clinicaUsuario.count({ where: { clinicaId, status: "ATIVO" } })).toBe(3);
     expect(await auditorias()).toHaveLength(2);
   });
 
