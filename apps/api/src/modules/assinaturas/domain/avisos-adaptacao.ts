@@ -49,3 +49,11 @@ export function avisoDevido(dias: number, enviados: AvisosEnviados): AvisoAdapta
 export function perdeuOInicio(dias: number, enviados: AvisosEnviados): boolean {
   return enviados.avisoInicioEm === null && avisoDoDia(dias) !== "INICIO";
 }
+
+/**
+ * Se o prazo venceu sem o aviso de 1 dia: a clínica estava suspensa, o job ficou parado ou o envio
+ * falhou. O prazo então é prorrogado, para ninguém ser surpreendido pela retirada do acesso.
+ */
+export function perdeuAVespera(dias: number, enviados: AvisosEnviados): boolean {
+  return enviados.aviso1Em === null && dias < 0;
+}

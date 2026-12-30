@@ -7,6 +7,7 @@ import {
   avisoDevido,
   COLUNA_DO_AVISO,
   diasRestantes,
+  perdeuAVespera,
   perdeuOInicio,
   type AvisoAdaptacao,
 } from "@/modules/assinaturas/domain/avisos-adaptacao";
@@ -15,6 +16,7 @@ import {
   aplicarDowngradeSuave,
   avaliarAdaptacao,
   encerrarAdaptacao,
+  prorrogarPrazo,
   recomecarPrazo,
   type PeriodoAberto,
   type VinculoAlterado,
@@ -60,6 +62,10 @@ function ajustarPeriodo(clinicaId: string, agora: Date): Promise<Pendencias> {
     if (perdeuOInicio(dias, periodo)) {
       console.error(`[Adaptação] Clínica ${clinicaId}: o aviso de início não saiu a tempo, e o prazo recomeça hoje.`);
       periodo = { ...periodo, ...(await recomecarPrazo(tx, clinicaId, agora)) };
+      dias = diasRestantes(agora, periodo.fimEm);
+    } else if (perdeuAVespera(dias, periodo)) {
+      console.error(`[Adaptação] Clínica ${clinicaId}: o prazo venceu sem o aviso de 1 dia, e ganha mais 7 dias.`);
+      periodo = { ...periodo, ...(await prorrogarPrazo(tx, clinicaId, agora)) };
       dias = diasRestantes(agora, periodo.fimEm);
     }
     if (dias < 0) {

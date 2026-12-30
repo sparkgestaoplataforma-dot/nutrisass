@@ -9,6 +9,7 @@ import {
   aplicarDowngradeSuave,
   avaliarAdaptacao,
   encerrarAdaptacao,
+  prorrogarPrazo,
   reativarVinculosDeDowngrade,
   recomecarPrazo,
 } from "./adaptacao.service";
@@ -175,7 +176,7 @@ describe("reativarVinculosDeDowngrade (SAASN-254)", () => {
 });
 
 describe("avaliarAdaptacao (SAASN-254)", () => {
-  const ABERTO = { id: "p-1", fimEm: EM_60_DIAS, profissionaisExcedentes: 2, secretariasExcedentes: 1 };
+  const ABERTO = { id: "p-1", fimEm: EM_60_DIAS, limiteProfissionais: 2, limiteSecretarias: COTAS_GRATUITAS.max_secretarias };
 
   it("deve abrir 60 dias quando há excedente e nenhum período aberto", async () => {
     comCotas({ max_profissionais_clinicos: 2 });
@@ -188,8 +189,8 @@ describe("avaliarAdaptacao (SAASN-254)", () => {
       clinicaId: CLINICA,
       inicioEm: AGORA,
       fimEm: EM_60_DIAS,
-      profissionaisExcedentes: 2,
-      secretariasExcedentes: 1,
+      limiteProfissionais: 2,
+      limiteSecretarias: COTAS_GRATUITAS.max_secretarias,
     });
     expect(txMock.clinicaUsuario.updateMany).not.toHaveBeenCalled();
   });
@@ -246,7 +247,7 @@ describe("avaliarAdaptacao: o período que devolve (SAASN-256)", () => {
     expect(await avaliarAdaptacao(tx, CLINICA, AGORA)).toEqual({ ...novo, excedentes });
 
     const aberto = { id: "p-1", fimEm: AGORA, ...AVISOS };
-    const gravado = { profissionaisExcedentes: 2, secretariasExcedentes: 1 };
+    const gravado = { limiteProfissionais: 2, limiteSecretarias: 1 };
     txMock.periodoAdaptacaoClinica.findFirst.mockResolvedValueOnce({ ...aberto, ...gravado } as never);
     expect(await avaliarAdaptacao(tx, CLINICA, AGORA)).toEqual({ ...aberto, excedentes });
   });
@@ -258,30 +259,30 @@ describe("avaliarAdaptacao: o período que devolve (SAASN-256)", () => {
   });
 });
 
-describe("avaliarAdaptacao: excedente que muda com o prazo aberto (SAASN-256)", () => {
+describe("avaliarAdaptacao: limite que muda com o prazo aberto (SAASN-256)", () => {
   const JA_AVISADO = { avisoInicioEm: AGORA, aviso30Em: AGORA, aviso7Em: AGORA, aviso1Em: AGORA };
   const NAO_AVISADO = { avisoInicioEm: null, aviso30Em: null, aviso7Em: null, aviso1Em: null };
-  /** Hoje: 2 profissionais e 1 secretária acima do limite. */
-  const avaliarCom = async (profissionaisExcedentes: number, secretariasExcedentes: number) => {
-    comCotas({ max_profissionais_clinicos: 2, max_secretarias: 1 });
-    txMock.periodoAdaptacaoClinica.findFirst.mockResolvedValue({
-      id: "p-1",
-      fimEm: AGORA,
-      ...JA_AVISADO,
-      profissionaisExcedentes,
-      secretariasExcedentes,
-    } as never);
+  const DO_ABERTO = { clinicaId: CLINICA, encerradoEm: null };
+  /** Limites gravados no período; os de hoje são 2 profissionais (4 ativos) e 1 secretária (2 ativas). */
+  const avaliarCom = async (
+    limiteProfissionais: number | null,
+    limiteSecretarias: number | null,
+    hoje: Partial<CotasClinica> = {},
+  ) => {
+    comCotas({ max_profissionais_clinicos: 2, max_secretarias: 1, ...hoje });
+    const aberto = { id: "p-1", fimEm: AGORA, ...JA_AVISADO, limiteProfissionais, limiteSecretarias };
+    txMock.periodoAdaptacaoClinica.findFirst.mockResolvedValue(aberto as never);
     const periodo = await avaliarAdaptacao(tx, CLINICA, AGORA);
     return { periodo, gravado: txMock.periodoAdaptacaoClinica.updateMany.mock.calls.map(([a]) => a) };
   };
-  const ATUAL = { profissionaisExcedentes: 2, secretariasExcedentes: 1 };
-  const DO_ABERTO = { clinicaId: CLINICA, encerradoEm: null };
+  const ATUAL = { limiteProfissionais: 2, limiteSecretarias: 1 };
 
   it.each([
-    ["mais profissionais", 1, 1],
-    ["mais secretárias", 2, 0],
-    ["mais de uma categoria e menos da outra", 1, 5],
-  ])("com %s, deve recomeçar os 60 dias e os avisos", async (_caso, profissionais, secretarias) => {
+    ["o limite de profissionais caiu", 3, 1],
+    ["o limite de secretárias caiu", 2, 2],
+    ["o limite era ilimitado", null, 1],
+    ["um limite caiu e o outro subiu", 3, 0],
+  ])("quando %s, deve recomeçar os 60 dias e os avisos", async (_caso, profissionais, secretarias) => {
     const { periodo, gravado } = await avaliarCom(profissionais, secretarias);
 
     expect(periodo).toMatchObject({ id: "p-1", fimEm: EM_60_DIAS, ...NAO_AVISADO });
@@ -290,11 +291,32 @@ describe("avaliarAdaptacao: excedente que muda com o prazo aberto (SAASN-256)", 
     ]);
   });
 
-  it("com menos excedente, deve manter o prazo e os avisos e guardar o número novo", async () => {
-    const { periodo, gravado } = await avaliarCom(3, 1);
+  it("deve recomeçar na nova redução mesmo que o dono tenha tirado alguém e o excedente não tenha crescido", async () => {
+    // Limite 3 com 4 ativos: 1 excedente, que o dono tirou. O limite cai para 2: 1 excedente de novo.
+    vinculos.find((v) => v.id === "nutri-2")!.status = "INATIVO";
+
+    const { periodo } = await avaliarCom(3, 1);
+
+    expect(periodo).toMatchObject({ fimEm: EM_60_DIAS, ...NAO_AVISADO, excedentes: { max_profissionais_clinicos: 1 } });
+  });
+
+  it("deve manter o prazo e não gravar nada quando só o dono tirou alguém", async () => {
+    vinculos.find((v) => v.id === "nutri-2")!.status = "INATIVO";
+
+    const { periodo, gravado } = await avaliarCom(2, 1);
 
     expect(periodo).toMatchObject({ fimEm: AGORA, ...JA_AVISADO });
-    expect(gravado).toEqual([{ where: DO_ABERTO, data: ATUAL }]);
+    expect(gravado).toEqual([]);
+  });
+
+  it.each([
+    ["o limite subiu e ainda há excedente", 1, 1, {}, ATUAL],
+    ["caiu o limite de uma categoria sem excedente", 2, 5, { max_secretarias: 2 }, { ...ATUAL, limiteSecretarias: 2 }],
+  ])("quando %s, deve manter o prazo e guardar o limite novo", async (_caso, profissionais, secretarias, hoje, data) => {
+    const { periodo, gravado } = await avaliarCom(profissionais, secretarias, hoje);
+
+    expect(periodo).toMatchObject({ fimEm: AGORA, ...JA_AVISADO });
+    expect(gravado).toEqual([{ where: DO_ABERTO, data }]);
   });
 });
 
@@ -309,6 +331,20 @@ describe("recomecarPrazo (SAASN-256)", () => {
       data: { inicioEm: AGORA, ...novo },
     });
     await expect(recomecarPrazo(tx, "clinica-2", AGORA)).rejects.toThrow(/transação travou clinica-1/);
+  });
+});
+
+describe("prorrogarPrazo (SAASN-256)", () => {
+  it("deve dar 7 dias a partir de agora, com os avisos de 7 e 1 dia por mandar, sem mexer no início", async () => {
+    const novo = { fimEm: new Date("2027-01-05T15:00:00.000Z"), aviso7Em: null, aviso1Em: null };
+
+    expect(await prorrogarPrazo(tx, CLINICA, AGORA)).toEqual(novo);
+
+    expect(txMock.periodoAdaptacaoClinica.updateMany).toHaveBeenCalledExactlyOnceWith({
+      where: { clinicaId: CLINICA, encerradoEm: null },
+      data: novo,
+    });
+    await expect(prorrogarPrazo(tx, "clinica-2", AGORA)).rejects.toThrow(/transação travou clinica-1/);
   });
 });
 

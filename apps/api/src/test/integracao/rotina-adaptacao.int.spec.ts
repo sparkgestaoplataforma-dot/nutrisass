@@ -79,6 +79,12 @@ async function cenario(profissionais = 3) {
       const cotas = { ...dados.cotas, max_profissionais_clinicos: max, ...outras } as CotasClinica;
       plano = await editarPlano(plano.id, { ...dados, cotas, atualizadoEm: plano.atualizadoEm }, autor);
     },
+    /** O dono tira alguém da equipe. */
+    dispensar: (usuarioId: string) =>
+      prisma.clinicaUsuario.update({
+        where: { clinicaId_usuarioId: { clinicaId, usuarioId } },
+        data: { status: "INATIVO", motivoInativacao: "MANUAL", inativadoEm: new Date() },
+      }),
     downgrade: () => comTravaDaClinica(clinicaId, (tx) => aplicarDowngradeSuave(tx, clinicaId)),
     ativos: async () => {
       const vinculos = await prisma.clinicaUsuario.findMany({ where: { clinicaId, status: "ATIVO" }, select: { usuarioId: true } });
@@ -164,7 +170,39 @@ describe("rotina diária do período de adaptação", () => {
     expect(ultimo.texto).toContain("2 profissionais clínicos");
     // Chave repetida faria o provedor recusar o e-mail novo.
     expect(ultimo.chaveIdempotencia).not.toBe(primeiro.chaveIdempotencia);
-    expect(await c.periodos()).toMatchObject([{ inicioEm: noDia(60), fimEm: noDia(120), profissionaisExcedentes: 2 }]);
+    expect(await c.periodos()).toMatchObject([{ inicioEm: noDia(60), fimEm: noDia(120), limiteProfissionais: 1 }]);
+  });
+
+  it.each(["o dono tira alguém e a plataforma reduz", "a plataforma reduz e o dono tira alguém"])(
+    "deve recomeçar os 60 dias quando, entre duas execuções, %s",
+    async (ordem) => {
+      const c = await cenario();
+      await c.limitar(2);
+      for (const dia of [0, 30, 53]) await executarRotinaDeAdaptacao(noDia(dia));
+
+      // O excedente termina em 1, como antes: só o limite mostra que houve outra redução.
+      const passos = [() => c.dispensar(c.recente), () => c.limitar(1)];
+      if (ordem.startsWith("a plataforma")) passos.reverse();
+      for (const passo of passos) await passo();
+      await executarRotinaDeAdaptacao(noDia(58));
+      await executarRotinaDeAdaptacao(noDia(61));
+
+      expect(await c.ativos()).toEqual([c.proprietarioId, c.antigo].sort());
+      expect(avisos()).toEqual(["INICIO", "DIAS_30", "DIAS_7", "INICIO"]);
+      expect(await c.periodos()).toMatchObject([{ inicioEm: noDia(58), fimEm: noDia(118), encerradoEm: null }]);
+    },
+  );
+
+  it("deve manter o prazo quando o dono tira só parte do excedente e o limite não muda", async () => {
+    const c = await cenario();
+    await c.limitar(1);
+    await executarRotinaDeAdaptacao(DIA_0);
+
+    await c.dispensar(c.recente);
+    await executarRotinaDeAdaptacao(noDia(1));
+
+    expect(avisos()).toEqual(["INICIO"]);
+    expect(await c.periodos()).toMatchObject([{ inicioEm: DIA_0, fimEm: noDia(60), encerradoEm: null }]);
   });
 
   it("deve recomeçar o prazo se o aviso de início não saiu a tempo, e só tirar alguém 60 dias depois dele", async () => {
@@ -182,6 +220,29 @@ describe("rotina diária do período de adaptação", () => {
     await executarRotinaDeAdaptacao(noDia(120));
     expect(await c.ativos()).toEqual([c.proprietarioId]);
   });
+
+  it.each(["a clínica ficou suspensa", "o job ficou parado"])(
+    "deve dar mais 7 dias, com os avisos de 7 e 1 dia, quando o prazo venceu enquanto %s",
+    async (caso) => {
+      const c = await cenario();
+      await c.limitar(2);
+      await executarRotinaDeAdaptacao(DIA_0);
+      if (caso.startsWith("a clínica")) {
+        await prisma.clinica.update({ where: { id: c.clinicaId }, data: { ativa: false } });
+        for (const dia of [30, 53, 59, 61]) await executarRotinaDeAdaptacao(noDia(dia));
+        await prisma.clinica.update({ where: { id: c.clinicaId }, data: { ativa: true } });
+      }
+
+      for (const dia of [71, 72, 77, 78]) await executarRotinaDeAdaptacao(noDia(dia));
+      expect(await c.ativos()).toHaveLength(3);
+      expect(avisos()).toEqual(["INICIO", "DIAS_7", "DIAS_1"]);
+      expect(await c.periodos()).toMatchObject([{ inicioEm: DIA_0, fimEm: noDia(78), encerradoEm: null }]);
+
+      await executarRotinaDeAdaptacao(noDia(79));
+      expect(await c.ativos()).toEqual([c.proprietarioId, c.antigo].sort());
+      expect(await c.periodos()).toMatchObject([{ encerradoEm: noDia(79), desfecho: "DOWNGRADE_APLICADO" }]);
+    },
+  );
 
   it("não deve pular a clínica seguinte quando a última do lote é suspensa durante a execução", async () => {
     await prisma.clinica.createMany({ data: Array.from({ length: 101 }, () => ({ nome: "Lote", tipo: "CLINICA" as const })) });
@@ -283,10 +344,7 @@ describe("aumento de limite de assentos", () => {
     const c = await cenario();
     await c.limitar(2);
     await c.downgrade();
-    await prisma.clinicaUsuario.update({
-      where: { clinicaId_usuarioId: { clinicaId: c.clinicaId, usuarioId: c.antigo } },
-      data: { status: "INATIVO", motivoInativacao: "MANUAL", inativadoEm: new Date() },
-    });
+    await c.dispensar(c.antigo);
 
     await concederCortesia(c.clinicaId, { cotas: { max_secretarias: 5 }, motivo }, autor);
     await c.limitar(2, { max_secretarias: 9 });
@@ -300,10 +358,7 @@ describe("aumento de limite de assentos", () => {
     await concederCortesia(c.clinicaId, { cotas: { max_profissionais_clinicos: 2 }, motivo }, autor);
     await c.downgrade();
     expect(await c.ativos()).toEqual([c.proprietarioId, c.antigo].sort());
-    await prisma.clinicaUsuario.update({
-      where: { clinicaId_usuarioId: { clinicaId: c.clinicaId, usuarioId: c.antigo } },
-      data: { status: "INATIVO", motivoInativacao: "MANUAL", inativadoEm: new Date() },
-    });
+    await c.dispensar(c.antigo);
 
     await executarRotinaDeAdaptacao(DIA_0);
     // A cortesia de 2 já cobria: subir o plano de 1 para 2 não muda o limite da clínica.

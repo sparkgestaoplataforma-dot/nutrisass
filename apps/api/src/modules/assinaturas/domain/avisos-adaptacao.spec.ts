@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { avisoDevido, diasRestantes, perdeuOInicio, type AvisosEnviados } from "./avisos-adaptacao";
+import { avisoDevido, diasRestantes, perdeuAVespera, perdeuOInicio, type AvisosEnviados } from "./avisos-adaptacao";
 
 /** Que aviso do período de adaptação sai em cada dia (SAASN-256). */
 
@@ -46,5 +46,16 @@ describe("perdeuOInicio", () => {
   it.each([30, 1, 0, -5])("a %i dias do fim sem o aviso de início, o prazo tem de recomeçar", (dias) => {
     expect(perdeuOInicio(dias, NENHUM)).toBe(true);
     expect(perdeuOInicio(dias, { ...NENHUM, avisoInicioEm: ENVIADO })).toBe(false);
+  });
+});
+
+describe("perdeuAVespera", () => {
+  it("com o prazo vencido sem o aviso de 1 dia, o prazo tem de ser prorrogado", () => {
+    expect(perdeuAVespera(-1, { ...NENHUM, avisoInicioEm: ENVIADO, aviso7Em: ENVIADO })).toBe(true);
+    expect(perdeuAVespera(-1, { ...NENHUM, avisoInicioEm: ENVIADO, aviso1Em: ENVIADO })).toBe(false);
+  });
+
+  it.each([7, 1, 0])("a %i dias do fim, ainda há tempo para o aviso de 1 dia", (dias) => {
+    expect(perdeuAVespera(dias, { ...NENHUM, avisoInicioEm: ENVIADO })).toBe(false);
   });
 });

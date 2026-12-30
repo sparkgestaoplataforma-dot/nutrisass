@@ -8,6 +8,7 @@ import {
   aplicarDowngradeSuave,
   avaliarAdaptacao,
   encerrarAdaptacao,
+  prorrogarPrazo,
   recomecarPrazo,
   type PeriodoAberto,
 } from "@/modules/assinaturas/infra/adaptacao.service";
@@ -21,6 +22,7 @@ vi.mock("@/modules/assinaturas/infra/adaptacao.service", () => ({
   aplicarDowngradeSuave: vi.fn(),
   avaliarAdaptacao: vi.fn(),
   encerrarAdaptacao: vi.fn(),
+  prorrogarPrazo: vi.fn(),
   recomecarPrazo: vi.fn(),
 }));
 
@@ -147,7 +149,7 @@ describe("executarRotinaDeAdaptacao", () => {
   });
 
   it("deve aplicar o downgrade no dia seguinte ao fim e derrubar o cache e os sockets depois do commit", async () => {
-    vi.mocked(avaliarAdaptacao).mockResolvedValue(periodo(-1, { avisoInicioEm: daqui(-61) }));
+    vi.mocked(avaliarAdaptacao).mockResolvedValue(periodo(-1, { avisoInicioEm: daqui(-61), aviso1Em: daqui(-2) }));
     vi.mocked(aplicarDowngradeSuave).mockResolvedValue([{ id: "v1", usuarioId: "u1" }]);
 
     expect(await executarRotinaDeAdaptacao(HOJE)).toEqual({ clinicas: 1, falhas: 0 });
@@ -183,6 +185,23 @@ describe("executarRotinaDeAdaptacao", () => {
     expect(vi.mocked(enviarEmail).mock.calls[0]![0]).toMatchObject({
       chaveIdempotencia: "adaptacao:p1:INICIO:2027-02-27",
       texto: expect.stringContaining("27/02/2027"),
+    });
+    expect(logs()).toContain("c1");
+  });
+
+  it("sem o aviso de 1 dia, quando o prazo venceu, deve prorrogar e avisar, sem tirar ninguém", async () => {
+    const avisoInicioEm = daqui(-71);
+    vi.mocked(avaliarAdaptacao).mockResolvedValue(periodo(-11, { avisoInicioEm }));
+    vi.mocked(prorrogarPrazo).mockResolvedValue({ fimEm: daqui(7), aviso7Em: null, aviso1Em: null });
+
+    expect(await executarRotinaDeAdaptacao(HOJE)).toEqual({ clinicas: 1, falhas: 0 });
+
+    expect(prorrogarPrazo).toHaveBeenCalledExactlyOnceWith(prismaMock, "c1", HOJE);
+    expect(recomecarPrazo).not.toHaveBeenCalled();
+    expect(aplicarDowngradeSuave).not.toHaveBeenCalled();
+    expect(vi.mocked(enviarEmail).mock.calls[0]![0]).toMatchObject({
+      chaveIdempotencia: "adaptacao:p1:DIAS_7:2027-01-05",
+      texto: expect.stringContaining("05/01/2027"),
     });
     expect(logs()).toContain("c1");
   });
