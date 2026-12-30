@@ -1,7 +1,7 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
-import { Resend } from 'resend';
+import sgMail from '@sendgrid/mail';
 import { env } from '@/config/env';
 
 export interface MensagemEmail {
@@ -10,18 +10,20 @@ export interface MensagemEmail {
   texto: string;
   html: string;
   /**
-   * Chave de idempotência (`Idempotency-Key` do Resend): repetir o envio com a mesma
-   * chave — retentativa, requisição duplicada — não gera um segundo e-mail.
+   * Chave de idempotência. Enviada ao SendGrid como `custom_args.idempotency_key`
+   * para rastrear retentativas; o SendGrid em si não deduplica por essa chave, então
+   * quem chama é responsável por não disparar o mesmo envio duas vezes em janelas
+   * curtas (os módulos atuais garantem isso guardando `enviadoEm` no banco).
    */
   chaveIdempotencia?: string;
 }
 
 /**
  * Envio de e-mails transacionais. Ponto único da aplicação: os módulos chamam
- * `enviarEmail` e não conhecem o provedor (Resend).
+ * `enviarEmail` e não conhecem o provedor (SendGrid).
  *
- * - Com `RESEND_API_KEY` e `EMAIL_REMETENTE`: envia pelo Resend.
- * - Sem `RESEND_API_KEY` em desenvolvimento: grava a mensagem em `apps/api/.emails/`
+ * - Com `SENDGRID_API_KEY` e `EMAIL_REMETENTE`: envia pelo SendGrid.
+ * - Sem `SENDGRID_API_KEY` em desenvolvimento: grava a mensagem em `apps/api/.emails/`
  *   (fora do versionamento) para testes manuais e E2E. Nada é impresso no console,
  *   porque as mensagens contêm links com tokens de uso único.
  * - Sem configuração fora de desenvolvimento (inclusive testes): não envia.
@@ -30,11 +32,12 @@ export interface MensagemEmail {
  * gravou dados (ex.: solicitação de consentimento) responda de forma consistente. Os
  * logs registram apenas o tipo da falha — nunca destinatário, conteúdo, links ou a chave.
  */
-let cliente: Resend | null = null;
+let clienteConfigurado = false;
 
-function clienteResend(): Resend {
-  cliente ??= new Resend(env.RESEND_API_KEY);
-  return cliente;
+function configurarClienteSendGrid() {
+  if (clienteConfigurado) return;
+  sgMail.setApiKey(env.SENDGRID_API_KEY);
+  clienteConfigurado = true;
 }
 
 async function gravarEmailDesenvolvimento(mensagem: MensagemEmail): Promise<void> {
@@ -43,44 +46,48 @@ async function gravarEmailDesenvolvimento(mensagem: MensagemEmail): Promise<void
   const arquivo = `${new Date().toISOString().replace(/[:.]/g, '-')}-${randomUUID()}.txt`;
   const conteudo = `Para: ${mensagem.para}\nAssunto: ${mensagem.assunto}\n\n${mensagem.texto}\n`;
   await writeFile(path.join(pasta, arquivo), conteudo, { encoding: 'utf8', mode: 0o600 });
-  console.info(`[Email] Resend não configurado: mensagem gravada em .emails/${arquivo}`);
+  console.info(`[Email] SendGrid não configurado: mensagem gravada em .emails/${arquivo}`);
 }
 
-async function enviarPeloResend(mensagem: MensagemEmail): Promise<boolean> {
+async function enviarPeloSendGrid(mensagem: MensagemEmail): Promise<boolean> {
   if (!env.EMAIL_REMETENTE) {
     console.warn('[Email] EMAIL_REMETENTE não configurado: e-mail não enviado');
     return false;
   }
 
-  const { error } = await clienteResend().emails.send(
-    {
+  configurarClienteSendGrid();
+
+  try {
+    await sgMail.send({
       from: env.EMAIL_REMETENTE,
-      to: [mensagem.para],
+      to: mensagem.para,
       subject: mensagem.assunto,
       html: mensagem.html,
       text: mensagem.texto,
-    },
-    mensagem.chaveIdempotencia ? { idempotencyKey: mensagem.chaveIdempotencia } : undefined,
-  );
-
-  if (error) {
-    const status = error.statusCode ? `, HTTP ${error.statusCode}` : '';
-    console.error(`[Email] Resend recusou o envio (${error.name}${status})`);
+      ...(mensagem.chaveIdempotencia
+        ? { customArgs: { idempotency_key: mensagem.chaveIdempotencia } }
+        : {}),
+    });
+    return true;
+  } catch (err) {
+    const status =
+      err && typeof err === 'object' && 'code' in err ? `, HTTP ${(err as { code: number }).code}` : '';
+    const nome = err instanceof Error ? err.name : 'erro desconhecido';
+    console.error(`[Email] SendGrid recusou o envio (${nome}${status})`);
     return false;
   }
-  return true;
 }
 
 export async function enviarEmail(mensagem: MensagemEmail): Promise<boolean> {
   try {
-    if (env.RESEND_API_KEY) return await enviarPeloResend(mensagem);
+    if (env.SENDGRID_API_KEY) return await enviarPeloSendGrid(mensagem);
 
     if (env.NODE_ENV === 'development') {
       await gravarEmailDesenvolvimento(mensagem);
       return true;
     }
 
-    console.warn('[Email] RESEND_API_KEY não configurada: e-mail não enviado');
+    console.warn('[Email] SENDGRID_API_KEY não configurada: e-mail não enviado');
     return false;
   } catch (err) {
     const motivo = err instanceof Error ? err.name : 'erro desconhecido';
