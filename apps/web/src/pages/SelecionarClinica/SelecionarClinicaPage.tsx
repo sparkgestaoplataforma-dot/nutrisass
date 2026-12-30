@@ -1,20 +1,15 @@
 import { useQuery } from '@tanstack/react-query';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { ArrowRight01Icon, Building04Icon, Logout01Icon } from '@hugeicons/core-free-icons';
-import type { ClinicaDisponivel, Perfil, TipoClinica } from '@nutricao/shared';
+import type { ClinicaDisponivel, TipoClinica } from '@nutricao/shared';
 import { listarClinicasDisponiveis } from '@/services/auth';
+import { rotuloPerfil } from '@/utils/perfil';
 import { mensagemErroApi } from '@/services/api';
 import { useLogout, useSelecionarClinica } from '@/hooks/useAuth';
 import { Skeleton } from '@/components/Loading/Skeleton';
 import { LoadingError } from '@/components/Loading/LoadingError';
 import { EmptyState } from '@/components/Loading/EmptyState';
 import styles from './SelecionarClinicaPage.module.scss';
-
-const perfilLabel: Record<Perfil, string> = {
-  ADMIN: 'Administrador',
-  NUTRICIONISTA: 'Nutricionista',
-  SECRETARIA: 'Secretária',
-};
 
 const tipoLabel: Record<TipoClinica, string> = {
   CLINICA: 'Clínica',
@@ -100,7 +95,7 @@ export function SelecionarClinicaPage() {
                 <span className={styles.info}>
                   <span className={styles.nome}>{clinica.nome}</span>
                   <span className={styles.meta}>
-                    {perfilLabel[clinica.perfil]} · {tipoLabel[clinica.tipoClinica]}
+                    {rotuloPerfil(clinica.perfil)} · {tipoLabel[clinica.tipoClinica]}
                   </span>
                 </span>
                 {entrando ? (

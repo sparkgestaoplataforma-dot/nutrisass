@@ -13,6 +13,7 @@ import {
 } from '@hugeicons/core-free-icons';
 import { useAuthStore } from '@/stores/authStore';
 import { useTrocarClinica } from '@/hooks/useAuth';
+import { rotuloPerfil } from '@/utils/perfil';
 import styles from './Sidebar.module.scss';
 
 const navItems = [
@@ -109,7 +110,7 @@ export function Sidebar({ isOpen = false, onClose }: SidebarProps) {
           </div>
           <div className={styles.userInfo}>
             <p className={styles.userName}>{user.email.split('@')[0]}</p>
-            <p className={styles.userRole}>{user.perfil}</p>
+            <p className={styles.userRole}>{rotuloPerfil(user.perfil)}</p>
           </div>
         </div>
       )}

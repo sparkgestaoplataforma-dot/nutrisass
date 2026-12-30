@@ -1,9 +1,26 @@
 import bcrypt from "bcryptjs";
 import { prisma } from "../src/shared/providers/prisma";
+import { redis } from "../src/shared/providers/redis";
 import { criarQuestionarioPadraoParaClinica } from "../src/modules/questionarios/seed/default-questionario";
 import * as fs from "fs";
 import * as path from "path";
 import { importarTabelaTaco } from "./tabela_taco/import_taco";
+
+/**
+ * Assinatura GRATUITO da clínica demo (SAASN-206). O seed roda depois das migrations,
+ * então o backfill não alcança as clínicas criadas aqui. Idempotente (upsert por clínica).
+ */
+async function garantirAssinaturaGratuita(clinicaId: string) {
+  const plano = await prisma.plano.findUniqueOrThrow({
+    where: { codigo: "GRATUITO" },
+    select: { id: true },
+  });
+  await prisma.assinaturaClinica.upsert({
+    where: { clinicaId },
+    update: {},
+    create: { clinicaId, planoId: plano.id, status: "GRATUITO", precoContratadoCentavos: 0 },
+  });
+}
 
 async function main() {
   const senhaHash = await bcrypt.hash("123456", 10);
@@ -18,6 +35,7 @@ async function main() {
       email: "demo@nutricao.com",
     },
   });
+  await garantirAssinaturaGratuita(clinica.id);
 
   // Criar usuários como identidade global + vínculos com ClinicaUsuario.
   // CPF é obrigatório no cadastro de usuários: o `update` também preenche o CPF
@@ -37,13 +55,15 @@ async function main() {
     },
   });
 
+  // O responsável pela Clínica Demo é o proprietário (exatamente um por clínica).
+  // Em bancos já existentes, a migration `*_backfill_proprietario` faz a mesma escolha.
   await prisma.clinicaUsuario.upsert({
     where: { clinicaId_usuarioId: { clinicaId: clinica.id, usuarioId: adminUser.id } },
     update: {},
     create: {
       clinicaId: clinica.id,
       usuarioId: adminUser.id,
-      perfil: "ADMIN",
+      perfil: "PROPRIETARIO",
       status: "ATIVO",
     },
   });
@@ -166,15 +186,15 @@ async function main() {
   let paciente2Id: string | undefined;
 
   for (const pData of pacientesData) {
+    // Identidade global: só CPF, sexo, nascimento e e-mail de identidade. A ficha
+    // cadastral fica somente no vínculo `ClinicaPaciente` desta clínica.
+    const { cpf, sexo, dataNascimento, ...ficha } = pData;
     const paciente = await prisma.paciente.upsert({
-      where: { cpf: pData.cpf },
+      where: { cpf },
       update: {},
-      create: { ...pData },
+      create: { cpf, sexo, dataNascimento, email: ficha.email },
     });
 
-    // Criar ou atualizar vínculo ClinicaPaciente, com a ficha cadastral desta clínica
-    // (identidade global: CPF, sexo e nascimento ficam em `Paciente`).
-    const { cpf: _cpf, sexo: _sexo, dataNascimento: _nascimento, ...ficha } = pData;
     await prisma.clinicaPaciente.upsert({
       where: { clinicaId_pacienteId: { clinicaId: clinica.id, pacienteId: paciente.id } },
       update: {},
@@ -198,7 +218,7 @@ async function main() {
 
   // ===== Segunda clínica + usuário multi-clínica =====
   // - "Clínica Parceira": segunda clínica do seed, com o questionário padrão.
-  // - Usuário multi-clínica: NUTRICIONISTA na Clínica Demo e ADMIN na Clínica
+  // - Usuário multi-clínica: NUTRICIONISTA na Clínica Demo e PROPRIETARIO da Clínica
   //   Parceira (o perfil pertence ao vínculo). Após o login ele escolhe em qual
   //   clínica entrar. As credenciais (exclusivas de desenvolvimento) são exibidas ao
   //   final do seed.
@@ -219,6 +239,7 @@ async function main() {
       convenios: { create: { nome: "Particular" } },
     },
   });
+  await garantirAssinaturaGratuita(clinicaParceira.id);
 
   await criarQuestionarioPadraoParaClinica(clinicaParceira.id);
 
@@ -235,7 +256,7 @@ async function main() {
 
   const vinculosMulti = [
     { clinicaId: clinica.id, perfil: "NUTRICIONISTA" as const },
-    { clinicaId: clinicaParceira.id, perfil: "ADMIN" as const },
+    { clinicaId: clinicaParceira.id, perfil: "PROPRIETARIO" as const },
   ];
   for (const { clinicaId, perfil } of vinculosMulti) {
     await prisma.clinicaUsuario.upsert({
@@ -253,9 +274,9 @@ async function main() {
         clinicaId: clinicaParceira.id,
         pacienteId: isabela.id,
         status: "ATIVO",
-        nome: isabela.nome,
+        // Ficha própria da Clínica Parceira (a identidade global não guarda ficha).
+        nome: "Isabela Ataide Rosendo",
         email: isabela.email,
-        whatsapp: isabela.whatsapp,
       },
     });
 
@@ -1278,9 +1299,9 @@ async function main() {
             },
           },
         });
-        console.log(`Avaliação criada: ${paciente.nome} — score ${score}`);
+        console.log(`Avaliação criada: paciente ${paciente.id} — score ${score}`);
       } else {
-        console.log(`Avaliação já existe: ${paciente.nome}`);
+        console.log(`Avaliação já existe: paciente ${paciente.id}`);
       }
     }
   }
@@ -1844,4 +1865,7 @@ main()
   })
   .finally(async () => {
     await prisma.$disconnect();
+    // O padrão do questionário passa pela cota (SAASN-222), que importa o provider do Redis;
+    // a conexão aberta no import seguraria o processo depois do seed.
+    redis?.disconnect();
   });

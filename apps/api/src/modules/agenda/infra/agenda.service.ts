@@ -7,10 +7,11 @@ import {
   garantirProfissionalVinculado,
   pacienteNaClinica,
 } from "@/modules/vinculos/infra/vinculos.service";
-import type {
-  CreateAgendamentoInput,
-  UpdateAgendamentoInput,
-  UpdateStatusInput,
+import {
+  PERFIS_CLINICOS,
+  type CreateAgendamentoInput,
+  type UpdateAgendamentoInput,
+  type UpdateStatusInput,
 } from "@nutricao/shared";
 
 function parseLocalDate(date: string) {
@@ -34,7 +35,7 @@ function comFichaDoPaciente<A extends { paciente: { id: string; vinculos: object
 const STATUS_INATIVOS = ["CANCELADO", "NAO_COMPARECEU", "DESISTIU", "REMARCOU"] as const;
 
 /** Perfis que podem ser o profissional responsável por um agendamento. */
-const PERFIS_ATENDIMENTO = ["NUTRICIONISTA", "ADMIN"] as const;
+const PERFIS_ATENDIMENTO = PERFIS_CLINICOS;
 
 /**
  * Conflito de horário do profissional:

@@ -19,3 +19,24 @@ export const alimentoSchema = z.object({
 });
 
 export type AlimentoInput = z.infer<typeof alimentoSchema>;
+
+// ---------------------------------------------------------------------------
+// Vagas presas da cota de alimentos próprios (SAASN-241)
+// ---------------------------------------------------------------------------
+
+/**
+ * Dias que o paciente precisa estar inativo para a vaga do alimento poder ser liberada. Sem a
+ * carência, bastaria inativar o paciente, liberar a vaga e vinculá-lo de novo para contornar a cota.
+ */
+export const CARENCIA_LIBERAR_VAGA_DIAS = 30;
+
+/** Alimento excluído que ainda ocupa vaga só por causa de planos de pacientes inativos. */
+export interface VagaPresaAlimento {
+  alimentoId: string;
+  nome: string;
+  /** Nomes na ficha da clínica da sessão, um por paciente. */
+  pacientes: string[];
+  podeLiberar: boolean;
+  /** Data (ISO) em que a carência termina; `null` quando já pode liberar. */
+  liberavelEm: string | null;
+}

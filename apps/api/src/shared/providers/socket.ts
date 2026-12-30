@@ -1,5 +1,5 @@
 import { Server as HttpServer } from 'http';
-import { Server } from 'socket.io';
+import { Server, type Socket } from 'socket.io';
 import { env } from '../../config/env.js';
 import { autenticarAccessToken } from '@/modules/auth/application/sessao';
 import { buscarVinculoUsuarioAtivo } from '@/modules/vinculos/infra/vinculos.service';
@@ -18,6 +18,21 @@ async function autenticarSocket(token: string) {
     throw new Error('Vínculo inativo ou inexistente');
   }
   return { userId, clinicaId };
+}
+
+/**
+ * Confere o vínculo de novo, já dentro das salas (SAASN-251). Se o acesso foi cortado durante o
+ * handshake, `derrubarSockets` rodou antes de o socket entrar e não o alcançou. Na dúvida
+ * (falha ao ler o vínculo), a conexão cai: ela recebe dados da agenda.
+ */
+async function derrubarSePerdeuAcesso(socket: Socket): Promise<void> {
+  const { userId, clinicaId } = socket.data;
+  try {
+    if (await buscarVinculoUsuarioAtivo(userId, clinicaId)) return;
+  } catch (erro) {
+    console.error(`[Socket] Falha ao conferir o vínculo (${socket.id}):`, erro);
+  }
+  socket.disconnect(true);
 }
 
 export function initSocket(httpServer: HttpServer) {
@@ -60,6 +75,7 @@ export function initSocket(httpServer: HttpServer) {
     // Entrar automaticamente nas rooms do usuário e da clínica
     socket.join(caixaNotificacoes(userId, clinicaId));
     socket.join(`clinica:${clinicaId}`);
+    void derrubarSePerdeuAcesso(socket);
 
     socket.on('disconnect', () => {
       console.log(`[Socket] Desconectado: ${socket.id} | userId: ${userId}`);

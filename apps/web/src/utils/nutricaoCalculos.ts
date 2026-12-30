@@ -127,6 +127,17 @@ export function formatarLabelMedidaCaseira(mc: MedidaCaseiraSimples): string {
 }
 
 /**
+ * Rótulo da opção "sem medida caseira" no seletor do montador. O item livre (sem
+ * `alimentoId`) não tem medidas para escolher, mas a quantidade dele está na `unidade`
+ * gravada: mostrar "g (gramas)" ali faria "3 colher" parecer "3 g" (SAASN-227).
+ */
+export function rotuloSemMedidaCaseira(item: Pick<AlimentoCalculavel, 'alimentoId' | 'unidade'>): string {
+  const unidade = item.unidade.trim();
+  const ehGrama = ['', 'g', 'grama', 'gramas'].includes(unidade.toLowerCase());
+  return item.alimentoId || ehGrama ? 'g (gramas)' : unidade;
+}
+
+/**
  * Cria o estado inicial de um alimento recém-adicionado ao construtor de plano alimentar.
  */
 export function criarAlimentoInicial(

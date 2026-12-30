@@ -189,6 +189,13 @@ describe("planoAlimentarHelpers — Fluxos Críticos de Frontend", () => {
       ).toBe(true);
       expect(
         podeExcluirModeloClinica(modelo, {
+          userId: "dono-1",
+          perfil: "PROPRIETARIO",
+          tipoClinica: "CLINICA",
+        }),
+      ).toBe(true);
+      expect(
+        podeExcluirModeloClinica(modelo, {
           userId: "outro",
           perfil: "NUTRICIONISTA",
           tipoClinica: "AUTONOMO",

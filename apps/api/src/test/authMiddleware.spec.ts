@@ -14,6 +14,7 @@ import { AppError } from "@/shared/middlewares/errorHandler";
 import { emitirSessao } from "@/modules/auth/application/sessao";
 import { refreshUseCase } from "@/modules/auth/application/refresh.usecase";
 import { logoutUseCase } from "@/modules/auth/application/logout.usecase";
+import { emitirTokenOperador } from "@/modules/backoffice/application/token-operador";
 import {
   sairDaClinicaUseCase,
   selecionarClinicaUseCase,
@@ -233,6 +234,20 @@ describe("authMiddleware", () => {
     expect((await autenticar(refreshToken)).error?.statusCode).toBe(401);
   });
 
+  it("401 para token do operador da plataforma, mesmo se os dois segredos forem iguais (SAASN-239)", async () => {
+    const doOperador = emitirTokenOperador({ id: "op-1", versaoSessao: 0 });
+    const { iat: _iat, exp: _exp, ...claims } = jwt.decode(doOperador) as jwt.JwtPayload;
+    const mesmoSegredo = jwt.sign(claims, env.JWT_SECRET, { expiresIn: "8h" });
+
+    for (const token of [doOperador, mesmoSegredo]) {
+      for (const middleware of [authMiddleware, authSessaoMiddleware]) {
+        const { error, next } = await executarMiddleware(middleware, token);
+        expect(error?.statusCode).toBe(401);
+        expect(next).not.toHaveBeenCalled();
+      }
+    }
+  });
+
   it("401 para token no formato antigo com perfil embutido (perfil do cliente é ignorado)", async () => {
     const antigo = jwt.sign(
       { userId: USER, clinicaId: CLINICA_B, email: "u@nutri.com", perfil: "ADMIN", tipoClinica: "CLINICA" },
@@ -293,5 +308,21 @@ describe("roleGuard com perfis por vínculo", () => {
 
     expect(executar(emA.req.user!).next).toHaveBeenCalledOnce();
     expect(executar(emB.req.user!).error?.statusCode).toBe(403);
+  });
+
+  it("deixa o PROPRIETARIO passar mesmo sem estar na lista de perfis da rota (modo CLINICA)", () => {
+    const proprietario = {
+      userId: USER,
+      clinicaId: CLINICA_A,
+      sid: "sid",
+      email: "dono@x.com",
+      perfil: "PROPRIETARIO",
+      tipoClinica: "CLINICA",
+    } as RequestUser;
+    const next = vi.fn();
+
+    roleGuard("SECRETARIA")({ user: proprietario } as Request, {} as never, next);
+
+    expect(next).toHaveBeenCalledOnce();
   });
 });

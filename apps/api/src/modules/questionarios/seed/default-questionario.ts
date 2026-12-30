@@ -1,4 +1,7 @@
-import { prisma } from "@/shared/providers/prisma";
+import { CHAVES_COTA } from "@nutricao/shared";
+import type { Prisma } from "@/shared/providers/prisma";
+import { comTravaDaClinica } from "@/modules/vinculos/infra/vinculos.service";
+import { assertQuota } from "@/modules/assinaturas/infra/assert-quota";
 
 type CategoriaSintomas = {
   categoria: string;
@@ -117,85 +120,96 @@ const LABELS_ESCOLHA_PADRAO = {
   4: "Frequentemente teve, efeito foi severo",
 } as const;
 
-async function upsertLabelsEscolhaPadrao(questionarioId: string) {
-  await Promise.all(
-    Object.entries(LABELS_ESCOLHA_PADRAO).map(([nota, label]) =>
-      prisma.labelEscolha.upsert({
-        where: {
-          questionarioId_nota: {
-            questionarioId,
-            nota: Number(nota),
-          },
-        },
-        update: { label: label },
-        create: {
+async function upsertLabelsEscolhaPadrao(
+  tx: Prisma.TransactionClient,
+  questionarioId: string,
+) {
+  // Em sequência: a transação interativa usa uma conexão só.
+  for (const [nota, label] of Object.entries(LABELS_ESCOLHA_PADRAO)) {
+    await tx.labelEscolha.upsert({
+      where: {
+        questionarioId_nota: {
           questionarioId,
           nota: Number(nota),
-          label: label,
         },
-      }),
-    ),
-  );
+      },
+      update: { label: label },
+      create: {
+        questionarioId,
+        nota: Number(nota),
+        label: label,
+      },
+    });
+  }
 }
 
 export function getQuestionarioPadraoNome() {
   return QUESTIONARIO_PADRAO_NOME;
 }
 
+/**
+ * Questionário padrão da clínica (onboarding e seed). Tudo roda com a clínica travada
+ * (SAASN-222): dois pedidos simultâneos não criam dois padrões, e só o caminho que cria passa
+ * por `max_questionarios` (o padrão ocupa a cota, regra 05). O padrão que já existe com
+ * módulos é devolvido sem consumir nada.
+ */
 export async function criarQuestionarioPadraoParaClinica(clinicaId: string) {
-  const existente = await prisma.questionario.findFirst({
-    where: {
-      clinicaId,
-      nome: QUESTIONARIO_PADRAO_NOME,
-      versao: QUESTIONARIO_PADRAO_VERSAO,
-    },
-  });
-
-  if (existente) {
-    const moduloCount = await prisma.modulo.count({
-      where: { questionarioId: existente.id },
+  return comTravaDaClinica(clinicaId, async (tx) => {
+    const existente = await tx.questionario.findFirst({
+      where: {
+        clinicaId,
+        nome: QUESTIONARIO_PADRAO_NOME,
+        versao: QUESTIONARIO_PADRAO_VERSAO,
+      },
     });
 
-    if (moduloCount === 0) {
+    if (existente) {
+      const moduloCount = await tx.modulo.count({
+        where: { questionarioId: existente.id },
+      });
+
+      if (moduloCount > 0) {
+        await upsertLabelsEscolhaPadrao(tx, existente.id);
+        return existente;
+      }
+
       console.warn(
         `Questionário "${QUESTIONARIO_PADRAO_NOME}" encontrado sem módulos (registro fantasma). Removendo e recriando...`,
       );
-      await prisma.questionario.delete({ where: { id: existente.id } });
-    } else {
-      await upsertLabelsEscolhaPadrao(existente.id);
-      return existente;
+      // Apagado antes da cota: o fantasma ativo não conta contra o padrão que o substitui.
+      await tx.questionario.delete({ where: { id: existente.id } });
     }
-  }
 
-  const questionario = await prisma.questionario.create({
-    data: {
-      clinicaId,
-      nome: QUESTIONARIO_PADRAO_NOME,
-      versao: QUESTIONARIO_PADRAO_VERSAO,
-      ativo: true,
-      labelEscolha: {
-        create: Object.entries(LABELS_ESCOLHA_PADRAO).map(([nota, label]) => ({
-          nota: Number(nota),
-          label: label,
-        })),
+    await assertQuota(tx, clinicaId, CHAVES_COTA.MAX_QUESTIONARIOS);
+
+    return tx.questionario.create({
+      data: {
+        clinicaId,
+        nome: QUESTIONARIO_PADRAO_NOME,
+        versao: QUESTIONARIO_PADRAO_VERSAO,
+        ativo: true,
+        labelEscolha: {
+          create: Object.entries(LABELS_ESCOLHA_PADRAO).map(([nota, label]) => ({
+            nota: Number(nota),
+            label: label,
+          })),
+        },
+        modulos: {
+          create: CATEGORIAS_SINTOMAS.map((categoria, indiceModulo) => ({
+            nome: categoria.categoria,
+            ordem: indiceModulo + 1,
+            perguntas: {
+              create: categoria.sintomas.map((sintoma, indicePergunta) => ({
+                descricao: sintoma,
+                ordem: indicePergunta + 1,
+              })),
+            },
+          })),
+        },
+        regras: {
+          create: REGRAS_PADRAO,
+        },
       },
-      modulos: {
-        create: CATEGORIAS_SINTOMAS.map((categoria, indiceModulo) => ({
-          nome: categoria.categoria,
-          ordem: indiceModulo + 1,
-          perguntas: {
-            create: categoria.sintomas.map((sintoma, indicePergunta) => ({
-              descricao: sintoma,
-              ordem: indicePergunta + 1,
-            })),
-          },
-        })),
-      },
-      regras: {
-        create: REGRAS_PADRAO,
-      },
-    },
+    });
   });
-
-  return questionario;
 }

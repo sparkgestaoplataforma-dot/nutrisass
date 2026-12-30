@@ -2,7 +2,9 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import sgMail from '@sendgrid/mail';
+import type { TipoEmail } from '@nutricao/shared';
 import { env } from '@/config/env';
+import { registrarUsoEmail } from '@/shared/providers/uso-email';
 
 export interface MensagemEmail {
   para: string;
@@ -31,6 +33,8 @@ export interface MensagemEmail {
  * Nunca lança: devolve `false` quando o e-mail não foi enviado, para que o fluxo que já
  * gravou dados (ex.: solicitação de consentimento) responda de forma consistente. Os
  * logs registram apenas o tipo da falha — nunca destinatário, conteúdo, links ou a chave.
+ *
+ * Cada chamada soma um envio ou uma falha no contador mensal do `tipo` (SAASN-249).
  */
 let clienteConfigurado = false;
 
@@ -78,7 +82,13 @@ async function enviarPeloSendGrid(mensagem: MensagemEmail): Promise<boolean> {
   }
 }
 
-export async function enviarEmail(mensagem: MensagemEmail): Promise<boolean> {
+export async function enviarEmail(mensagem: MensagemEmail, tipo: TipoEmail): Promise<boolean> {
+  const enviado = await tentarEnviar(mensagem);
+  await registrarUsoEmail(tipo, enviado);
+  return enviado;
+}
+
+async function tentarEnviar(mensagem: MensagemEmail): Promise<boolean> {
   try {
     if (env.SENDGRID_API_KEY) return await enviarPeloSendGrid(mensagem);
 

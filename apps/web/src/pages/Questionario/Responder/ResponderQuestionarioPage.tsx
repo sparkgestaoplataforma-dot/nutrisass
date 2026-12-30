@@ -57,9 +57,9 @@ export function ResponderQuestionarioPage() {
   });
 
   const { data: nomePaciente, isLoading: isLoadingNomePaciente } = useQuery({
-    queryKey: ["paciente-nome-publico", pacienteId],
-    queryFn: () => buscarNomePacientePublico(pacienteId as string),
-    enabled: !!pacienteId,
+    queryKey: ["paciente-nome-publico", pacienteId, questionarioId],
+    queryFn: () => buscarNomePacientePublico(pacienteId as string, questionarioId as string),
+    enabled: !!pacienteId && !!questionarioId,
   });
 
   const perguntas = useMemo(() => {

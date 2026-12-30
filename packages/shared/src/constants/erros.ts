@@ -14,6 +14,10 @@ export const CODIGOS_ERRO = {
   PACIENTE_CPF_CADASTRADO: "PACIENTE_CPF_CADASTRADO",
   /** Correção de dado global de um paciente vinculado a outras clínicas (409). */
   IDENTIDADE_COMPARTILHADA: "IDENTIDADE_COMPARTILHADA",
+  /** Recurso fora do plano da clínica (402, `featureGuard`): o cliente abre o modal de upgrade. */
+  FEATURE_LOCKED: "FEATURE_LOCKED",
+  /** Criação acima da cota do plano da clínica (402, `assertQuota`): o cliente abre o modal de upgrade. */
+  QUOTA_EXCEEDED: "QUOTA_EXCEEDED",
 } as const;
 
 export type CodigoErro = (typeof CODIGOS_ERRO)[keyof typeof CODIGOS_ERRO];

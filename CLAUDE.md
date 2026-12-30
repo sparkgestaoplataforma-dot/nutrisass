@@ -21,5 +21,5 @@ Leia e siga rigorosamente as diretrizes centrais definidas em:
 2. **Nunca chame `api.get/post/put/delete` direto em componentes `.tsx`**. Use sempre funções tipadas em `apps/web/src/services/*.ts`.
 3. **Isolamento Multi-Tenant**: Toda query no banco deve filtrar por `clinicaId`.
 4. **Espelho de Skills**: `.agents/skills/` e `.claude/skills/` são cópias exatas. Toda alteração em um entra no mesmo commit no outro; se houver divergência (`diff -rq .agents/skills .claude/skills`), pergunte ao usuário qual versão manter antes de sincronizar.
-5. **TDD**: Toda regra de cálculo ou novo método de service deve ter cobertura em `*.spec.ts`, e todo endpoint clínico novo deve ser incluído em `apps/api/src/test/clinical-authorization.spec.ts`.
+5. **TDD**: Toda regra de cálculo ou novo método de service deve ter cobertura em `*.spec.ts`, toda rota nova da API deve ser declarada em `apps/api/src/test/matriz-rotas.ts` e todo endpoint clínico novo deve ser incluído em `apps/api/src/test/clinical-authorization.spec.ts`.
 

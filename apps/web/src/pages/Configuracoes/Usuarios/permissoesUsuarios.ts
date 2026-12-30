@@ -1,26 +1,52 @@
-import type { Perfil } from '@nutricao/shared';
+import { ehPerfilAdministrador, perfisGeridosPor, type Perfil } from '@nutricao/shared';
 
 /**
- * Espelho no cliente das regras de gestão de usuários (SAASN-175). Quem decide é a API
- * (`garantirPermissaoSobrePerfil` em `usuarios.service.ts`); aqui só se evita oferecer
- * ações que ela vai recusar. SECRETARIA gerencia apenas usuários SECRETARIA: conceder
- * perfil clínico ou mexer na conta de um clínico daria a ela acesso a prontuário.
+ * Espelho no cliente da matriz de gestão de usuários (SAASN-175, SAASN-200 e SAASN-201).
+ * Quem decide é a API (`usuarios.service.ts`); as duas leem a mesma tabela
+ * (`perfisGeridosPor`, em `@nutricao/shared`). Aqui só se evita oferecer ações que a API
+ * vai recusar.
+ * - PROPRIETARIO gerencia ADMIN, NUTRICIONISTA e SECRETARIA.
+ * - ADMIN gerencia NUTRICIONISTA e SECRETARIA: não concede ADMIN nem mexe em outro ADMIN.
+ * - SECRETARIA gerencia apenas SECRETARIA e não exclui ninguém.
+ * - A linha do proprietário é intocável: só o próprio dono edita os dados pessoais.
  */
-const TODOS_OS_PERFIS: Perfil[] = ['ADMIN', 'NUTRICIONISTA', 'SECRETARIA'];
 
-/** Perfis que o usuário logado pode atribuir ao criar ou editar alguém. */
+/**
+ * A aba Usuários só aparece para quem gerencia algum perfil (PROPRIETARIO, ADMIN e
+ * SECRETARIA). A NUTRICIONISTA não gerencia ninguém e a API responde 403 em
+ * `GET /usuarios` para ela (SAASN-215).
+ */
+export function podeGerenciarUsuarios(perfilAtor: Perfil | undefined): boolean {
+  return perfisGeridosPor(perfilAtor).length > 0;
+}
+
+/** Perfis que o usuário logado pode atribuir ao criar ou editar alguém (nunca PROPRIETARIO). */
 export function perfisConcedidosPor(perfilAtor: Perfil | undefined): Perfil[] {
-  if (perfilAtor === 'ADMIN') return TODOS_OS_PERFIS;
-  if (perfilAtor === 'SECRETARIA') return ['SECRETARIA'];
-  return [];
+  return [...perfisGeridosPor(perfilAtor)];
 }
 
-export function podeEditarUsuario(perfilAtor: Perfil | undefined, perfilAlvo: Perfil): boolean {
-  if (perfilAtor === 'ADMIN') return true;
-  return perfilAtor === 'SECRETARIA' && perfilAlvo === 'SECRETARIA';
+/**
+ * Editar a linha: quem gerencia o perfil do alvo, ou o próprio usuário (só os dados
+ * pessoais; o perfil dele fica fora do formulário quando ele não pode trocá-lo).
+ */
+export function podeEditarUsuario(
+  perfilAtor: Perfil | undefined,
+  perfilAlvo: Perfil,
+  { alvoEhOAtor = false }: { alvoEhOAtor?: boolean } = {},
+): boolean {
+  if (alvoEhOAtor) return perfisGeridosPor(perfilAtor).length > 0;
+  return perfisGeridosPor(perfilAtor).includes(perfilAlvo);
 }
 
-/** A exclusão de usuários é exclusiva do ADMIN (`roleGuard('ADMIN')`). */
-export function podeExcluirUsuario(perfilAtor: Perfil | undefined): boolean {
-  return perfilAtor === 'ADMIN';
+/** Excluir é do proprietário e do ADMIN (`roleGuard('ADMIN')`), dentro da matriz. */
+export function podeExcluirUsuario(perfilAtor: Perfil | undefined, perfilAlvo: Perfil): boolean {
+  return ehPerfilAdministrador(perfilAtor) && perfisGeridosPor(perfilAtor).includes(perfilAlvo);
+}
+
+/**
+ * Exibir o campo de perfil na edição: só quando o ator gerencia o perfil atual do alvo.
+ * O perfil do proprietário só muda pela transferência de propriedade.
+ */
+export function podeTrocarPerfil(perfilAtor: Perfil | undefined, perfilAlvo: Perfil): boolean {
+  return perfisGeridosPor(perfilAtor).includes(perfilAlvo);
 }

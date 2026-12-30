@@ -36,6 +36,35 @@ describe("errorHandler — erros conhecidos do Prisma", () => {
     expect(body).toEqual({ success: false, message: "Registro não encontrado" });
   });
 
+  it("P2028 (transação passou do prazo, ex.: fila na trava da clínica) responde 503 'tente novamente' (SAASN-225)", () => {
+    const { status, body } = executar(erroPrisma("P2028"));
+    expect(status).toBe(503);
+    expect(body).toEqual({
+      success: false,
+      message: "A operação demorou mais que o esperado. Tente novamente em instantes.",
+    });
+  });
+
+  it("P2028 vai para o log: também cobre tx usado depois do commit, que é bug e não fila (SAASN-225)", () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const erro = erroPrisma("P2028");
+
+    const { status } = executar(erro);
+
+    expect(status).toBe(503);
+    expect(log).toHaveBeenCalledWith(expect.any(String), erro);
+    log.mockRestore();
+  });
+
+  it("erros do Prisma mapeados para 4xx não vão para o log", () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    executar(erroPrisma("P2002", { target: ["email"] }));
+
+    expect(log).not.toHaveBeenCalled();
+    log.mockRestore();
+  });
+
   it("outros códigos do Prisma continuam como 500", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const { status } = executar(erroPrisma("P1001"));

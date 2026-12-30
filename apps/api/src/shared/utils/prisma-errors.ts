@@ -11,10 +11,12 @@ const RESPOSTAS_PRISMA: Record<string, { status: number; message: string }> = {
   P2002: { status: 409, message: "Registro já cadastrado" },
   P2003: { status: 400, message: "Referência inválida a um registro relacionado" },
   P2025: { status: 404, message: "Registro não encontrado" },
+  // Transação interativa que passou do prazo (ex.: fila longa na trava da clínica, SAASN-225).
+  P2028: { status: 503, message: "A operação demorou mais que o esperado. Tente novamente em instantes." },
 };
 
 /**
- * Converte um `PrismaClientKnownRequestError` conhecido (P2002, P2003, P2025) na
+ * Converte um `PrismaClientKnownRequestError` conhecido (P2002, P2003, P2025, P2028) na
  * resposta HTTP correspondente. Retorna `null` para qualquer outro erro. A mensagem
  * é genérica: `meta` (nomes de colunas/constraints) nunca é exposto ao cliente.
  */

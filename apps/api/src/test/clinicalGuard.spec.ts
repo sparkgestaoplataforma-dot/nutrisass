@@ -35,13 +35,13 @@ describe("clinicalGuard", () => {
     expect(next).not.toHaveBeenCalled();
   });
 
-  it.each(["NUTRICIONISTA", "ADMIN"])("deve permitir %s em clínica", (perfil) => {
+  it.each(["PROPRIETARIO", "NUTRICIONISTA", "ADMIN"])("deve permitir %s em clínica", (perfil) => {
     const { next, error } = run({ perfil, tipoClinica: "CLINICA" });
     expect(error).toBeUndefined();
     expect(next).toHaveBeenCalledOnce();
   });
 
-  it.each(["ADMIN", "SECRETARIA", "NUTRICIONISTA"])(
+  it.each(["PROPRIETARIO", "ADMIN", "SECRETARIA", "NUTRICIONISTA"])(
     "deve manter acesso total para %s em clínica AUTONOMO",
     (perfil) => {
       const { next, error } = run({ perfil, tipoClinica: "AUTONOMO" });

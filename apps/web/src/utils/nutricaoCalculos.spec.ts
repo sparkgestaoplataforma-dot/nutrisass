@@ -3,6 +3,7 @@ import {
   hidratarAlimentoSalvo,
   criarAlimentoInicial,
   formatarLabelMedidaCaseira,
+  rotuloSemMedidaCaseira,
   recalcularAlimentoPlano,
   calcularTotaisAlimentos,
   calcularTotaisPlano,
@@ -266,6 +267,43 @@ describe('nutricaoCalculos — Motor Clínico e Correções do Plano Alimentar (
       expect(formatarLabelMedidaCaseira({ id: '2', nome: 'Copo (200ml)', quantidadeEmGramas: 200 })).toBe(
         'Copo (200ml)',
       );
+    });
+  });
+
+  describe('item livre com medida caseira gravada (SAASN-227)', () => {
+    const itemLivre = {
+      alimentoId: null,
+      medidaCaseiraId: null,
+      alimento: 'Granola da casa',
+      quantidade: 3,
+      unidade: 'colher',
+      calorias: 120,
+      proteinas: 3,
+      carboidratos: 21,
+      gorduras: 3,
+      observacao: null,
+      alimentoRel: null,
+    };
+
+    it('deve mostrar a unidade gravada no seletor, e não gramas', () => {
+      expect(rotuloSemMedidaCaseira(hidratarAlimentoSalvo(itemLivre, 'uid-livre'))).toBe('colher');
+    });
+
+    it('deve recalcular os macros por unidade gravada ao mudar a quantidade', () => {
+      const editado = recalcularAlimentoPlano(hidratarAlimentoSalvo(itemLivre, 'uid-livre'), 'quantidade', 4);
+
+      expect(editado.unidade).toBe('colher');
+      expect(editado.calorias).toBeCloseTo(160, 1);
+    });
+
+    it('deve manter "g (gramas)" no item livre em gramas ou sem unidade', () => {
+      for (const unidade of ['g', 'Gramas', '']) {
+        expect(rotuloSemMedidaCaseira({ alimentoId: null, unidade })).toBe('g (gramas)');
+      }
+    });
+
+    it('deve manter "g (gramas)" no item ligado a um alimento, que pode voltar da medida para gramas', () => {
+      expect(rotuloSemMedidaCaseira({ alimentoId: 'al-1', unidade: 'colher' })).toBe('g (gramas)');
     });
   });
 

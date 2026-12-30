@@ -49,6 +49,7 @@ import {
   criarAlimentoInicial,
   recalcularAlimentoPlano,
   formatarLabelMedidaCaseira,
+  rotuloSemMedidaCaseira,
   calcularTotaisAlimentos,
   calcularTotaisPlano,
   calcularTMB,
@@ -1350,7 +1351,7 @@ export function PlanoAlimentarBuilder({
                                       )
                                     }
                                   >
-                                    <option value="">g (gramas)</option>
+                                    <option value="">{rotuloSemMedidaCaseira(al)}</option>
                                     {al._medidasCaseiras.map((mc) => (
                                       <option key={mc.id} value={mc.id}>
                                         {formatarLabelMedidaCaseira(mc)}

@@ -6,7 +6,8 @@ import type { MensagemEmail } from "./email";
  * Cada teste recarrega o módulo para que o cliente (criado sob demanda) e a configuração
  * sejam os do cenário.
  */
-const { envMock, enviar, setApiKey, gravarArquivo } = vi.hoisted(() => ({
+const { envMock, enviar, setApiKey, gravarArquivo, executar } = vi.hoisted(() => ({
+  executar: vi.fn(),
   envMock: { NODE_ENV: "test", SENDGRID_API_KEY: "", EMAIL_REMETENTE: "" },
   enviar: vi.fn(),
   setApiKey: vi.fn(),
@@ -20,6 +21,8 @@ vi.mock("@sendgrid/mail", () => ({
     send: enviar,
   },
 }));
+// O contador de envios roda de verdade, sobre um banco simulado.
+vi.mock("@/shared/providers/prisma", () => ({ prisma: { $executeRaw: executar } }));
 vi.mock("node:fs/promises", () => ({ mkdir: vi.fn(), writeFile: gravarArquivo }));
 
 const CHAVE = "SG.chave_secreta_de_teste";
@@ -28,7 +31,7 @@ const mensagem: MensagemEmail = {
   assunto: "Assunto",
   texto: "Acesse: https://app.exemplo/consentimento/TOKEN-SECRETO",
   html: "<p>link</p>",
-  chaveIdempotencia: "consentimento-solicitacao/assinatura-1",
+  chaveIdempotencia: "consentimento-solicitacao/aceite-1",
 };
 
 async function carregarProvider() {
@@ -48,6 +51,7 @@ function logs(): string {
 beforeEach(() => {
   vi.clearAllMocks();
   Object.assign(envMock, { NODE_ENV: "test", SENDGRID_API_KEY: CHAVE, EMAIL_REMETENTE: "NutriSaaS <nao-responda@exemplo.com>" });
+  executar.mockResolvedValue(1);
   enviar.mockResolvedValue([{ statusCode: 202, headers: {}, body: "" }, {}]);
   erros = vi.spyOn(console, "error").mockImplementation(() => undefined);
   avisos = vi.spyOn(console, "warn").mockImplementation(() => undefined);
@@ -62,7 +66,7 @@ describe("enviarEmail (SendGrid)", () => {
   it("configurado: inicializa o SDK com a chave e envia remetente, destinatário, conteúdo e chave de idempotência", async () => {
     const { enviarEmail } = await carregarProvider();
 
-    await expect(enviarEmail(mensagem)).resolves.toBe(true);
+    await expect(enviarEmail(mensagem, "CONSENTIMENTO")).resolves.toBe(true);
 
     expect(setApiKey).toHaveBeenCalledWith(CHAVE);
     expect(enviar).toHaveBeenCalledWith({
@@ -71,15 +75,15 @@ describe("enviarEmail (SendGrid)", () => {
       subject: "Assunto",
       html: "<p>link</p>",
       text: mensagem.texto,
-      customArgs: { idempotency_key: "consentimento-solicitacao/assinatura-1" },
+      customArgs: { idempotency_key: "consentimento-solicitacao/aceite-1" },
     });
   });
 
   it("reaproveita a configuração do SDK entre envios", async () => {
     const { enviarEmail } = await carregarProvider();
 
-    await enviarEmail(mensagem);
-    await enviarEmail({ ...mensagem, chaveIdempotencia: undefined });
+    await enviarEmail(mensagem, "CONSENTIMENTO");
+    await enviarEmail({ ...mensagem, chaveIdempotencia: undefined }, "CONSENTIMENTO");
 
     expect(setApiKey).toHaveBeenCalledOnce();
     expect(enviar.mock.calls[1][0].customArgs).toBeUndefined();
@@ -93,7 +97,7 @@ describe("enviarEmail (SendGrid)", () => {
     enviar.mockRejectedValue(erroSendGrid);
     const { enviarEmail } = await carregarProvider();
 
-    await expect(enviarEmail(mensagem)).resolves.toBe(false);
+    await expect(enviarEmail(mensagem, "CONSENTIMENTO")).resolves.toBe(false);
 
     expect(logs()).toContain("ResponseError");
     expect(logs()).toContain("422");
@@ -106,7 +110,7 @@ describe("enviarEmail (SendGrid)", () => {
     enviar.mockRejectedValue(new Error(`falha de rede com ${CHAVE}`));
     const { enviarEmail } = await carregarProvider();
 
-    await expect(enviarEmail(mensagem)).resolves.toBe(false);
+    await expect(enviarEmail(mensagem, "CONSENTIMENTO")).resolves.toBe(false);
     expect(logs()).not.toContain(CHAVE);
   });
 
@@ -114,7 +118,7 @@ describe("enviarEmail (SendGrid)", () => {
     envMock.SENDGRID_API_KEY = "";
     const { enviarEmail } = await carregarProvider();
 
-    await expect(enviarEmail(mensagem)).resolves.toBe(false);
+    await expect(enviarEmail(mensagem, "CONSENTIMENTO")).resolves.toBe(false);
     expect(setApiKey).not.toHaveBeenCalled();
     expect(enviar).not.toHaveBeenCalled();
     expect(gravarArquivo).not.toHaveBeenCalled();
@@ -124,7 +128,7 @@ describe("enviarEmail (SendGrid)", () => {
     envMock.EMAIL_REMETENTE = "";
     const { enviarEmail } = await carregarProvider();
 
-    await expect(enviarEmail(mensagem)).resolves.toBe(false);
+    await expect(enviarEmail(mensagem, "CONSENTIMENTO")).resolves.toBe(false);
     expect(enviar).not.toHaveBeenCalled();
   });
 
@@ -132,11 +136,51 @@ describe("enviarEmail (SendGrid)", () => {
     Object.assign(envMock, { NODE_ENV: "development", SENDGRID_API_KEY: "" });
     const { enviarEmail } = await carregarProvider();
 
-    await expect(enviarEmail(mensagem)).resolves.toBe(true);
+    await expect(enviarEmail(mensagem, "CONSENTIMENTO")).resolves.toBe(true);
 
     expect(setApiKey).not.toHaveBeenCalled();
     expect(gravarArquivo).toHaveBeenCalledOnce();
     expect(String(gravarArquivo.mock.calls[0][1])).toContain("TOKEN-SECRETO");
     expect(logs()).not.toContain("TOKEN-SECRETO");
+  });
+});
+
+describe("contador de e-mails (SAASN-249)", () => {
+  /** [competência, tipo, enviados, falhas] passados ao banco. */
+  const contado = () => executar.mock.calls.map(([, ...valores]) => valores);
+
+  it("deve incrementar enviados ou falhas conforme o retorno do envio", async () => {
+    const { enviarEmail } = await carregarProvider();
+
+    await enviarEmail(mensagem, "REDEFINICAO_SENHA");
+    enviar.mockRejectedValueOnce(new Error("rede"));
+    await enviarEmail(mensagem, "CONSENTIMENTO");
+
+    const mes = expect.stringMatching(/^\d{4}-\d{2}$/);
+    expect(contado()).toEqual([
+      [mes, "REDEFINICAO_SENHA", 1, 0],
+      [mes, "CONSENTIMENTO", 0, 1],
+    ]);
+  });
+
+  it("deve devolver o mesmo resultado de envio quando o contador falhar, sem expor o destinatário", async () => {
+    executar.mockRejectedValue(new Error("banco fora: paciente@exemplo.com"));
+    const { enviarEmail } = await carregarProvider();
+
+    await expect(enviarEmail(mensagem, "CONSENTIMENTO")).resolves.toBe(true);
+    enviar.mockRejectedValueOnce(new Error("rede"));
+    await expect(enviarEmail(mensagem, "CONSENTIMENTO")).resolves.toBe(false);
+
+    expect(logs()).toContain("Falha ao contar");
+    expect(logs()).not.toContain("paciente@exemplo.com");
+  });
+
+  it("nunca deve passar destinatário, assunto ou conteúdo ao contador", async () => {
+    const { enviarEmail } = await carregarProvider();
+
+    await enviarEmail(mensagem, "CONSENTIMENTO");
+
+    const gravado = JSON.stringify(contado());
+    for (const dado of [mensagem.para, mensagem.assunto, "TOKEN-SECRETO"]) expect(gravado).not.toContain(dado);
   });
 });

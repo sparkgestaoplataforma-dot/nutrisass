@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, type Mock } from "vitest";
 import type { Request, Response } from "express";
-import { getClinica, atualizarClinica, onboarding } from "./clinica.controller";
+import { getClinica, atualizarClinica, onboarding, transferirPropriedade } from "./clinica.controller";
+import * as clinicaService from "./clinica.service";
 import { prismaMock } from "@/shared/providers/__mocks__/prisma";
 import bcrypt from "bcryptjs";
 import * as sessao from "@/modules/auth/application/sessao";
@@ -52,6 +53,8 @@ describe("clinica.controller", () => {
     };
     prismaMock.$transaction.mockImplementation((async (fn: (tx: typeof prismaMock) => unknown) =>
       fn(prismaMock)) as never);
+    // Toda clínica nova nasce com a assinatura GRATUITO (SAASN-206).
+    prismaMock.plano.findUnique.mockResolvedValue({ id: "plano-gratuito" } as never);
   });
 
   describe("getClinica", () => {
@@ -66,28 +69,39 @@ describe("clinica.controller", () => {
   });
 
   describe("atualizarClinica", () => {
-    it("deve atualizar os dados da clinica", async () => {
+    it("deve atualizar os dados da clínica da sessão, informando o ator para a releitura do perfil (SAASN-214)", async () => {
       mockReq.body = { nome: "Novo Nome" };
-      prismaMock.clinica.update.mockResolvedValue({ id: "clinica-1", nome: "Novo Nome" } as never);
+      const atualizar = vi
+        .spyOn(clinicaService, "atualizarDadosClinica")
+        .mockResolvedValue({ id: "clinica-1", nome: "Novo Nome" } as never);
 
       await atualizarClinica(req(), res());
 
-      expect(prismaMock.clinica.update).toHaveBeenCalledWith({ where: { id: "clinica-1" }, data: { nome: "Novo Nome" } });
+      expect(atualizar).toHaveBeenCalledWith("clinica-1", "user-1", { nome: "Novo Nome" });
       expect(mockRes.json).toHaveBeenCalledWith({ success: true, data: { id: "clinica-1", nome: "Novo Nome" } });
+      atualizar.mockRestore();
     });
+  });
 
-    it("converte CNPJ vazio em null para não colidir na unicidade", async () => {
-      mockReq.body = { cnpj: "" };
-      prismaMock.clinica.update.mockResolvedValue({ id: "clinica-1" } as never);
+  describe("transferirPropriedade (SAASN-202)", () => {
+    it("deve transferir a partir da sessão (clínica e ator) e do usuarioId do body", async () => {
+      mockReq.body = { usuarioId: "destino-1" };
+      const transferir = vi
+        .spyOn(clinicaService, "transferirPropriedade")
+        .mockResolvedValue({ proprietarioId: "destino-1", perfil: "ADMIN" });
 
-      await atualizarClinica(req(), res());
+      await transferirPropriedade(req(), res());
 
-      expect(prismaMock.clinica.update).toHaveBeenCalledWith({ where: { id: "clinica-1" }, data: { cnpj: null } });
+      expect(transferir).toHaveBeenCalledWith("clinica-1", "user-1", "destino-1");
+      expect(mockRes.json).toHaveBeenCalledWith({
+        success: true,
+        data: { proprietarioId: "destino-1", perfil: "ADMIN" },
+      });
     });
   });
 
   describe("onboarding", () => {
-    it("fluxo atual: cria identidade global, clínica com vínculo ADMIN ATIVO e sessão", async () => {
+    it("fluxo atual: cria identidade global, clínica com vínculo PROPRIETARIO ATIVO e sessão", async () => {
       mockReq.body = onboardingBody;
       prismaMock.usuario.findUnique.mockResolvedValue(null);
       prismaMock.usuario.create.mockResolvedValue({ id: "new-admin" } as never);
@@ -114,7 +128,7 @@ describe("clinica.controller", () => {
           nome: "Clinica X",
           cnpj: null,
           tipo: "CLINICA",
-          vinculosUsuarios: { create: { usuarioId: "new-admin", perfil: "ADMIN", status: "ATIVO" } },
+          vinculosUsuarios: { create: { usuarioId: "new-admin", perfil: "PROPRIETARIO", status: "ATIVO" } },
           convenios: { create: { nome: "Particular" } },
         }),
       });
@@ -122,7 +136,7 @@ describe("clinica.controller", () => {
       expect(mockRes.status).toHaveBeenCalledWith(201);
     });
 
-    it("AUTONOMO: o responsável recebe vínculo NUTRICIONISTA", async () => {
+    it("AUTONOMO: o responsável também recebe vínculo PROPRIETARIO", async () => {
       mockReq.body = { ...onboardingBody, tipo: "AUTONOMO" };
       prismaMock.usuario.findUnique.mockResolvedValue(null);
       prismaMock.usuario.create.mockResolvedValue({ id: "new-admin" } as never);
@@ -132,7 +146,7 @@ describe("clinica.controller", () => {
 
       expect(prismaMock.clinica.create).toHaveBeenCalledWith({
         data: expect.objectContaining({
-          vinculosUsuarios: { create: { usuarioId: "new-admin", perfil: "NUTRICIONISTA", status: "ATIVO" } },
+          vinculosUsuarios: { create: { usuarioId: "new-admin", perfil: "PROPRIETARIO", status: "ATIVO" } },
         }),
       });
     });

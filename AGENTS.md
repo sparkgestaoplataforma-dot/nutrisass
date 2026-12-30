@@ -59,7 +59,7 @@ Cada módulo em `apps/api/src/modules/<modulo>/` deve respeitar estritamente a s
    - Todo registro histórico (`Agendamento`, `Avaliacao`, `PlanoAlimentar`, `EvolucaoClinica`, `Medida`, `SolicitacaoExame`) possui `clinicaId` próprio — a clínica em que foi criado — e referencia o paciente global por `pacienteId`.
    - Toda criação grava o `clinicaId` do contexto autenticado (`getClinicaId(req)`).
    - Toda atualização ou exclusão filtra pelo **`clinicaId` do próprio registro** (`where: { id, clinicaId }`): a clínica de origem é sempre a proprietária.
-   - Toda **leitura** de histórico usa `escopoLeituraHistorico(pacienteId, clinicaId)` (ou `escopoLeituraRegistro` na leitura por id): sem autorização, `where: { pacienteId, clinicaId }`; com **aceite vigente do termo de compartilhamento solicitado pela clínica da sessão** (`AssinaturaTermo` ACEITA e não revogada, `clinicaSolicitanteId` = clínica da sessão) e vínculo ATIVO, `where: { pacienteId }` (todo o histórico, de qualquer clínica de origem) — **somente leitura**. O consentimento nunca é coletado pelo questionário.
+   - Toda **leitura** de histórico usa `escopoLeituraHistorico(pacienteId, clinicaId)` (ou `escopoLeituraRegistro` na leitura por id): sem autorização, `where: { pacienteId, clinicaId }`; com **aceite vigente do termo de compartilhamento solicitado pela clínica da sessão** (`AceiteTermo` ACEITO e não revogado, `clinicaSolicitanteId` = clínica da sessão) e vínculo ATIVO, `where: { pacienteId }` (todo o histórico, de qualquer clínica de origem) — **somente leitura**. O consentimento nunca é coletado pelo questionário.
    - **PROIBIDO** filtrar histórico via vínculo do paciente (`paciente: { vinculos: { some: { clinicaId } } }`), apenas por `pacienteId` ou montar o filtro de compartilhamento fora do `escopoLeituraHistorico`: a identidade compartilhada do paciente, sozinha, NÃO compartilha o histórico clínico entre clínicas.
    - Antes de usar um `pacienteId`, valide o vínculo com `garantirPacienteVinculado(pacienteId, clinicaId)`; antes de atribuir um profissional (`nutricionistaId`), use `garantirProfissionalVinculado`.
    - Toda FK secundária enviada em `req.body` (`convenioId`, `alimentoId`, `medidaCaseiraId`, `perguntaId`, `exameBaseId`) deve ter pertença comprovada à mesma clínica (ou TACO global).
@@ -67,11 +67,12 @@ Cada módulo em `apps/api/src/modules/<modulo>/` deve respeitar estritamente a s
 3. **Proteção de Dados Clínicos (`clinicalGuard` — LGPD e CFN), RBAC e Contas Ativas**:
    - Dados clínicos (Prontuário, Evolução Clínica, Medidas Antropométricas, Planos Alimentares, Exames e Avaliações/Questionários respondidos) são exclusivos de profissionais de saúde.
    - Em clínicas (`TipoClinica.CLINICA`), usuários com perfil `SECRETARIA` **NÃO TÊM ACESSO** a rotas clínicas (`403 Forbidden`), não podem receber dados clínicos aninhados em rotas cadastrais (`/pacientes`, `/agendamentos`, `/relatorios`, `/dashboard`) e **não podem gerenciar** `clinica`, `assinaturas`, `convenios` (escrita) ou `alimentos`/`exames`/`questionarios` (escrita).
-   - `SECRETARIA` **só cria e edita usuários `SECRETARIA`** da clínica (SAASN-175): **nunca** concede perfil clínico (`ADMIN`/`NUTRICIONISTA`), nunca edita dados (senha, e-mail, nome, CRN) de um usuário clínico, não altera o próprio perfil nem exclui usuários (exclusão é `roleGuard('ADMIN')`). Conceder perfil clínico ou tomar a conta de um clínico daria acesso a prontuário. O último `ADMIN` ATIVO da clínica não pode ser rebaixado (`400`).
+   - **Matriz de permissões** (tabela única na seção 3 da regra 02, SAASN-201): o `PROPRIETARIO` (dono, um por clínica) pode tudo e é o único que edita os dados da clínica, troca o modo, cuida da parte financeira de `/assinaturas` e concede, edita ou exclui `ADMIN`. O `ADMIN` é gestor operacional: gerencia só `NUTRICIONISTA` e `SECRETARIA` e nunca mexe em outro `ADMIN`. Excluir paciente é só do `PROPRIETARIO` e do `ADMIN`. Ninguém mexe no vínculo do proprietário; não existe regra de "último `ADMIN`".
+   - `SECRETARIA` **só cria e edita usuários `SECRETARIA`** da clínica (SAASN-175): **nunca** concede perfil clínico (`ADMIN`/`NUTRICIONISTA`), nunca edita dados (senha, e-mail, nome, CRN) de um usuário clínico, não altera o próprio perfil nem exclui usuários (exclusão é `roleGuard('ADMIN')`). Conceder perfil clínico ou tomar a conta de um clínico daria acesso a prontuário.
    - Toda rota `POST`/`PUT`/`PATCH` com payload exige `validate(schema)` do Zod. Clínicas inativas (`Clinica.ativa = false`) e vínculos inativos (`ClinicaUsuario.status = INATIVO`) são bloqueados no login, no refresh e em toda requisição autenticada.
    - Em consultórios individuais (`TipoClinica.AUTONOMO`), o acesso é permitido conforme regra do `clinicalGuard`.
 4. **Motor de Planos (*Entitlements*) e Isolamento do `/backoffice`**:
-   - Proibido checar nomes de planos (`if (plano === 'PRO')`); utilize `featureGuard` nas rotas, `assertQuota` em `$transaction` nos services e `useEntitlements()` no frontend (ver `.agents/rules/05-saas-planos-e-backoffice.md`).
+   - Proibido checar nomes de planos (`if (plano === 'PRO')`); utilize `featureGuard` nas rotas, `assertQuota` dentro de `comTravaDaClinica` nos services (gravando pelo mesmo `tx`) e `useEntitlements()` no frontend (ver `.agents/rules/05-saas-planos-e-backoffice.md` e o passo a passo em `.agents/skills/aplicar-entitlements/SKILL.md`).
    - Cotas de assentos contam **vínculos `ClinicaUsuario` ATIVOS da clínica** (nunca usuários globais).
    - O Operador da Plataforma (dono/equipe do SaaS, antigo "Super Admin"; `/api/backoffice/*`) usa tabela `OperadorPlataforma` e JWT dedicados, com `BackofficeAuditLog` e zero exposição de prontuários nominais (LGPD/CFN).
 5. **Datas sem Deslocamento de Fuso Horário**:
@@ -84,7 +85,7 @@ Cada módulo em `apps/api/src/modules/<modulo>/` deve respeitar estritamente a s
 Todo desenvolvimento de feature ou correção de bug segue o ciclo **Red → Green → Refactor**:
 1. Escreva ou atualize o teste unitário primeiro (`*.spec.ts`).
 2. Implemente o código mínimo necessário para o teste passar.
-3. Se criar um novo endpoint clínico na API, adicione-o obrigatoriamente na matriz `clinicalEndpoints` em `apps/api/src/test/clinical-authorization.spec.ts`.
+3. Toda rota nova da API (clínica ou não) deve ser declarada em `MATRIZ_ROTAS` (`apps/api/src/test/matriz-rotas.ts`); sem isso o `npm test` falha. Se for endpoint clínico, adicione-o também na matriz `clinicalEndpoints` em `apps/api/src/test/clinical-authorization.spec.ts`.
 4. Antes de finalizar qualquer tarefa, execute e garanta `0` erros em:
    - `npm run lint` (TypeScript `tsc --noEmit` em todos os pacotes)
    - `npm test` (Vitest em `@nutricao/api` e `@nutricao/web`)
@@ -94,12 +95,12 @@ Todo desenvolvimento de feature ou correção de bug segue o ciclo **Red → Gre
 
 ## 5. Convenções de Git, Branches (GitFlow) e Commits
 - **Branches (GitFlow)**:
-  - `main`: Branch de produção protegida (só aceita PRs vindos de `develop` ou `hotfix/*`, validado pelo CI).
+  - `main`: Branch de produção protegida (só aceita PRs vindos de `develop` ou `hotfix/*`, validado pelo CI). **Manuseio exclusivamente manual**: nenhum agente abre PR com base `main`, faz merge ou push nela; todo PR de agente vai para a `develop` (regra 04, seção 0).
   - `develop`: Branch de integração contínua. Toda nova branch de desenvolvimento deve sair da `develop` e fazer merge na `develop`.
   - `feat/<modulo>-<descricao>`: Novas funcionalidades (PR para `develop`).
   - `fix/<modulo>-<descricao>`: Correções de bugs (PR para `develop`).
   - `refactor/<modulo>-<descricao>`: Refatorações arquiteturais sem mudança de comportamento externo (PR para `develop`).
-  - `hotfix/<descricao>`: Correções emergenciais em produção (única que pode abrir PR direto para `main` além da `develop`).
+  - `hotfix/<descricao>`: Correções emergenciais em produção (única que pode abrir PR direto para `main` além da `develop`; esse PR é aberto e mergeado manualmente pelo humano).
 - **Conventional Commits**:
   - Formato: `<tipo>(<escopo>): <descrição curta no imperativo>`
   - Exemplos: `feat(plano-alimentar): adiciona calculadora de GET por g/kg`, `refactor(prontuario): extrai prontuario.service do controller`.
@@ -119,6 +120,7 @@ Todo desenvolvimento de feature ou correção de bug segue o ciclo **Red → Gre
   - `.agents/skills/docknotes-board/SKILL.md` (Leitura, criação e movimentação de cards no DockNotes via MCP `docknotes`)
   - `.agents/skills/executar-task/SKILL.md` (Fluxo ponta a ponta para implementar uma issue `SAASN-XX`)
   - `.agents/skills/criar-modulo-api/SKILL.md`
+  - `.agents/skills/aplicar-entitlements/SKILL.md` (Liga um módulo aos limites do plano: `featureGuard`, `assertQuota` em `comTravaDaClinica`, chave nova no catálogo, `useEntitlements` e `402` no front)
   - `.agents/skills/criar-calculo-nutricional/SKILL.md`
   - `.agents/skills/padronizar-modulo/SKILL.md`
   - `.agents/skills/pre-pr-check/SKILL.md`

@@ -37,3 +37,10 @@ export const alterarTipoSchema = z.object({
 });
 
 export type AlterarTipoInput = z.infer<typeof alterarTipoSchema>;
+
+/** Transferência de propriedade (SAASN-202): o destino é um usuário com vínculo ATIVO na clínica. */
+export const transferirPropriedadeSchema = z.object({
+  usuarioId: z.string().uuid('Usuário inválido'),
+});
+
+export type TransferirPropriedadeInput = z.infer<typeof transferirPropriedadeSchema>;

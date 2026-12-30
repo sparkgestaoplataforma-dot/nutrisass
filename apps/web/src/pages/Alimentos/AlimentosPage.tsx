@@ -1,4 +1,5 @@
 import { useState, useMemo } from 'react';
+import { CHAVES_COTA } from '@nutricao/shared';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useForm, useFieldArray } from 'react-hook-form';
 import { HugeiconsIcon } from '@hugeicons/react';
@@ -18,7 +19,9 @@ import {
   excluirAlimento,
 } from '@/services/alimentos';
 import { useDebounce } from '@/hooks/useDebounce';
+import { useEntitlements } from '@/hooks/useEntitlements';
 import { Skeleton } from '@/components/Loading/Skeleton';
+import { mensagemExclusaoAlimento } from './mensagemExclusaoAlimento';
 import styles from './AlimentosPage.module.scss';
 
 const UNIDADES_SUGERIDAS = [
@@ -55,6 +58,7 @@ interface AlimentosResponse {
 }
 
 export function AlimentosPage() {
+  const { limite } = useEntitlements();
   const [tab, setTab] = useState<Tab>('taco');
   const [busca, setBusca] = useState('');
   const buscaDebounced = useDebounce(busca, 500);
@@ -436,7 +440,10 @@ export function AlimentosPage() {
                           </button>
                           <button
                             className={`${styles.actionBtn} ${styles.danger}`}
-                            onClick={() => { if (confirm('Excluir alimento?')) excluirMutation.mutate(al.id); }}
+                            onClick={() => {
+                              const mensagem = mensagemExclusaoAlimento(limite(CHAVES_COTA.MAX_ALIMENTOS_CUSTOM));
+                              if (confirm(mensagem)) excluirMutation.mutate(al.id);
+                            }}
                             title="Excluir"
                           >
                             <HugeiconsIcon icon={Delete02Icon} size={16} strokeWidth={2} />

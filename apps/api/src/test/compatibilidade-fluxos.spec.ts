@@ -4,12 +4,13 @@ import express from "express";
 import bcrypt from "bcryptjs";
 import type { Server } from "http";
 import type { AddressInfo } from "net";
-import { errorHandler } from "@/shared/middlewares/errorHandler";
+import { AppError, errorHandler } from "@/shared/middlewares/errorHandler";
 import { prismaMock } from "@/shared/providers/__mocks__/prisma";
 import { authRoutes } from "@/modules/auth/infra/auth.routes";
 import { clinicaRoutes } from "@/modules/clinica/infra/clinica.routes";
 import { usuariosRoutes } from "@/modules/usuarios/infra/usuarios.routes";
 import { CODIGOS_ERRO } from "@nutricao/shared";
+import { assertQuota } from "@/modules/assinaturas/infra/assert-quota";
 import { emitirSessao } from "@/modules/auth/application/sessao";
 
 /**
@@ -32,6 +33,10 @@ vi.mock("@/shared/providers/redis", () => ({
     store.delete(key);
   }),
 }));
+
+// A cota de assentos (SAASN-220) é testada em assert-quota.spec.ts e usuarios.service.spec.ts;
+// aqui a clínica tem saldo, salvo nos testes que simulam o limite.
+vi.mock("@/modules/assinaturas/infra/assert-quota", () => ({ assertQuota: vi.fn() }));
 
 const CLINICA = "11111111-1111-4111-8111-111111111111";
 const ADMIN_ID = "33333333-3333-4333-8333-333333333333";
@@ -67,6 +72,8 @@ beforeEach(() => {
   vinculos.clear();
   prismaMock.$transaction.mockImplementation((async (fn: (tx: typeof prismaMock) => unknown) =>
     fn(prismaMock)) as never);
+  // Toda clínica nova nasce com a assinatura GRATUITO (SAASN-206).
+  prismaMock.plano.findUnique.mockResolvedValue({ id: "plano-gratuito" } as never);
   prismaMock.clinicaUsuario.findUnique.mockImplementation((async (args: {
     where: { clinicaId_usuarioId: { clinicaId: string; usuarioId: string } };
   }) => {
@@ -109,7 +116,7 @@ describe("onboarding e login: mesmo contrato de antes", () => {
     admin: { nome: "Admin", email: "admin@x.com", cpf: "529.982.247-25", senha: "123456" },
   };
 
-  it("POST /clinica/onboarding com CPF cria clínica, conta (CPF só dígitos) e vínculo ADMIN", async () => {
+  it("POST /clinica/onboarding com CPF cria clínica, conta (CPF só dígitos) e vínculo PROPRIETARIO", async () => {
     prismaMock.usuario.findUnique.mockResolvedValue(null);
     prismaMock.usuario.create.mockResolvedValue({ id: ADMIN_ID } as never);
     prismaMock.clinica.create.mockResolvedValue({ id: CLINICA, nome: "Clínica X", tipo: "CLINICA" } as never);
@@ -121,7 +128,7 @@ describe("onboarding e login: mesmo contrato de antes", () => {
     expect(Object.keys(res.body.data.tokens).sort()).toEqual(["accessToken", "refreshToken"]);
     expect(prismaMock.usuario.create.mock.calls[0][0].data).toMatchObject({ cpf: "52998224725" });
     expect(prismaMock.clinica.create.mock.calls[0][0].data).toMatchObject({
-      vinculosUsuarios: { create: { usuarioId: ADMIN_ID, perfil: "ADMIN", status: "ATIVO" } },
+      vinculosUsuarios: { create: { usuarioId: ADMIN_ID, perfil: "PROPRIETARIO", status: "ATIVO" } },
     });
   });
 
@@ -348,6 +355,19 @@ describe("gestão de usuários: mesmos payloads e respostas da tela atual", () =
     expect(prismaMock.clinicaUsuario.create).not.toHaveBeenCalled();
   });
 
+  it("POST /usuarios no limite do plano responde 402 QUOTA_EXCEEDED sem gravar (SAASN-220)", async () => {
+    prismaMock.clinica.findUnique.mockResolvedValue({ tipo: "CLINICA" } as never);
+    prismaMock.usuario.findUnique.mockResolvedValue(null);
+    const mensagem = "O plano da clínica permite até 1 profissional(is) clínico(s). Mude de plano ou contrate um adicional para continuar.";
+    vi.mocked(assertQuota).mockRejectedValueOnce(new AppError(mensagem, 402, CODIGOS_ERRO.QUOTA_EXCEEDED));
+
+    const res = await call("POST", "/api/usuarios", await sessaoDe(ADMIN_ID, "ADMIN"), formulario);
+
+    expect(res.status).toBe(402);
+    expect(res.body).toMatchObject({ codigo: CODIGOS_ERRO.QUOTA_EXCEEDED, message: mensagem });
+    expect(prismaMock.clinicaUsuario.create).not.toHaveBeenCalled();
+  });
+
   it("GET /usuarios lista os usuários da clínica no formato de antes", async () => {
     prismaMock.clinicaUsuario.findMany.mockResolvedValue([vinculoMaria()] as never);
 
@@ -392,7 +412,7 @@ describe("gestão de usuários: mesmos payloads e respostas da tela atual", () =
     expect(res.body).toEqual({ success: true, message: "Usuário excluído" });
     expect(prismaMock.clinicaUsuario.update).toHaveBeenCalledWith({
       where: { clinicaId_usuarioId: { clinicaId: CLINICA, usuarioId: OUTRO_ID } },
-      data: { status: "INATIVO" },
+      data: { status: "INATIVO", motivoInativacao: "MANUAL", inativadoEm: expect.any(Date) },
     });
     expect(prismaMock.usuario.delete).not.toHaveBeenCalled();
   });
