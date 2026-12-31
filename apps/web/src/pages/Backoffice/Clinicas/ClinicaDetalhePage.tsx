@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
 import {
   CHAVES_COTA,
@@ -14,6 +14,10 @@ import { formatarDataBR } from '@/pages/Configuracoes/MeuPlano/formatosPlano';
 import { mensagemErroApi } from '@/services/mensagemErroApi';
 import { rotuloPerfil } from '@/utils/perfil';
 import { acaoDoVinculo, destinosDaTransferencia, type AcaoClinica } from './acoesClinica';
+import { SecaoAssinatura } from './Assinatura/SecaoAssinatura';
+import { AvisoDesatualizado } from './AvisoDesatualizado';
+import { SecaoCortesias } from './Cortesias/SecaoCortesias';
+import { Dado } from './Dado';
 import { ModalAcaoClinica } from './ModalAcaoClinica';
 import { ROTULOS_MOTIVO_INATIVACAO, ROTULOS_STATUS_ASSINATURA, ROTULOS_TIPO_CLINICA } from './rotulosClinica';
 import { SeloSituacao } from './SeloSituacao';
@@ -50,15 +54,12 @@ function DetalheDaClinica({ clinicaId }: { clinicaId: string }) {
       return (
         <>
           {error && (
-            <div className={styles.aviso} role="alert">
-              <p>Não foi possível atualizar a clínica. Os dados abaixo podem estar desatualizados.</p>
-              <button type="button" className={styles.botao} onClick={() => refetch()} disabled={isFetching}>
-                Tentar novamente
-              </button>
-            </div>
+            <AvisoDesatualizado oQue="a clínica" pendente={isFetching} onTentar={() => refetch()} />
           )}
           <Cabecalho clinica={clinica} onAcao={setAcao} />
           <Cadastro clinica={clinica} />
+          <SecaoAssinatura clinica={clinica} />
+          <SecaoCortesias clinica={clinica} />
           <Uso clinica={clinica} />
           <Equipe clinica={clinica} onAcao={setAcao} />
           {acao && <ModalAcaoClinica clinica={clinica} acao={acao} onFechar={() => setAcao(null)} />}
@@ -103,15 +104,6 @@ function Cabecalho({ clinica, onAcao }: { clinica: ClinicaDetalheBackoffice; onA
         </button>
       )}
     </header>
-  );
-}
-
-function Dado({ rotulo, children }: { rotulo: string; children: ReactNode }) {
-  return (
-    <div>
-      <dt>{rotulo}</dt>
-      <dd>{children}</dd>
-    </div>
   );
 }
 
