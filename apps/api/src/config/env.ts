@@ -25,10 +25,10 @@ export const env = {
   /** Validade do link de consentimento, em horas (padrão: 7 dias). */
   CONSENTIMENTO_VALIDADE_HORAS: Number(process.env.CONSENTIMENTO_VALIDADE_HORAS) || 168,
   /**
-   * E-mail transacional (Resend). Sem `RESEND_API_KEY`, em desenvolvimento os e-mails são
-   * gravados em `apps/api/.emails/`; nos demais ambientes nada é enviado.
+   * E-mail transacional (SendGrid). Sem `SENDGRID_API_KEY`, em desenvolvimento os e-mails
+   * são gravados em `apps/api/.emails/`; nos demais ambientes nada é enviado.
    */
-  RESEND_API_KEY: process.env.RESEND_API_KEY || '',
-  /** Remetente verificado no Resend, ex.: `NutriSaaS <nao-responda@seudominio.com.br>`. */
+  SENDGRID_API_KEY: process.env.SENDGRID_API_KEY || '',
+  /** Remetente verificado no SendGrid, ex.: `NutriSaaS <nao-responda@seudominio.com.br>`. */
   EMAIL_REMETENTE: process.env.EMAIL_REMETENTE || '',
 };
