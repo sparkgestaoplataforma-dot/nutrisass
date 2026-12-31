@@ -3,7 +3,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { COTAS_GRATUITAS, type CotasClinica, type Perfil } from "@nutricao/shared";
 import { prisma } from "@/shared/providers/prisma";
 import { enviarEmail } from "@/shared/providers/email";
-import { aplicarDowngradeSuave } from "@/modules/assinaturas/infra/adaptacao.service";
+import { aplicarDowngradeSuave, avaliarAdaptacao } from "@/modules/assinaturas/infra/adaptacao.service";
 import { assertQuota } from "@/modules/assinaturas/infra/assert-quota";
 import { executarRotinaDeAdaptacao } from "@/modules/assinaturas/infra/rotina-adaptacao.service";
 import { criarPlano, editarPlano } from "@/modules/backoffice/infra/catalogo-backoffice.service";
@@ -219,6 +219,29 @@ describe("rotina diária do período de adaptação", () => {
 
     await executarRotinaDeAdaptacao(noDia(120));
     expect(await c.ativos()).toEqual([c.proprietarioId]);
+  });
+
+  it("não deve dar por entregue o aviso do prazo novo quando ele recomeça durante o envio do antigo", async () => {
+    const c = await cenario();
+    await c.limitar(2);
+    const recomeco = new Date(DIA_0.getTime() + 60_000);
+    vi.mocked(enviarEmail).mockImplementationOnce(async () => {
+      // O que o `PUT` da assinatura faz numa nova redução, com o e-mail do job ainda em voo.
+      await c.limitar(1);
+      await comTravaDaClinica(c.clinicaId, (tx) => avaliarAdaptacao(tx, c.clinicaId, recomeco));
+      return true;
+    });
+
+    await executarRotinaDeAdaptacao(DIA_0);
+    expect(await c.periodos()).toMatchObject([{ inicioEm: recomeco, avisoInicioEm: null }]);
+
+    await executarRotinaDeAdaptacao(noDia(1));
+    expect(avisos()).toEqual(["INICIO", "INICIO"]);
+    const [antigo, novo] = vi.mocked(enviarEmail).mock.calls.map(([mensagem]) => mensagem);
+    expect(novo!.texto).toContain("2 profissionais clínicos");
+    // Os dois prazos terminam no mesmo dia: com a chave repetida, o provedor recusaria o texto novo.
+    expect(novo!.chaveIdempotencia).not.toBe(antigo!.chaveIdempotencia);
+    expect(await c.periodos()).toMatchObject([{ avisoInicioEm: noDia(1) }]);
   });
 
   it.each(["a clínica ficou suspensa", "o job ficou parado"])(

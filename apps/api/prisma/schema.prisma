@@ -924,7 +924,8 @@ model CortesiaClinica {
 /// juntos (CHECK `periodos_adaptacao_clinicas_encerramento_chk`). Só existe um aberto por
 /// clínica (índice único parcial `periodos_adaptacao_clinicas_aberto_key`). Cada `aviso*Em`
 /// é preenchido quando o e-mail correspondente ao proprietário sai (SAASN-256).
-/// `*Excedentes` guardam o último excedente visto: se crescer, o prazo e os avisos recomeçam.
+/// `limite*` guardam os limites da última avaliação: se caírem e houver excedente, o prazo e os
+/// avisos recomeçam.
 model PeriodoAdaptacaoClinica {
   id            String             @id @default(uuid())
   clinicaId     String             @map("clinica_id")

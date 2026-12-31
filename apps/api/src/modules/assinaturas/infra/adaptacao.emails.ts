@@ -25,7 +25,7 @@ export function emailPeriodoAdaptacao(dados: {
   /** Dias até o fim, em Brasília. */
   dias: number;
   link: string;
-  /** Cada aviso do período gera no máximo um e-mail, mesmo em retentativas. */
+  /** Cada aviso gera no máximo um e-mail por prazo, mesmo em retentativas. O prazo pode recomeçar. */
   chaveIdempotencia: string;
 }): MensagemEmail {
   const dataFinal = dados.fimEm.toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" });
