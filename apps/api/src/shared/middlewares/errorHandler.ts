@@ -16,8 +16,9 @@ export class AppError extends Error {
 }
 
 /**
- * Erros do `express.json()`, pelo `type` do body-parser. Não vão para o log: o erro carrega o
- * corpo recebido em `err.body` e um trecho dele na mensagem, senha inclusive (SAASN-260).
+ * JSON malformado e corpo acima do limite, pelo `type` do body-parser. Não vão para o log: o erro
+ * do JSON malformado carrega o corpo recebido em `err.body` e um trecho dele na mensagem, senha
+ * inclusive (SAASN-260). Os demais erros do `express.json()` não carregam o corpo e seguem como 500.
  */
 const ERROS_DE_LEITURA_DO_CORPO = new Map<unknown, { status: number; message: string }>([
   ['entity.parse.failed', { status: 400, message: 'JSON inválido' }],
