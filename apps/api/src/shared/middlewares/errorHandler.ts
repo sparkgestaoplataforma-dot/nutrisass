@@ -15,6 +15,15 @@ export class AppError extends Error {
   }
 }
 
+/**
+ * Erros do `express.json()`, pelo `type` do body-parser. Não vão para o log: o erro carrega o
+ * corpo recebido em `err.body` e um trecho dele na mensagem, senha inclusive (SAASN-260).
+ */
+const ERROS_DE_LEITURA_DO_CORPO = new Map<unknown, { status: number; message: string }>([
+  ['entity.parse.failed', { status: 400, message: 'JSON inválido' }],
+  ['entity.too.large', { status: 413, message: 'Requisição grande demais' }],
+]);
+
 export function errorHandler(
   err: Error,
   _req: Request,
@@ -35,6 +44,13 @@ export function errorHandler(
       message: 'Erro de validação',
       errors: err.flatten().fieldErrors,
     });
+  }
+
+  const leituraDoCorpo = ERROS_DE_LEITURA_DO_CORPO.get((err as { type?: unknown }).type);
+  if (leituraDoCorpo) {
+    return res
+      .status(leituraDoCorpo.status)
+      .json({ success: false, message: leituraDoCorpo.message });
   }
 
   const prisma = respostaErroPrisma(err);
