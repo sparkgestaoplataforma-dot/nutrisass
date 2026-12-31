@@ -184,6 +184,9 @@
   background: $white;
   box-shadow: $shadow-xl;
 
+  /* Quem rola é o modal: sem isto, a tabela encolhe e esconde as últimas linhas. */
+  > * { flex-shrink: 0; }
+
   p { @include text-sm; }
 }
 
@@ -198,7 +201,65 @@
   }
 
   select,
-  textarea { @include input-base; }
+  textarea,
+  input:not([type='checkbox']) { @include input-base; }
+
+  small { font-size: $font-size-xs; color: $gray-500; }
+}
+
+.modalLargo { max-width: 680px; }
+
+/* Campos lado a lado, que quebram de linha na tela estreita. */
+.grupoCampos {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  align-items: start;
+  gap: $space-3;
+}
+
+.opcoes {
+  @include flex-col;
+  gap: $space-3;
+  margin: 0;
+  padding: 0;
+  border: none;
+
+  legend {
+    margin-bottom: $space-2;
+    font-size: $font-size-sm;
+    font-weight: $font-weight-semibold;
+    color: $gray-700;
+  }
+}
+
+.opcao {
+  @include flex-col;
+  gap: $space-2;
+  padding: $space-3;
+  border: 1px solid $gray-200;
+  border-radius: $radius-md;
+}
+
+.marcacao {
+  display: flex;
+  align-items: center;
+  gap: $space-2;
+  font-size: $font-size-sm;
+  color: $gray-700;
+}
+
+.linhaMudou td { font-weight: $font-weight-semibold; color: $gray-900; }
+.linhaIgual td { color: $gray-500; }
+
+.acoesLinha {
+  display: flex;
+  flex-wrap: wrap;
+  gap: $space-2;
+}
+
+.aviso ul {
+  margin: 0;
+  padding-left: $space-4;
 }
 
 .erroCampo {
